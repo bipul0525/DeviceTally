@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.0.0
+
+A calmer, lighter DeviceTally that shows instead of tells.
+
+- **Light by construction.** With every window closed, no web view runs at all: the popover and notice cards are created when shown and closed afterwards, and updates are handled by the app itself. The agent ring is still by default (turning it is a switch in Menu bar → Agent status). Measured on a Mac: about 89 MB in all with everything on, down from 160 MB, and about 20 wake-ups a second instead of about 400. With **Agent alerts only**: 0.0–0.1% CPU and an 18 MB footprint.
+- **Only what you turn on.** Settings → What DeviceTally does: Usage, System monitor, Storage and Devices each switch off completely (no timer, no sampling). **Agent alerts only** is one click, and a choice when you first set up.
+- **New window:** a sidebar with **Agents** (today as lanes, one per project: working, waiting for you, done; how long you kept them waiting), **Your week** (agents' hours vs waiting for you per day, median reply, agents at once, cost per task), **Usage** (with a weekday × hour heatmap, models as shares and your plan limits), **Alerts**, **About me** and the rest. Fewer sentences, more charts.
+- **New popover:** what needs you first, then what's working with its prompt and time, then your plan-limit rings and today's total.
+- **Alerts your way:** per project and per event (done, needs you, long task, plan limit), each with banner, sound and/or phone. Quiet hours, "needs you" repeated every few minutes, a long-task alert, and "done only after" a minimum.
+- **Alerts on your phone and anywhere:** Telegram, ntfy, Slack, Discord or any webhook (signed JSON), sent by the computer itself, by default only while you're away (no input for 5 minutes or the screen locked). Each channel has a Test button.
+- **Approve from your phone (opt-in):** while you're away, a permission prompt goes to Telegram or ntfy with Allow / Deny; no answer within 2 minutes and the terminal asks as usual. Only your own chat can answer.
+- **Plan limits:** your 5-hour and weekly Claude limits from Claude Code's own statusline data (your own statusline keeps working), as rings with a reset time and "hits 100% at …" at today's pace, an alert at the share you pick, and an optional menu-bar item.
+- **Trust:** every change to tracking is written to a **signed audit log** (each line chained to the one before and signed on the computer) that the server checks. Admins can require **approval** before a computer pauses or removes tracking; the request arrives in Devices with Approve / Deny, and the tracker acts only with the server's signed answer. A computer that goes **silent** (blocked, paused, removed) raises an admin alert on Telegram, ntfy, Slack, Discord or a webhook, with the reason when known, and Devices shows each computer's last 24 hours of check-ins.
+- **Lock this computer on Windows and Linux** too (it was Mac-only).
+- **About me:** what DeviceTally records on this computer, what it never does, and this computer's own audit log.
+- Server 1.1.0 (update it from Settings → Server).
+
 ## 1.10.0
 
 - **Storage at a glance:** a disk ring with your free space, and the one number that matters: how much can be freed safely, with one **Free** button (it shows the caches first; untick any). Then charts: **free space over the last 30 days**, **what grew this week** (DeviceTally compares with a scan from about a week before) and the **biggest places**. The full list is folded below.

@@ -1,15 +1,32 @@
-//! "Lock this computer" (macOS): DeviceTally's hooks go into Claude Code's system-wide settings and
-//! its tracker into a system folder, both changeable only with the Mac's admin password. Hooks there
-//! run in every Claude Code session, whatever settings folder is used
-//! (code.claude.com/docs/en/managed-settings). Best on a standard (non-admin) Mac account.
+//! "Lock this computer" (macOS, Windows, Linux): DeviceTally's hooks go into Claude Code's
+//! system-wide settings and its tracker into a system folder, both changeable only by an
+//! administrator. Hooks there run in every Claude Code session, whatever settings folder is used
+//! (code.claude.com/docs/en/managed-settings). Best on a standard (non-admin) account; an
+//! administrator can still undo it, which the check-ins and the audit log then show.
 
 use serde_json::{json, Map, Value};
 use std::path::Path;
 
-pub const MANAGED: &str = "/Library/Application Support/ClaudeCode/managed-settings.json";
-pub const BIN_DIR: &str = "/Library/Application Support/DeviceTally/bin";
-pub const BIN: &str = "/Library/Application Support/DeviceTally/bin/devicetally";
-const EVENTS: [&str; 4] = ["SessionStart", "UserPromptSubmit", "Stop", "Notification"];
+#[cfg(target_os = "macos")]
+mod paths {
+    pub const MANAGED: &str = "/Library/Application Support/ClaudeCode/managed-settings.json";
+    pub const BIN_DIR: &str = "/Library/Application Support/DeviceTally/bin";
+    pub const BIN: &str = "/Library/Application Support/DeviceTally/bin/devicetally";
+}
+#[cfg(windows)]
+mod paths {
+    pub const MANAGED: &str = r"C:\Program Files\ClaudeCode\managed-settings.json";
+    pub const BIN_DIR: &str = r"C:\Program Files\DeviceTally\bin";
+    pub const BIN: &str = r"C:\Program Files\DeviceTally\bin\devicetally.exe";
+}
+#[cfg(all(not(target_os = "macos"), not(windows)))]
+mod paths {
+    pub const MANAGED: &str = "/etc/claude-code/managed-settings.json";
+    pub const BIN_DIR: &str = "/usr/local/lib/devicetally";
+    pub const BIN: &str = "/usr/local/lib/devicetally/devicetally";
+}
+pub use paths::{BIN, BIN_DIR, MANAGED};
+const EVENTS: [&str; 6] = ["SessionStart", "UserPromptSubmit", "Stop", "Notification", "PermissionRequest", "SessionEnd"];
 
 fn ours(h: &Value) -> bool {
     h["command"].as_str().is_some_and(|c| c.contains("devicetally") && c.contains(" hook "))
@@ -81,22 +98,74 @@ pub fn is_locked() -> bool {
     has && Path::new(BIN).exists()
 }
 
-/// Runs a shell script as root after macOS asks for an administrator's password.
-#[cfg(target_os = "macos")]
+/// The admin script that copies the tracker and the settings (`tmp`) into place, backing up the
+/// settings that were there.
+pub fn lock_script(tracker: &str, tmp: &str) -> String {
+    if cfg!(windows) {
+        format!(
+            "$ErrorActionPreference='Stop'; New-Item -ItemType Directory -Force -Path {bd},{md} | Out-Null; Copy-Item -Force {src} {bin}; \
+             if (Test-Path {m}) {{ Copy-Item -Force {m} ({m} + '.devicetally-backup') }}; Copy-Item -Force {tmp} {m}",
+            bd = ps(BIN_DIR), md = ps(Path::new(MANAGED).parent().unwrap().to_str().unwrap()), src = ps(tracker), bin = ps(BIN), m = ps(MANAGED), tmp = ps(tmp)
+        )
+    } else {
+        let owner = if cfg!(target_os = "macos") { "root:wheel" } else { "root:root" };
+        format!(
+            "set -e; mkdir -p {bd} {md}; cp {src} {bin}; chown {owner} {bin}; chmod 755 {bin}; \
+             if [ -f {m} ]; then cp {m} {m}.devicetally-backup; fi; cp {tmp} {m}; chown {owner} {m}; chmod 644 {m}",
+            bd = sh(BIN_DIR), md = sh(Path::new(MANAGED).parent().unwrap().to_str().unwrap()), src = sh(tracker), bin = sh(BIN), m = sh(MANAGED), tmp = sh(tmp)
+        )
+    }
+}
+
+/// The admin script that puts back settings without our hooks (`tmp`) and removes the system tracker.
+pub fn unlock_script(tmp: &str) -> String {
+    if cfg!(windows) {
+        format!("$ErrorActionPreference='Stop'; if (Test-Path {m}) {{ Copy-Item -Force {t} {m} }}; Remove-Item -Force -ErrorAction SilentlyContinue {b}", m = ps(MANAGED), t = ps(tmp), b = ps(BIN))
+    } else {
+        let owner = if cfg!(target_os = "macos") { "root:wheel" } else { "root:root" };
+        format!("set -e; if [ -f {m} ]; then cp {t} {m}; chown {owner} {m}; chmod 644 {m}; fi; rm -f {b}", m = sh(MANAGED), t = sh(tmp), b = sh(BIN))
+    }
+}
+
+/// Runs a script as an administrator: macOS asks for an admin password, Linux through pkexec
+/// (polkit), Windows through its admin prompt (UAC).
 pub fn as_admin(script: &str, prompt: &str) -> Result<(), String> {
-    let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
-    let apple = format!("do shell script \"{}\" with prompt \"{}\" with administrator privileges", esc(script), esc(prompt));
-    let out = std::process::Command::new("osascript").arg("-e").arg(apple).output().map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
+    let out = {
+        let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+        let apple = format!("do shell script \"{}\" with prompt \"{}\" with administrator privileges", esc(script), esc(prompt));
+        std::process::Command::new("osascript").arg("-e").arg(apple).output().map_err(|e| e.to_string())?
+    };
+    #[cfg(windows)]
+    let out = {
+        use base64::Engine;
+        use std::os::windows::process::CommandExt;
+        let _ = prompt;
+        let utf16: Vec<u8> = script.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+        let enc = base64::engine::general_purpose::STANDARD.encode(utf16);
+        let outer = format!("$p = Start-Process powershell -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile','-EncodedCommand','{enc}'; exit $p.ExitCode");
+        std::process::Command::new("powershell").args(["-NoProfile", "-Command", &outer]).creation_flags(0x0800_0000).output().map_err(|e| e.to_string())?
+    };
+    #[cfg(all(not(target_os = "macos"), not(windows)))]
+    let out = {
+        let _ = prompt;
+        std::process::Command::new("pkexec").args(["sh", "-c", script]).output().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { "Locking needs pkexec (polkit), which isn't installed.".to_string() } else { e.to_string() })?
+    };
     if out.status.success() {
         return Ok(());
     }
     let err = String::from_utf8_lossy(&out.stderr);
-    Err(if err.contains("-128") { "Cancelled.".into() } else { err.trim().to_string() })
+    Err(if err.contains("-128") || err.contains("canceled by the user") || err.contains("cancelled by the user") || out.status.code() == Some(126) { "Cancelled.".into() } else if err.trim().is_empty() { format!("The administrator step didn't finish ({}).", out.status) } else { err.trim().to_string() })
 }
 
 /// Single-quotes a path for sh.
 pub fn sh(p: &str) -> String {
     format!("'{}'", p.replace('\'', "'\\''"))
+}
+
+/// Single-quotes a path for PowerShell.
+pub fn ps(p: &str) -> String {
+    format!("'{}'", p.replace('\'', "''"))
 }
 
 #[cfg(test)]
@@ -127,5 +196,13 @@ mod tests {
     #[test]
     fn quotes_for_the_shell() {
         assert_eq!(sh("/a b/it's"), "'/a b/it'\\''s'");
+        assert_eq!(ps(r"C:\a b\it's"), r"'C:\a b\it''s'");
+    }
+
+    #[test]
+    fn scripts_copy_the_tracker_and_settings() {
+        let l = lock_script("/tmp/dt", "/tmp/m.json");
+        assert!(l.contains(BIN) && l.contains(MANAGED) && l.contains("devicetally-backup"));
+        assert!(unlock_script("/tmp/m.json").contains(BIN));
     }
 }

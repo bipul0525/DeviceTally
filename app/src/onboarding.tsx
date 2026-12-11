@@ -204,7 +204,7 @@ export function Onboarding({ done: finished }: { done: () => void }) {
   return (
     <div class="ob">
       <h1>Welcome to DeviceTally</h1>
-      <p>One menu-bar app for all your computers: AI coding usage, agent status, system stats and storage.</p>
+      <p>Know when your agents are done or need you, on every computer, and what they cost.</p>
       <div class="ob-cards">
         <button class="ob-card" onClick={() => setPath('setup')}>
           <strong>Set up DeviceTally</strong><span>First time. Creates your private server in a free Cloudflare account and makes this computer the admin.</span>
@@ -214,6 +214,9 @@ export function Onboarding({ done: finished }: { done: () => void }) {
         </button>
         <button class="ob-card" onClick={() => setPath('signin')}>
           <strong>Sign in as admin</strong><span>You already have a server and want to manage it from here.</span>
+        </button>
+        <button class="ob-card" disabled={busy} onClick={async () => { setBusy(true); setErr(''); try { await invoke('setup_local'); await invoke('set_modules', { modules: { usage: false, system: false, storage: false, devices: false } }); done() } catch (x) { setErr(String(x)) } finally { setBusy(false) } }}>
+          <strong>Agent alerts only</strong><span>The lightest setup: a ring in the menu bar and alerts when an agent is done or needs you, on this computer and your phone. Turn more on any time.</span>
         </button>
         <button class="ob-card" disabled={busy} onClick={async () => { setBusy(true); setErr(''); try { await invoke('setup_local'); done() } catch (x) { setErr(String(x)) } finally { setBusy(false) } }}>
           <strong>{busy ? 'Setting up…' : 'Just this computer'}</strong><span>No server: your AI usage, agent status, system monitor and storage on this computer only. Nothing leaves it. You can connect to a server later.</span>

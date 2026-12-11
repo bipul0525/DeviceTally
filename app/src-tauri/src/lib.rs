@@ -984,12 +984,12 @@ async fn heartbeat(app: &AppHandle) {
 async fn lock_status() -> Result<Value, String> {
     let locked = lock::is_locked();
     // The system copy only changes when relocking; after an app update it may be older.
-    let bundled = std::env::current_exe().ok().map(|e| e.with_file_name("devicetally")).and_then(|p| std::fs::read(p).ok());
+    let bundled = std::env::current_exe().ok().map(|e| e.with_file_name(if cfg!(windows) { "devicetally.exe" } else { "devicetally" })).and_then(|p| std::fs::read(p).ok());
     let outdated = locked && bundled.is_some_and(|b| std::fs::read(lock::BIN).ok().is_some_and(|s| s != b));
-    Ok(serde_json::json!({ "locked": locked, "outdated": outdated, "supported": cfg!(target_os = "macos") }))
+    Ok(serde_json::json!({ "locked": locked, "outdated": outdated, "supported": true }))
 }
 
-/// Locks this computer (admin, macOS): the tracker into a system folder and DeviceTally's hooks into
+/// Locks this computer (admin; macOS, Windows, Linux): the tracker into a system folder and DeviceTally's hooks into
 /// Claude Code's system-wide settings. macOS asks for an administrator's password.
 #[tauri::command]
 async fn lock_computer(app: AppHandle, state: State<'_, AppState>, only_ours: bool, block_skip: bool) -> Result<(), String> {
@@ -997,37 +997,24 @@ async fn lock_computer(app: AppHandle, state: State<'_, AppState>, only_ours: bo
     if state.token(&server).is_none() {
         return Err("Sign in as admin first.".into());
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (app, only_ours, block_skip);
-        return Err("Locking is available on macOS for now.".into());
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let agent = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("devicetally");
-        let existing = std::fs::read_to_string(lock::MANAGED).unwrap_or_default();
-        let merged = lock::with_hooks(&existing, only_ours, block_skip)?;
-        let tmp = app.path().app_data_dir().map_err(|e| e.to_string())?.join("managed-settings.json");
-        std::fs::create_dir_all(tmp.parent().unwrap()).map_err(|e| e.to_string())?;
-        std::fs::write(&tmp, merged).map_err(|e| e.to_string())?;
-        let (bin_dir, bin, managed) = (lock::sh(lock::BIN_DIR), lock::sh(lock::BIN), lock::sh(lock::MANAGED));
-        let script = format!(
-            "set -e; mkdir -p {bin_dir} '/Library/Application Support/ClaudeCode'; cp {src} {bin}; chown root:wheel {bin}; chmod 755 {bin}; \
-             if [ -f {managed} ]; then cp {managed} {managed}.devicetally-backup; fi; cp {tmp} {managed}; chown root:wheel {managed}; chmod 644 {managed}",
-            src = lock::sh(&agent.to_string_lossy()),
-            tmp = lock::sh(&tmp.to_string_lossy()),
-        );
-        let r = lock::as_admin(&script, "DeviceTally wants to lock tracking on this Mac, so it can't be turned off without an administrator.");
-        let _ = std::fs::remove_file(&tmp);
-        r?;
-        // The tracker drops its user-level hooks at its next sync (they'd run twice).
-        let _ = std::process::Command::new(lock::BIN).arg("sync").spawn();
-        heartbeat(&app).await;
-        Ok(())
-    }
+    let agent = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name(if cfg!(windows) { "devicetally.exe" } else { "devicetally" });
+    let existing = std::fs::read_to_string(lock::MANAGED).unwrap_or_default();
+    let merged = lock::with_hooks(&existing, only_ours, block_skip)?;
+    let tmp = app.path().app_data_dir().map_err(|e| e.to_string())?.join("managed-settings.json");
+    std::fs::create_dir_all(tmp.parent().unwrap()).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, merged).map_err(|e| e.to_string())?;
+    let script = lock::lock_script(&agent.to_string_lossy(), &tmp.to_string_lossy());
+    let r = tokio::task::spawn_blocking(move || lock::as_admin(&script, "DeviceTally wants to lock tracking on this computer, so it can't be turned off without an administrator.")).await.map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(&tmp);
+    r?;
+    audit(&["lock"]);
+    // The tracker drops its user-level hooks at its next sync (they'd run twice).
+    let _ = std::process::Command::new(lock::BIN).arg("sync").spawn();
+    heartbeat(&app).await;
+    Ok(())
 }
 
-/// Unlocks (admin, macOS): removes DeviceTally's hooks from the system-wide settings and the
+/// Unlocks (admin): removes DeviceTally's hooks from the system-wide settings and the
 /// system copy of the tracker; the tracker puts its user-level hooks back at the next sync.
 #[tauri::command]
 async fn unlock_computer(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
@@ -1035,26 +1022,20 @@ async fn unlock_computer(app: AppHandle, state: State<'_, AppState>) -> Result<(
     if state.token(&server).is_none() {
         return Err("Sign in as admin first.".into());
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = app;
-        return Err("Locking is available on macOS for now.".into());
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let existing = std::fs::read_to_string(lock::MANAGED).unwrap_or_default();
-        let cleaned = if existing.trim().is_empty() { "{}".to_string() } else { lock::without_hooks(&existing)? };
-        let tmp = app.path().app_data_dir().map_err(|e| e.to_string())?.join("managed-settings.json");
-        std::fs::write(&tmp, cleaned).map_err(|e| e.to_string())?;
-        let script = format!("set -e; if [ -f {m} ]; then cp {t} {m}; chown root:wheel {m}; chmod 644 {m}; fi; rm -f {b}", m = lock::sh(lock::MANAGED), t = lock::sh(&tmp.to_string_lossy()), b = lock::sh(lock::BIN));
-        let r = lock::as_admin(&script, "DeviceTally wants to unlock tracking on this Mac.");
-        let _ = std::fs::remove_file(&tmp);
-        r?;
-        let agent = agent_dir().join("bin").join("devicetally");
-        let _ = std::process::Command::new(agent).arg("sync").spawn();
-        heartbeat(&app).await;
-        Ok(())
-    }
+    let existing = std::fs::read_to_string(lock::MANAGED).unwrap_or_default();
+    let cleaned = if existing.trim().is_empty() { "{}".to_string() } else { lock::without_hooks(&existing)? };
+    let tmp = app.path().app_data_dir().map_err(|e| e.to_string())?.join("managed-settings.json");
+    std::fs::create_dir_all(tmp.parent().unwrap()).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, cleaned).map_err(|e| e.to_string())?;
+    let script = lock::unlock_script(&tmp.to_string_lossy());
+    let r = tokio::task::spawn_blocking(move || lock::as_admin(&script, "DeviceTally wants to unlock tracking on this computer.")).await.map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(&tmp);
+    r?;
+    audit(&["unlock"]);
+    let agent = agent_dir().join("bin").join(if cfg!(windows) { "devicetally.exe" } else { "devicetally" });
+    let _ = std::process::Command::new(agent).arg("sync").spawn();
+    heartbeat(&app).await;
+    Ok(())
 }
 
 /// The menu bar's own appearance, read from a menu-bar item (it follows the wallpaper, not only the
@@ -1097,6 +1078,7 @@ fn draw_menubar(app: &AppHandle) {
         agent,
         tick: if cfg.agent_animate { ((now_ms() as u64 / menubar::RING_MS) % menubar::RING_STEPS as u64) as u8 } else { menubar::RING_STILL },
         tokens: state.tokens_today.lock().unwrap().clone(),
+        limit: limit_text(&state),
         stats: if needs_stats && fresh {
             state.last_stats.lock().unwrap().clone()
         } else if needs_stats {
@@ -1222,6 +1204,13 @@ fn draw_menubar(app: &AppHandle) {
     });
 }
 
+/// The 5-hour plan limit for the menu bar ("62%"), while its window is current.
+fn limit_text(state: &AppState) -> Option<String> {
+    let l = state.limits.lock().unwrap().clone()?;
+    let w = l.five_hour?;
+    (w.resets_at > now_ms()).then(|| format!("{:.0}%", w.used))
+}
+
 /// The menu bar as configured, without the items of modules that are off.
 fn menubar_shown(state: &AppState) -> menubar::MenuBar {
     let c = state.config.lock().unwrap();
@@ -1269,7 +1258,7 @@ fn draw_ring(app: &AppHandle) -> bool {
     }
     #[cfg(target_os = "macos")]
     {
-        let values = menubar::Values { agent, tick: ((now_ms() as u64 / menubar::RING_MS) % menubar::RING_STEPS as u64) as u8, tokens: None, stats: Default::default(), now: chrono::Local::now().naive_local(), battery_anim: 0 };
+        let values = menubar::Values { agent, tick: ((now_ms() as u64 / menubar::RING_MS) % menubar::RING_STEPS as u64) as u8, tokens: None, limit: None, stats: Default::default(), now: chrono::Local::now().naive_local(), battery_anim: 0 };
         let one = menubar::MenuBar { items: vec!["agent".into()], solo: true, ..cfg.clone() };
         let u = menubar::units(&one, &values);
         let colored = one.colored() || u.iter().any(|x| x.color.is_some());
@@ -1440,6 +1429,7 @@ async fn menubar_preview(state: State<'_, AppState>, mut cfg: menubar::MenuBar) 
         agent: activity::agent(&sessions, now_ms(), *state.activity_seen.lock().unwrap()),
         tick: ((now_ms() as u64 / menubar::RING_MS) % menubar::RING_STEPS as u64) as u8,
         tokens: state.tokens_today.lock().unwrap().clone().or(Some("151M".into())),
+        limit: limit_text(&state).or(Some("62%".into())),
         stats,
         now: chrono::Local::now().naive_local(),
         battery_anim: 0,

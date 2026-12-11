@@ -243,6 +243,8 @@ pub struct Values {
     /// Animation step for the working ring (0..7).
     pub tick: u8,
     pub tokens: Option<String>,
+    /// Plan limit, 5-hour window, e.g. "62%" (Claude Code's statusline).
+    pub limit: Option<String>,
     pub stats: crate::stats::Stats,
     pub now: chrono::NaiveDateTime,
     /// Steps into the charger plugged in / unplugged animation (0 = none).
@@ -275,6 +277,7 @@ pub fn units(cfg: &MenuBar, v: &Values) -> Vec<Unit> {
         };
         match item.as_str() {
             "tokens" => push("tokens", "T", "TOKENS", Some(Icon::Tokens), v.tokens.clone().unwrap_or_else(|| "–".into()), "888M"),
+            "limit" => push("pct", "5H", "5H", None, v.limit.clone().unwrap_or_else(|| "–".into()), "100%"),
             "net" => {
                 // Arrows are the icon; "none" hides them.
                 push("net", "↑", "↑", None, crate::stats::rate(s.net_up), "888K");
@@ -1073,6 +1076,7 @@ mod tests {
             agent: (Agent::Done, 1),
             tick: 0,
             tokens: Some("151M".into()),
+            limit: Some("62%".into()),
             stats: crate::stats::Stats { cpu: 23.4, mem_used: 6, mem_total: 10, disk_free: 212_000_000_000, net_down: 1_260_000.0, net_up: 48_000.0, battery: Some(82.0), charging: false, cpu_temp: Some(47.4), ..Default::default() },
             battery_anim: 0,
             now: chrono::NaiveDate::from_ymd_opt(2026, 10, 4).unwrap().and_hms_opt(14, 5, 0).unwrap(),

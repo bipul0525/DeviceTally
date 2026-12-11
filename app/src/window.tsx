@@ -939,11 +939,10 @@ function LockGroup() {
     <section class="section"><h2>Lock this computer</h2>
       <div class="group">
         <div class="field"><span>{st.locked ? '🔒 Locked' : 'Not locked'}<div class="hint" style={{ margin: 0 }}>
-          {st.locked ? 'Claude Code always runs DeviceTally\'s hooks here, in every settings folder, terminal and editor. Changing that needs this Mac\'s admin password.'
-            : 'Puts DeviceTally\'s hooks in Claude Code\'s system-wide settings, so tracking can\'t be turned off or bypassed with another settings folder without this Mac\'s admin password.'}</div></span>
+          {st.locked ? 'Only an administrator of this computer can turn tracking off.' : 'Tracking can only be turned off by an administrator of this computer.'}</div></span>
           {st.supported && (st.locked
             ? <span>{st.outdated && <button class="btn primary" disabled={busy} onClick={run('lock_computer', opts)}>Update lock</button>} <button class="btn" disabled={busy} onClick={run('unlock_computer')}>Unlock</button></span>
-            : <button class="btn primary" disabled={busy} onClick={run('lock_computer', opts)}>{busy ? 'Waiting for the password…' : 'Lock'}</button>)}
+            : <button class="btn primary" disabled={busy} onClick={run('lock_computer', opts)}>{busy ? 'Waiting for the administrator…' : 'Lock'}</button>)}
         </div>
         {st.outdated && <div class="field"><span class="warn">The locked tracker is older than this app. Update the lock to use the new one.</span></div>}
         {!st.locked && st.supported && <>
@@ -952,9 +951,8 @@ function LockGroup() {
           <div class="field"><label for="lk2">Only DeviceTally's hooks<div class="hint" style={{ margin: 0 }}>Hooks the person adds themselves won't run.</div></label>
             <input id="lk2" type="checkbox" checked={opts.only_ours} onChange={(e) => setOpts({ ...opts, only_ours: e.currentTarget.checked })} /></div>
         </>}
-        {!st.supported && <div class="field"><span class="hint" style={{ margin: 0 }}>Available on macOS for now.</span></div>}
       </div>
-      <p class="hint">Works fully when the person uses a standard (not administrator) Mac account and doesn't know the admin password. macOS asks for an administrator's password.</p>
+      <p class="hint">Best on a standard (not administrator) account. The system asks for an administrator.</p>
       {msg && <p class="hint" role="status">{msg}</p>}
     </section>
   )
@@ -1212,7 +1210,7 @@ function AlertRow({ title, hint, banner, soundOn, sound, onBanner, onSoundOn, on
 const COLORS: [string, string][] = [['', 'Menu bar colour'], ['#ffffff', 'White'], ['#34c759', 'Green'], ['#0a84ff', 'Blue'], ['#ff9f0a', 'Orange'], ['#ff453a', 'Red'], ['#bf5af2', 'Purple'], ['#ffd60a', 'Yellow']]
 const presetScale = (c: MenuBarCfg) => c.scale > 0 ? c.scale : c.size === 'tiny' ? 0.85 : c.size === 'normal' ? 1.2 : 1
 const presetGap = (c: MenuBarCfg) => c.gap_pt != null ? c.gap_pt : c.gap > 0 ? c.gap : c.spacing === 'tight' ? 3 : c.spacing === 'loose' ? 9 : 5.5
-const MB_ITEMS: [string, string][] = [['agent', 'Agent status'], ['tokens', 'Tokens today'], ['net', 'Network ↑ ↓'], ['cpu', 'CPU'], ['temp', 'CPU temperature'], ['mem', 'Memory'], ['disk', 'Disk free'], ['battery', 'Battery'], ['clock', 'Clock']]
+const MB_ITEMS: [string, string][] = [['agent', 'Agent status'], ['limit', 'Plan limit (5 h)'], ['tokens', 'Tokens today'], ['net', 'Network ↑ ↓'], ['cpu', 'CPU'], ['temp', 'CPU temperature'], ['mem', 'Memory'], ['disk', 'Disk free'], ['battery', 'Battery'], ['clock', 'Clock']]
 // Same keys as FONTS in menubar.rs (fonts every Mac has).
 const FONTS: [string, string, string][] = [
   ['system', 'System (SF Pro)', 'system-ui'], ['rounded', 'SF Pro Rounded', 'ui-rounded'], ['mono', 'SF Mono', 'ui-monospace'],
@@ -1345,7 +1343,7 @@ function Tiles<T extends string>({ value, options, onChange, label }: { value: T
 }
 
 // Example values for the tiles (what each item looks like with a label, an icon, or neither).
-const SAMPLE: Record<string, [string, string]> = { tokens: ['T', '48M'], net: ['↑', '2.4M'], cpu: ['CPU', '23%'], temp: ['TEMP', '47°'], mem: ['MEM', '61%'], disk: ['SSD', '212G'], battery: ['BAT', '82%'], clock: ['', '9:41'] }
+const SAMPLE: Record<string, [string, string]> = { limit: ['5H', '62%'], tokens: ['T', '48M'], net: ['↑', '2.4M'], cpu: ['CPU', '23%'], temp: ['TEMP', '47°'], mem: ['MEM', '61%'], disk: ['SSD', '212G'], battery: ['BAT', '82%'], clock: ['', '9:41'] }
 const SampleIcon = ({ k }: { k: string }) => <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{NAV_ICON[k]}</svg>
 const Ring = ({ word }: { word?: boolean }) => <span class="ring-sample"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="currentColor" /><path d="M4.8 8.3l2 2 4.3-4.6" fill="none" stroke="var(--bg-tile, #fff)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>{word && <span>Done</span>}</span>
 
@@ -1541,6 +1539,7 @@ const NAV_ICON: Record<string, ComponentChildren> = {
   alerts: <><path d="M4.5 11V7.5a3.5 3.5 0 0 1 7 0V11l1 1.2H3.5z" /><path d="M7 13.5a1.2 1.2 0 0 0 2 0" /></>,
   agent: <><circle cx="8" cy="8" r="5" /><path d="M5.8 8.2l1.5 1.5 3-3.2" /></>,
   tokens: <path d="M8 2.5l1.2 3.3 3.3 1.2-3.3 1.2L8 11.5 6.8 8.2 3.5 7l3.3-1.2z" />,
+  limit: <><circle cx="8" cy="8" r="5.5" opacity=".35" /><path d="M8 2.5a5.5 5.5 0 0 1 4.8 8.2" /></>,
   net: <path d="M5.5 12.5v-9M3.5 5.5l2-2 2 2M10.5 3.5v9M8.5 10.5l2 2 2-2" />,
   cpu: <><rect x="4.5" y="4.5" width="7" height="7" rx="1" /><path d="M6.5 2.5v2M9.5 2.5v2M6.5 11.5v2M9.5 11.5v2M2.5 6.5h2M2.5 9.5h2M11.5 6.5h2M11.5 9.5h2" /></>,
   temp: <><path d="M7 3.5a1 1 0 0 1 2 0v5.3a2.5 2.5 0 1 1-2 0z" /></>,
