@@ -152,15 +152,16 @@ func Add(dir, actor, action string, detail json.RawMessage) (*Entry, error) {
 		}
 		detail = marshal(v)
 	}
-	key, err := Key(dir)
-	if err != nil {
-		return nil, err
-	}
+	// The lock first: the very first writers would otherwise each create a key.
 	unlock, err := lock(dir)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
+	key, err := Key(dir)
+	if err != nil {
+		return nil, err
+	}
 	list, err := Read(dir)
 	if err != nil {
 		return nil, err
@@ -220,6 +221,7 @@ func check(list []Entry, pub ed25519.PublicKey) int64 {
 // lock lets one writer append at a time (a lock file; one older than 10 s is from a crash).
 func lock(dir string) (func(), error) {
 	p := filepath.Join(dir, "audit.lock")
+	os.MkdirAll(dir, 0o700)
 	for start := time.Now(); time.Since(start) < 5*time.Second; time.Sleep(10 * time.Millisecond) {
 		f, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err == nil {
