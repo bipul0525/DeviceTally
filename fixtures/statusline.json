@@ -1,0 +1,15 @@
+{
+  "hook_event_name": "Status",
+  "session_id": "abc123",
+  "transcript_path": "/home/me/.claude/projects/-home-me-web-app/abc123.jsonl",
+  "cwd": "/home/me/web-app",
+  "model": {"id": "claude-opus-4-7", "display_name": "Opus"},
+  "workspace": {"current_dir": "/home/me/web-app", "project_dir": "/home/me/web-app"},
+  "version": "2.1.300",
+  "cost": {"total_cost_usd": 0.0123, "total_duration_ms": 45000},
+  "context_window": {"used_percentage": 8, "remaining_percentage": 92},
+  "rate_limits": {
+    "five_hour": {"used_percentage": 62.5, "resets_at": 1738425600},
+    "seven_day": {"used_percentage": 31, "resets_at": 1738857600}
+  }
+}

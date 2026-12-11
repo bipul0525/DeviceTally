@@ -103,3 +103,61 @@ func TestManagedHasOurs(t *testing.T) {
 		t.Fatal("someone else's hook isn't ours")
 	}
 }
+
+// The blocking approve hook and the async hooks are told apart: neither removes the other.
+func TestApproveHookAndAsyncHooksKeepApart(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "settings.json")
+	os.WriteFile(p, []byte(existing), 0o600)
+	exe := "/Users/me/.devicetally/bin/devicetally"
+	InstallApprove(p, exe)
+	if UserHasOurs(p) {
+		t.Fatal("the approve hook alone isn't the tracking hooks")
+	}
+	Install(p, exe)
+	if changed, _ := InstallApprove(p, exe); changed {
+		t.Fatal("approve hook already in place")
+	}
+	approve := func() map[string]any {
+		for _, g := range read(t, p)["hooks"].(map[string]any)["PermissionRequest"].([]any) {
+			h := g.(map[string]any)["hooks"].([]any)[0].(map[string]any)
+			if h["command"] == ApproveCommand(exe) {
+				return h
+			}
+		}
+		return nil
+	}
+	if h := approve(); h == nil || h["async"] != nil || h["timeout"] != 130.0 {
+		t.Fatalf("one blocking hook with a 130 s timeout: %v", h)
+	}
+	Uninstall(p)
+	if approve() == nil || UserHasOurs(p) {
+		t.Fatal("removing the async hooks keeps the approve hook")
+	}
+	Install(p, exe)
+	UninstallApprove(p)
+	if read(t, p)["hooks"].(map[string]any)["PermissionRequest"] == nil || !UserHasOurs(p) {
+		t.Fatal("removing the approve hook keeps the async ones")
+	}
+	if approve() != nil {
+		t.Fatal("approve hook left behind")
+	}
+}
+
+func TestStatusLineSetAndRestore(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "settings.json")
+	os.WriteFile(p, []byte(`{"statusLine":{"type":"command","command":"~/bin/line.sh","padding":1}}`), 0o600)
+	prev, ours, err := SetStatusLine(p, "/x/devicetally")
+	if err != nil || ours || prev["command"] != "~/bin/line.sh" {
+		t.Fatal(prev, ours, err)
+	}
+	if prev, ours, _ := SetStatusLine(p, "/x/devicetally"); prev != nil || !ours {
+		t.Fatal("already ours")
+	}
+	RestoreStatusLine(p, prev)
+	if sl := read(t, p)["statusLine"].(map[string]any); sl["command"] != "~/bin/line.sh" || sl["padding"] != 1.0 {
+		t.Fatal(sl)
+	}
+	if changed, _ := RestoreStatusLine(p, nil); changed {
+		t.Fatal("not ours: left alone")
+	}
+}

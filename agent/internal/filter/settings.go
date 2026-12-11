@@ -25,6 +25,8 @@ type Settings struct {
 	AutoUpdate      bool     `json:"auto_update"`
 	// Other AI tools to read with tokscale, by tokscale client id. Off unless turned on.
 	Tools map[string]bool `json:"tools"`
+	// Pausing, uninstalling and disconnecting need the admin's approval (devicetally request).
+	RequireApproval bool `json:"require_approval"`
 }
 
 func Defaults() Settings {

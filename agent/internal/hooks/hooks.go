@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -21,13 +22,28 @@ const marker = "devicetally"
 // Command is the hook command for one event. The path is quoted for spaces (and Windows).
 func Command(exe, event string) string { return fmt.Sprintf(`"%s" hook %s`, exe, event) }
 
-func ours(h any) bool {
+// ApproveCommand is the one blocking PermissionRequest hook (approve from the phone). It has no
+// " hook " in it, so installing or removing the async hooks leaves it alone, and the other way round.
+func ApproveCommand(exe string) string { return fmt.Sprintf(`"%s" approve-hook`, exe) }
+
+func command(h any) string {
 	m, _ := h.(map[string]any)
 	cmd, _ := m["command"].(string)
+	return cmd
+}
+
+func ours(h any) bool {
+	cmd := command(h)
 	return strings.Contains(cmd, marker) && strings.Contains(cmd, " hook ")
 }
 
-func load(path string) (map[string]any, []byte, error) {
+func oursApprove(h any) bool {
+	cmd := command(h)
+	return strings.Contains(cmd, marker) && strings.HasSuffix(cmd, " approve-hook")
+}
+
+// Load reads a Claude settings file (empty when missing) and its original bytes, for Save's backup.
+func Load(path string) (map[string]any, []byte, error) {
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return map[string]any{}, nil, nil
@@ -44,7 +60,8 @@ func load(path string) (map[string]any, []byte, error) {
 	return s, b, nil
 }
 
-func save(path string, s map[string]any, original []byte) error {
+// Save writes the settings atomically, backing up the original next to it first.
+func Save(path string, s map[string]any, original []byte) error {
 	if original != nil {
 		backup := fmt.Sprintf("%s.devicetally-backup-%s", path, time.Now().Format("20060102-150405"))
 		if err := os.WriteFile(backup, original, 0o600); err != nil {
@@ -55,6 +72,9 @@ func save(path string, s map[string]any, original []byte) error {
 	if err != nil {
 		return err
 	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
 	tmp := path + ".devicetally-tmp"
 	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
 		return err
@@ -62,8 +82,8 @@ func save(path string, s map[string]any, original []byte) error {
 	return os.Rename(tmp, path)
 }
 
-// strip removes our hook entries, dropping matcher groups and events left empty.
-func strip(s map[string]any) (changed bool) {
+// strip removes the hook entries match picks, dropping matcher groups and events left empty.
+func strip(s map[string]any, match func(any) bool) (changed bool) {
 	hooks, _ := s["hooks"].(map[string]any)
 	for ev, v := range hooks {
 		groups, _ := v.([]any)
@@ -73,7 +93,7 @@ func strip(s map[string]any) (changed bool) {
 			list, _ := gm["hooks"].([]any)
 			var kept []any
 			for _, h := range list {
-				if ours(h) {
+				if match(h) {
 					changed = true
 				} else {
 					kept = append(kept, h)
@@ -100,12 +120,12 @@ func strip(s map[string]any) (changed bool) {
 
 // Install adds (or refreshes) our hooks. Returns false if they were already exactly in place.
 func Install(path, exe string) (bool, error) {
-	s, original, err := load(path)
+	s, original, err := Load(path)
 	if err != nil {
 		return false, err
 	}
 	before, _ := json.Marshal(s)
-	strip(s)
+	strip(s, ours)
 	hooks, _ := s["hooks"].(map[string]any)
 	if hooks == nil {
 		hooks = map[string]any{}
@@ -121,16 +141,57 @@ func Install(path, exe string) (bool, error) {
 	if string(before) == string(after) {
 		return false, nil
 	}
-	return true, save(path, s, original)
+	return true, Save(path, s, original)
 }
 
-func Uninstall(path string) (bool, error) {
-	s, original, err := load(path)
+// Uninstall removes the async hooks (not the approve hook: see UninstallApprove).
+func Uninstall(path string) (bool, error) { return remove(path, ours) }
+
+// UninstallApprove removes the blocking approve-from-the-phone hook.
+func UninstallApprove(path string) (bool, error) { return remove(path, oursApprove) }
+
+func remove(path string, match func(any) bool) (bool, error) {
+	s, original, err := Load(path)
 	if err != nil || original == nil {
 		return false, err
 	}
-	if !strip(s) {
+	if !strip(s, match) {
 		return false, nil
 	}
-	return true, save(path, s, original)
+	return true, Save(path, s, original)
 }
+
+// InstallApprove adds the one blocking PermissionRequest hook (not async: Claude Code waits for its
+// answer; 130 s covers the 120 s it waits for the phone).
+func InstallApprove(path, exe string) (bool, error) {
+	s, original, err := Load(path)
+	if err != nil {
+		return false, err
+	}
+	// Already there (one entry, this command): leave it where it is.
+	var found []any
+	for _, g := range asList(asMap(s["hooks"])["PermissionRequest"]) {
+		for _, h := range asList(asMap(g)["hooks"]) {
+			if oursApprove(h) {
+				found = append(found, h)
+			}
+		}
+	}
+	if len(found) == 1 && command(found[0]) == ApproveCommand(exe) {
+		return false, nil
+	}
+	strip(s, oursApprove)
+	hooks, _ := s["hooks"].(map[string]any)
+	if hooks == nil {
+		hooks = map[string]any{}
+		s["hooks"] = hooks
+	}
+	groups, _ := hooks["PermissionRequest"].([]any)
+	hooks["PermissionRequest"] = append(groups, map[string]any{
+		"hooks": []any{map[string]any{"type": "command", "command": ApproveCommand(exe), "timeout": 130}},
+	})
+	return true, Save(path, s, original)
+}
+
+func asMap(v any) map[string]any { m, _ := v.(map[string]any); return m }
+func asList(v any) []any         { l, _ := v.([]any); return l }

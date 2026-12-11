@@ -70,6 +70,15 @@ type State struct {
 	HostsLines []string `json:"hosts_lines,omitempty"`
 	// Last modified time (ms) of each known transcript, to tell a deleted transcript from old cleanup.
 	Seen map[string]int64 `json:"seen,omitempty"`
+	// Last audit.log seq the server has.
+	AuditSeq int64 `json:"audit_seq,omitempty"`
+	// The server's approval-signing key (base64), pinned at first sight; a different one is refused.
+	ServerPubkey string `json:"server_pubkey,omitempty"`
+	// Whether this computer's settings need the admin's approval to pause or uninstall, as last
+	// seen from the server (used when it can't be reached).
+	RequireApproval bool `json:"require_approval,omitempty"`
+	// When an approved pause ends (ms; 0: until resumed).
+	PausedUntil int64 `json:"paused_until,omitempty"`
 }
 
 func path() string { return filepath.Join(Dir(), "state.json") }

@@ -50,9 +50,20 @@ Setting up
   devicetally pause | resume          Stop / restart tracking on this computer
   devicetally update [--rollback]     Install the latest release (checksum-verified), or undo the last update
   devicetally uninstall               Remove the hooks and this computer's local data
+  devicetally request pause|uninstall|disconnect [--minutes N] [--reason TEXT]
+                                      Ask your admin, when your server requires approval
+                                      (pause and uninstall then take the approval: --token T)
   devicetally version
 
-Add --json to usage, agents, storage, clean, status or devicetally alone for output scripts can read.
+Plan limits, alerts and the audit log
+  devicetally statusline on | off     Use DeviceTally as Claude Code's statusline (keeps yours showing)
+  devicetally alert send --event done|needs_you|long|limit|test [--channels telegram,ntfy,...]
+                                      Send an alert to your own channels (set up in the app)
+  devicetally approve on | off        Answer Claude Code's permission requests from your phone while away
+  devicetally audit [--verify]        What was paused, removed or changed here, with its chain check
+  devicetally audit add --actor user|admin|app|tracker --action WORD [--detail JSON]
+
+Add --json to usage, agents, storage, clean, status, audit or devicetally alone for output scripts can read.
 `
 
 func main() {
@@ -70,6 +81,19 @@ func main() {
 	case "hook":
 		hook() // never fails visibly: Claude Code must not be affected
 		return
+	case "approve-hook":
+		approveHook(os.Stdin, os.Stdout) // blocking, but returns at once unless you're away
+		return
+	case "statusline":
+		err = statuslineCmd(os.Args[2:])
+	case "alert":
+		err = alertCmd(os.Args[2:])
+	case "approve":
+		err = approveCmd(os.Args[2:])
+	case "audit":
+		err = auditCmd(os.Args[2:])
+	case "request":
+		err = requestCmd(os.Args[2:])
 	case "codex-notify":
 		codexNotify() // run by Codex after each finished turn
 		return
@@ -91,10 +115,12 @@ func main() {
 		err = cleanCmd(os.Args[2:])
 	case "status":
 		err = status(len(os.Args) > 2 && os.Args[2] == "--json")
-	case "pause", "resume":
-		err = setPaused(os.Args[1] == "pause")
+	case "pause":
+		err = pauseCmd(os.Args[2:])
+	case "resume":
+		err = setPaused(false, nil, "user")
 	case "uninstall":
-		err = uninstall()
+		err = uninstallCmd(os.Args[2:])
 	case "update":
 		err = updateCmd(len(os.Args) > 2 && os.Args[2] == "--rollback")
 	case "version":
@@ -225,9 +251,16 @@ func syncCmd() error {
 		if st.DeviceKey == "" {
 			return fmt.Errorf("not enrolled: run `devicetally enroll <server-url> <code>`")
 		}
+		if st.Paused && st.PausedUntil > 0 && time.Now().UnixMilli() >= st.PausedUntil {
+			if err := setPaused(false, nil, "tracker"); err != nil { // the approved pause is over
+				return err
+			}
+			st, _ = state.Load()
+		}
 		c := client(st)
 		cfg, err := syncer.Run(st, c, state.ClaudeDirs())
 		if err == nil {
+			noteConfig(st, cfg)
 			// Other AI tools never block Claude Code's sync; their error is kept separately.
 			st.ToolsError = ""
 			if terr := syncer.RunTools(st, c, cfg); terr != nil {
@@ -243,6 +276,7 @@ func syncCmd() error {
 		writeHealth(st, locked)
 		if err == nil {
 			reportHealth(c, st)
+			uploadAudit(c, st)
 		}
 		if err != nil {
 			st.LastError = err.Error()
@@ -414,7 +448,9 @@ func autoUpdate(st *state.State) {
 		return
 	}
 	if rel, err := latestRelease(st, cfg); err == nil && update.Newer(rel.Version, Version) {
-		update.Install(rel, installedPath())
+		if update.Install(rel, installedPath()) == nil {
+			logAudit("tracker", "update", map[string]string{"from": Version, "to": rel.Version})
+		}
 	}
 }
 
@@ -431,6 +467,7 @@ func updateCmd(rollback bool) error {
 		if err := update.Rollback(installedPath()); err != nil {
 			return err
 		}
+		logAudit("user", "update", map[string]any{"from": Version, "rollback": true})
 		fmt.Println("Restored the previous version.")
 		return nil
 	}
@@ -456,6 +493,7 @@ func updateCmd(rollback bool) error {
 	if err := update.Install(rel, installedPath()); err != nil {
 		return err
 	}
+	logAudit("user", "update", map[string]string{"from": Version, "to": rel.Version})
 	fmt.Printf("Updated %s -> %s (checksum verified). Undo with `devicetally update --rollback`.\n", Version, rel.Version)
 	return nil
 }
@@ -511,7 +549,10 @@ func enroll(args []string) error {
 	// A new device on the server (another server, or the old one no longer proven): upload the whole
 	// history to it. The same device kept: carry on where uploads stopped.
 	if out.DeviceID != st.DeviceID {
-		st.Offsets, st.Seen, st.ToolsHash, st.ToolsFull = map[string]int64{}, nil, "", nil
+		st.Offsets, st.Seen, st.ToolsHash, st.ToolsFull, st.AuditSeq = map[string]int64{}, nil, "", nil, 0
+	}
+	if strings.TrimRight(st.Server, "/") != server {
+		st.ServerPubkey = "" // another server: pin its key at first sight
 	}
 	st.Server, st.DeviceID, st.DeviceKey, st.Paused = server, out.DeviceID, out.DeviceKey, false
 	os.Remove(local.Marker()) // was "just this computer": from now on usage uploads, history included
@@ -524,6 +565,7 @@ func enroll(args []string) error {
 		}
 	}
 	onPath(exe)
+	logAudit("user", "enroll", map[string]string{"server": server})
 	if out.Name == "" {
 		out.Name = "This device"
 	}
@@ -649,12 +691,18 @@ func status(asJSON bool) error {
 	return nil
 }
 
-func setPaused(p bool) error {
+// setPaused pauses or resumes tracking; a pause with an approval ends after its minutes.
+func setPaused(p bool, a *approval, actor string) error {
 	st, err := state.Load()
 	if err != nil {
 		return err
 	}
+	st.PausedUntil = 0
+	if a != nil && a.Minutes > 0 {
+		st.PausedUntil = time.Now().Add(time.Duration(a.Minutes) * time.Minute).UnixMilli()
+	}
 	if st.Paused != p {
+		logAudit(actor, map[bool]string{true: "pause", false: "resume"}[p], a.detail())
 		text := "Tracking resumed"
 		if p {
 			text = "Tracking paused (devicetally pause)"
@@ -665,7 +713,9 @@ func setPaused(p bool) error {
 	if err := st.Save(); err != nil {
 		return err
 	}
-	if p {
+	if p && st.PausedUntil > 0 {
+		fmt.Printf("Paused until %s. Nothing from this device is uploaded until then.\n", time.UnixMilli(st.PausedUntil).Format("15:04"))
+	} else if p {
 		fmt.Println("Paused. Nothing from this device is uploaded until `devicetally resume`.")
 	} else {
 		fmt.Println("Tracking resumed.")
@@ -673,9 +723,16 @@ func setPaused(p bool) error {
 	return nil
 }
 
-func uninstall() error {
+func uninstall(a *approval) error {
+	// Logged and sent to the server first: the log goes with the rest of the local data.
+	logAudit("user", "uninstall", a.detail())
+	if st, err := state.Load(); err == nil && st.DeviceKey != "" && !local.On() {
+		uploadAudit(client(st), st)
+	}
+	restoreStatusLines()
 	for _, d := range state.ClaudeDirs() {
 		p := filepath.Join(d, "settings.json")
+		hooks.UninstallApprove(p)
 		if changed, err := hooks.Uninstall(p); err != nil {
 			return err
 		} else if changed {

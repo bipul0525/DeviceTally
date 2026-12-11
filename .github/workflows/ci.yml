@@ -40,6 +40,8 @@ jobs:
           if "$dt" clean < /dev/null; then echo "clean must refuse without --yes when nobody can answer"; exit 1; fi
           "$dt" clean --yes --json | grep -q '"moved":\["' || { echo "clean --yes moved nothing"; exit 1; }
           "$dt" status --json
+          "$dt" statusline < ../fixtures/statusline.json | grep -q '5h 63%' || { echo "statusline didn't show the plan limits"; exit 1; }
+          "$dt" audit add --actor user --action smoke-test && "$dt" audit --verify && "$dt" audit --json > /dev/null
 
   worker:
     runs-on: ubuntu-latest

@@ -12,6 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -81,6 +82,8 @@ type Config struct {
 	ReleaseRepo string `json:"release_repo"`
 	// Latest agent version the server can serve from /dl/ (empty: ask GitHub instead).
 	AgentLatest string `json:"agent_latest"`
+	// The server's Ed25519 public key (base64) that signs approval tokens; pinned at first sight.
+	ServerPubkey string `json:"server_pubkey"`
 }
 
 func (c *Client) Config() (*Config, error) {
@@ -110,6 +113,43 @@ func (c *Client) Summary(rng string) (map[string]any, error) {
 // Health sends this computer's health report (merged with the app's on the server).
 func (c *Client) Health(report any) error { return c.do("POST", "/api/v1/health", report, nil) }
 
+// StatusError is the server answering with something other than 200.
+type StatusError struct {
+	Code int
+	Msg  string
+}
+
+func (e *StatusError) Error() string { return e.Msg }
+
+// Audit uploads audit entries; the server answers the last seq it has. An older server without
+// the endpoint (404) counts as having everything sent, so nothing is retried against it.
+func (c *Client) Audit(pubkey string, entries any) (int64, error) {
+	var out struct {
+		LastSeq int64 `json:"last_seq"`
+	}
+	err := c.do("POST", "/api/v1/audit", map[string]any{"pubkey": pubkey, "entries": entries}, &out)
+	return out.LastSeq, err
+}
+
+// Request asks the admin to approve an action (pause, uninstall, disconnect); returns its id.
+func (c *Client) Request(action string, minutes int, reason string) (string, error) {
+	var out struct {
+		ID string `json:"id"`
+	}
+	err := c.do("POST", "/api/v1/requests", map[string]any{"action": action, "minutes": minutes, "reason": reason}, &out)
+	return out.ID, err
+}
+
+// RequestStatus is pending, approved (with the signed token), denied or expired.
+func (c *Client) RequestStatus(id string) (status, token string, err error) {
+	var out struct {
+		Status string `json:"status"`
+		Token  string `json:"token"`
+	}
+	err = c.do("GET", "/api/v1/requests/"+url.PathEscape(id), nil, &out)
+	return out.Status, out.Token, err
+}
+
 func (c *Client) do(method, path string, body, out any) error {
 	var r io.Reader
 	if body != nil {
@@ -137,7 +177,7 @@ func (c *Client) do(method, path string, body, out any) error {
 	}
 	if res.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(res.Body, 300))
-		return fmt.Errorf("%s %s: %s %s", method, path, res.Status, msg)
+		return &StatusError{res.StatusCode, fmt.Sprintf("%s %s: %s %s", method, path, res.Status, msg)}
 	}
 	if out != nil {
 		return json.NewDecoder(res.Body).Decode(out)
