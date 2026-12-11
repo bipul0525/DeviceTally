@@ -11,29 +11,7 @@
   },
   "app": {
     "macOSPrivateApi": true,
-    "windows": [
-      {
-        "label": "popover",
-        "url": "index.html",
-        "width": 340,
-        "height": 560,
-        "visible": false,
-        "decorations": false,
-        "transparent": true,
-        "resizable": false,
-        "skipTaskbar": true,
-        "alwaysOnTop": true,
-        "shadow": true,
-        "windowEffects": {
-          "effects": [
-            "popover",
-            "mica"
-          ],
-          "state": "followsWindowActiveState",
-          "radius": 10
-        }
-      }
-    ],
+    "windows": [],
     "security": {
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
     }

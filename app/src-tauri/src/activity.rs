@@ -29,11 +29,15 @@ impl Session {
 }
 
 /// A banner or sound to give: a session just finished or started waiting for you.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Default)]
 pub struct Alert {
     pub waiting: bool,
     pub title: String,
     pub body: String,
+    pub project: String,
+    pub tool: String,
+    pub prompt: String,
+    pub secs: i64, // how long it took (done)
 }
 
 /// A finished task, for the Agents panel's history.
@@ -44,6 +48,32 @@ pub struct Finished {
     pub project: String,
     pub tool: String, // "" = Claude Code
     pub prompt: String,
+}
+
+/// One change of an agent's state, for the Agents timeline and "Your week".
+#[derive(Debug, PartialEq, Clone, serde::Serialize, serde::Deserialize)]
+pub struct Change {
+    pub at: i64, // ms
+    pub id: String,
+    pub project: String,
+    pub tool: String,
+    pub state: String, // working | waiting | done | gone
+}
+
+/// The changes since `seen` (call before `alerts`, which updates it). Sessions that disappeared
+/// (closed, or a stopped turn) end with "gone".
+pub fn changes(seen: &Seen, sessions: &[Session], now: i64) -> Vec<Change> {
+    let mut out: Vec<Change> = sessions
+        .iter()
+        .filter(|s| seen.get(&s.id) != Some(&(s.state.clone(), s.since)))
+        .map(|s| Change { at: s.since.min(now), id: s.id.clone(), project: s.project.clone(), tool: s.tool.clone(), state: s.state.clone() })
+        .collect();
+    for (id, (state, _)) in seen {
+        if state != "done" && state != "gone" && !sessions.iter().any(|s| &s.id == id) {
+            out.push(Change { at: now, id: id.clone(), project: String::new(), tool: String::new(), state: "gone".into() });
+        }
+    }
+    out
 }
 
 /// Each session's last (state, since), to notice changes between redraws.
@@ -72,14 +102,15 @@ pub fn alerts(seen: &mut Seen, first: bool, sessions: &[Session], now: i64, min_
                 }
                 let took = took.map(|t| if t >= 60_000 { format!("took {} min", (t + 30_000) / 60_000) } else { format!("took {} s", t / 1000) });
                 // Says which prompt is done; the project goes in the title then.
+                let about = Alert { project: s.project.clone(), tool: s.tool.clone(), prompt: s.prompt.clone(), secs: if s.started > 0 { (s.since - s.started) / 1000 } else { 0 }, ..Default::default() };
                 out.push(if s.prompt.is_empty() {
-                    Alert { waiting: false, title: format!("{} finished", s.tool_name()), body: format!("{place}{}", took.unwrap_or_else(|| "task done".into())) }
+                    Alert { waiting: false, title: format!("{} finished", s.tool_name()), body: format!("{place}{}", took.unwrap_or_else(|| "task done".into())), ..about }
                 } else {
                     let title = if s.project.is_empty() { format!("{} finished", s.tool_name()) } else { format!("{} finished · {}", s.tool_name(), s.project) };
-                    Alert { waiting: false, title, body: format!("Done: “{}”{}", s.prompt, took.map(|t| format!(" · {t}")).unwrap_or_default()) }
+                    Alert { waiting: false, title, body: format!("Done: “{}”{}", s.prompt, took.map(|t| format!(" · {t}")).unwrap_or_default()), ..about }
                 });
             }
-            "waiting" => out.push(Alert { waiting: true, title: format!("{} needs you", s.tool_name()), body: format!("{place}a permission or a question") }),
+            "waiting" => out.push(Alert { waiting: true, title: format!("{} needs you", s.tool_name()), body: format!("{place}a permission or a question"), project: s.project.clone(), tool: s.tool.clone(), prompt: s.prompt.clone(), secs: 0 }),
             _ => {}
         }
     }
@@ -201,6 +232,18 @@ mod tests {
     }
 
     #[test]
+    fn changes_are_new_states_and_closed_sessions() {
+        let now = 100_000_000;
+        let s = |id: &str, state: &str, since: i64| Session { state: state.into(), since, project: "p".into(), tool: String::new(), started: 0, id: id.into(), prompt: String::new(), transcript: String::new() };
+        let mut seen = Seen::new();
+        seen.insert("a".into(), ("working".into(), now - 5000));
+        seen.insert("b".into(), ("working".into(), now - 9000));
+        let c = changes(&seen, &[s("a", "waiting", now - 1000)], now);
+        assert_eq!(c.iter().map(|c| (c.id.as_str(), c.state.as_str())).collect::<Vec<_>>(), vec![("a", "waiting"), ("b", "gone")]);
+        assert!(changes(&seen, &[s("a", "working", now - 5000), s("b", "working", now - 9000)], now).is_empty());
+    }
+
+    #[test]
     fn alerts_once_per_change_and_skip_quick_tasks() {
         let now = 100_000_000;
         let sess = |id: &str, state: &str, started: i64| Session { state: state.into(), since: now, project: "devicetally".into(), tool: String::new(), started, id: id.into(), prompt: String::new(), transcript: String::new() };
@@ -211,11 +254,12 @@ mod tests {
         // A new long task finishing is announced once.
         let long = [sess("b", "done", now - 150_000)];
         let a = alerts(&mut seen, false, &long, now, 20_000, &mut log);
-        assert_eq!(a, vec![Alert { waiting: false, title: "Claude Code finished".into(), body: "devicetally · took 3 min".into() }]);
+        assert_eq!(a.iter().map(|a| (a.waiting, a.title.as_str(), a.body.as_str())).collect::<Vec<_>>(), vec![(false, "Claude Code finished", "devicetally · took 3 min")]);
         assert!(alerts(&mut seen, false, &long, now, 20_000, &mut log).is_empty(), "not again on the next redraw");
         // With the prompt known, the notification says which one is done.
         let named = [Session { prompt: "fix the menu bar freeze".into(), ..sess("p", "done", now - 150_000) }];
-        assert_eq!(alerts(&mut seen, false, &named, now, 20_000, &mut log), vec![Alert { waiting: false, title: "Claude Code finished · devicetally".into(), body: "Done: “fix the menu bar freeze” · took 3 min".into() }]);
+        let a = alerts(&mut seen, false, &named, now, 20_000, &mut log);
+        assert_eq!((a[0].title.as_str(), a[0].body.as_str(), a[0].secs), ("Claude Code finished · devicetally", "Done: “fix the menu bar freeze” · took 3 min", 150));
         // A quick one isn't.
         assert!(alerts(&mut seen, false, &[sess("c", "done", now - 5_000)], now, 20_000, &mut log).is_empty());
         // Needing you is always announced.

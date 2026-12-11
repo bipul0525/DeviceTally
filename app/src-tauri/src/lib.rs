@@ -3,6 +3,7 @@
 //! a file only the user can read (see session_path), and "Add this device" runs the bundled Go agent.
 
 mod activity;
+mod alerting;
 mod lock;
 mod menubar;
 mod net;
@@ -10,6 +11,7 @@ mod netx;
 #[cfg(target_os = "macos")]
 mod notify;
 mod storage;
+mod update;
 #[cfg(target_os = "macos")]
 mod symbols;
 mod stats;
@@ -37,6 +39,39 @@ struct Config {
     /// The version that last reset the menu bar to a readable look (see MenuBar::make_visible).
     #[serde(default)]
     menubar_reset: String,
+    #[serde(default)]
+    modules: Modules,
+    /// Alerts per project and event, quiet hours, repeats (docs/dev/DESIGN.md, 2.0 → Alerts).
+    #[serde(default)]
+    alerts: alerting::Studio,
+}
+
+/// What DeviceTally does on this computer (docs/dev/DESIGN.md, 2.0: "only what you turned on").
+/// Agent alerts are always on; a module that's off runs no timer and reads nothing.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(default)]
+struct Modules {
+    usage: bool,   // today's tokens and cost, read every 5 minutes
+    system: bool,  // network, CPU, memory, battery… in the menu bar and panels
+    storage: bool, // free space once a day, disk alerts
+    devices: bool, // other computers' health (admin)
+}
+
+impl Default for Modules {
+    fn default() -> Self {
+        Modules { usage: true, system: true, storage: true, devices: true }
+    }
+}
+
+impl Modules {
+    /// Whether a menu-bar item belongs to a module that's on.
+    fn shows(&self, item: &str) -> bool {
+        match item {
+            "tokens" => self.usage,
+            "net" | "cpu" | "temp" | "mem" | "disk" | "battery" | "clock" => self.system,
+            _ => true,
+        }
+    }
 }
 
 /// Bumped when the menu bar should be reset to a readable look once, at the first start of a version.
@@ -78,6 +113,8 @@ struct AppState {
     // Finished agent tasks, newest first (last 100), kept in ~/.devicetally.
     agent_log: Mutex<Vec<activity::Finished>>,
     update_error: Mutex<Option<String>>,
+    /// An update check or install is running (one at a time).
+    updating: std::sync::atomic::AtomicBool,
     // Battery: charging at the last redraw, and when it last changed (for the charger animation).
     battery_change: Mutex<(Option<bool>, Option<std::time::Instant>)>,
     battery_moving: std::sync::atomic::AtomicBool,
@@ -88,6 +125,15 @@ struct AppState {
     public_ip: Mutex<Option<(std::time::Instant, Value)>>,
     net_wanted: Mutex<Option<std::time::Instant>>,
     item_icons: Mutex<std::collections::HashMap<String, (Vec<u8>, bool)>>, // image, template
+    // Agents' changes of state over the last 8 days (Agents timeline, "Your week").
+    timeline: Mutex<Vec<activity::Change>>,
+    // Repeats, long tasks and limits already alerted.
+    said: Mutex<alerting::Said>,
+    // Away from the computer (no input for 5 min), checked every 10 s; the latest plan limits.
+    away: std::sync::atomic::AtomicBool,
+    limits: Mutex<Option<alerting::Limits>>,
+    // When the popover was last hidden (0 = shown): it is closed 2 minutes later.
+    popover_hidden: Mutex<i64>,
     // Which panel the popover shows ("all" for the combined item).
     panel: Mutex<String>,
     // Recent readings for the panels' graphs (about 3 minutes).
@@ -242,15 +288,213 @@ async fn refresh_tray(app: &AppHandle) {
     draw_menubar(app);
 }
 
-/// Shows a banner and/or plays a sound for an alert, as configured. With a banner the sound plays
-/// as part of it, so macOS Focus / Do Not Disturb silences both.
-fn give_alert(app: &AppHandle, cfg: &menubar::Alerts, a: &activity::Alert) {
-    let banner = if a.waiting { cfg.wait_banner } else { cfg.done_banner };
-    let sound = cfg.sound(a.waiting);
-    if banner {
-        notify_user(app, &a.title, &a.body, sound);
+/// Gives an alert where its project's rule sends it: banner, sound, phone. With a banner the sound
+/// plays as part of it, so macOS Focus / Do Not Disturb silences both. Quiet hours silence all.
+fn deliver(app: &AppHandle, e: &alerting::Event) {
+    let state = app.state::<AppState>();
+    let (legacy, studio) = {
+        let c = state.config.lock().unwrap();
+        (c.menubar.alerts.clone(), c.alerts.clone())
+    };
+    use chrono::Timelike;
+    let t = chrono::Local::now();
+    if studio.quiet(t.hour() * 60 + t.minute()) {
+        return;
+    }
+    let r = studio.route(e, &legacy);
+    let name = if e.kind == "done" { &legacy.done_sound } else { &legacy.wait_sound };
+    let sound = (r.sound && !name.is_empty()).then_some(name.as_str());
+    if r.banner {
+        notify_user(app, &e.title, &e.body, sound);
     } else if let Some(s) = sound {
         play_sound(s);
+    }
+    let away = state.away.load(std::sync::atomic::Ordering::Relaxed);
+    if r.phone && (away || !studio.phone_when_away) {
+        let list = phone_channels();
+        if list.is_empty() {
+            return;
+        }
+        let computer = hostname();
+        let mut args: Vec<String> = ["alert", "send", "--event", e.kind, "--channels", &list.join(","), "--computer", &computer, "--text", &format!("{} · {}", e.title, e.body)].iter().map(|s| s.to_string()).collect();
+        for (flag, v) in [("--project", &e.project), ("--tool", &e.tool), ("--prompt", &e.prompt)] {
+            if !v.is_empty() {
+                args.extend([flag.to_string(), v.clone()]);
+            }
+        }
+        if e.secs > 0 {
+            args.extend([if e.kind == "done" { "--took-s" } else { "--waiting-s" }.to_string(), e.secs.to_string()]);
+        }
+        tauri::async_runtime::spawn(async move {
+            if let Err(err) = run_tracker(args).await {
+                eprintln!("phone alert: {err}");
+            }
+        });
+    }
+}
+
+/// This computer's own signed audit log, with the chain check (About me).
+#[tauri::command]
+async fn my_audit() -> Result<Value, String> {
+    run_tracker(vec!["audit".into(), "--json".into()]).await
+}
+
+/// Asks the admin to approve pausing or removing tracking; the tracker waits for the answer (up to
+/// 10 minutes) and acts. The answer comes as a card.
+#[tauri::command]
+fn request_action(app: AppHandle, action: String, minutes: u32, reason: String) -> Result<(), String> {
+    if !["pause", "uninstall"].contains(&action.as_str()) {
+        return Err("bad_action".into());
+    }
+    tauri::async_runtime::spawn(async move {
+        let mut args = vec!["request".to_string(), action.clone(), "--reason".into(), reason];
+        if minutes > 0 {
+            args.extend(["--minutes".into(), minutes.to_string()]);
+        }
+        match run_tracker(args).await {
+            Ok(_) => show_card(&app, "Approved", &format!("Your admin approved: {action}.")),
+            Err(e) => show_card(&app, "Not approved", &e),
+        }
+    });
+    Ok(())
+}
+
+/// Agents' changes of state since `since` (ms), oldest first.
+#[tauri::command]
+fn agent_timeline(state: State<'_, AppState>, since: i64) -> Vec<activity::Change> {
+    let mut v: Vec<_> = state.timeline.lock().unwrap().iter().filter(|c| c.at >= since).cloned().collect();
+    v.sort_by_key(|c| c.at);
+    v
+}
+
+#[tauri::command]
+fn get_alerts(state: State<'_, AppState>) -> alerting::Studio {
+    state.config.lock().unwrap().alerts.clone()
+}
+
+#[tauri::command]
+async fn set_alerts(app: AppHandle, state: State<'_, AppState>, alerts: alerting::Studio) -> Result<(), String> {
+    let mut c = state.config.lock().unwrap().clone();
+    c.alerts = alerts;
+    save_config(&app, &c)?;
+    *state.config.lock().unwrap() = c;
+    audit(&["alerts"]);
+    Ok(())
+}
+
+/// The phone channels (channels.json in the tracker's folder, readable only by you).
+#[tauri::command]
+fn get_channels() -> Value {
+    std::fs::read(agent_dir().join("channels.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| serde_json::json!({}))
+}
+
+#[tauri::command]
+fn set_channels(channels: Value) -> Result<(), String> {
+    let p = agent_dir().join("channels.json");
+    let _ = std::fs::create_dir_all(agent_dir());
+    let tmp = p.with_extension("tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(&channels).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
+    std::fs::rename(&tmp, &p).map_err(|e| e.to_string())?;
+    audit(&["channels"]);
+    Ok(())
+}
+
+/// Sends a test to one channel (Telegram, ntfy, Slack, Discord, webhook).
+#[tauri::command]
+async fn test_channel(name: String) -> Result<(), String> {
+    run_tracker(vec!["alert".into(), "send".into(), "--event".into(), "test".into(), "--channels".into(), name, "--computer".into(), hostname()]).await.map(|_| ())
+}
+
+/// "Approve from your phone" on or off (a blocking hook, used only while you're away).
+#[tauri::command]
+async fn set_phone_approve(on: bool) -> Result<(), String> {
+    run_tracker(vec!["approve".into(), if on { "on" } else { "off" }.into()]).await.map(|_| ())
+}
+
+/// Plan limits through Claude Code's statusline: on or off.
+#[tauri::command]
+async fn set_limits_feed(on: bool) -> Result<(), String> {
+    run_tracker(vec!["statusline".into(), if on { "on" } else { "off" }.into()]).await.map(|_| ())
+}
+
+/// The latest plan limits (5-hour and weekly), from Claude Code's statusline.
+#[tauri::command]
+fn plan_limits(state: State<'_, AppState>) -> Option<alerting::Limits> {
+    state.limits.lock().unwrap().clone().or_else(|| alerting::limits(&agent_dir()))
+}
+
+/// Projects seen lately (sessions now and finished tasks), for the alert grid's rows.
+#[tauri::command]
+fn recent_projects(state: State<'_, AppState>) -> Vec<String> {
+    let mut v: Vec<String> = activity::read(&agent_dir().join("activity")).into_iter().map(|s| s.project).collect();
+    v.extend(state.agent_log.lock().unwrap().iter().map(|f| f.project.clone()));
+    v.retain(|p| !p.is_empty());
+    let mut seen = std::collections::HashSet::new();
+    v.retain(|p| seen.insert(p.clone()));
+    v.truncate(12);
+    v
+}
+
+/// Writes a line to the signed audit log (the tracker keeps it), in the background.
+fn audit(what: &[&str]) {
+    let detail = serde_json::json!({ "changed": what }).to_string();
+    tauri::async_runtime::spawn(async move {
+        let _ = run_tracker(vec!["audit".into(), "add".into(), "--actor".into(), "user".into(), "--action".into(), "settings".into(), "--detail".into(), detail]).await;
+    });
+}
+
+/// From an agent's change of state (activity::alerts) to an event to route.
+fn event_of(a: &activity::Alert) -> alerting::Event {
+    alerting::Event { kind: if a.waiting { "needs_you" } else { "done" }, project: a.project.clone(), tool: a.tool.clone(), prompt: a.prompt.clone(), secs: a.secs, title: a.title.clone(), body: a.body.clone() }
+}
+
+/// The phone channels set up in channels.json (Telegram, ntfy, Slack, Discord, webhook).
+fn phone_channels() -> Vec<String> {
+    let v: Value = std::fs::read(agent_dir().join("channels.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let set = |k: &str, f: &str| v[k][f].as_str().is_some_and(|s| !s.trim().is_empty());
+    [("telegram", "token"), ("ntfy", "topic"), ("slack", "url"), ("discord", "url"), ("webhook", "url")].iter().filter(|(k, f)| set(k, f)).map(|(k, _)| k.to_string()).collect()
+}
+
+fn hostname() -> String {
+    #[cfg(target_os = "macos")]
+    if let Ok(o) = std::process::Command::new("scutil").args(["--get", "ComputerName"]).output() {
+        let n = String::from_utf8_lossy(&o.stdout).trim().to_string();
+        if !n.is_empty() {
+            return n;
+        }
+    }
+    std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).ok().filter(|s| !s.is_empty()).or_else(|| std::fs::read_to_string("/etc/hostname").ok().map(|s| s.trim().to_string())).unwrap_or_else(|| "this computer".into())
+}
+
+/// Every 10 s: whether you're away (keeps the `away` marker the phone approvals read), the plan
+/// limits, and the timed alerts (repeats, long tasks, limits).
+fn alert_tick(app: &AppHandle, sessions: &[activity::Session]) {
+    let state = app.state::<AppState>();
+    let studio = state.config.lock().unwrap().alerts.clone();
+    if !phone_channels().is_empty() || cfg!(not(target_os = "linux")) {
+        let away = alerting::idle_secs().is_some_and(|s| s >= alerting::AWAY_SECS);
+        let was = state.away.swap(away, std::sync::atomic::Ordering::Relaxed);
+        if away != was || !away == agent_dir().join("away").exists() {
+            let _ = if away { std::fs::write(agent_dir().join("away"), b"") } else { std::fs::remove_file(agent_dir().join("away")) };
+        }
+    }
+    let limits = alerting::limits(&agent_dir());
+    let mut events = {
+        let mut said = state.said.lock().unwrap();
+        let mut ev = alerting::timed(&studio, &mut said, sessions, now_ms());
+        if let Some(l) = &limits {
+            ev.extend(alerting::limit_events(&studio, &mut said, l, now_ms()));
+        }
+        ev
+    };
+    *state.limits.lock().unwrap() = limits;
+    for e in events.drain(..) {
+        deliver(app, &e);
     }
 }
 
@@ -420,9 +664,9 @@ fn open_notification_settings() {
 async fn test_alert(app: AppHandle, state: State<'_, AppState>, waiting: bool) -> Result<String, String> {
     let cfg = state.config.lock().unwrap().menubar.alerts.clone();
     let a = if waiting {
-        activity::Alert { waiting: true, title: "Claude Code needs you".into(), body: "devicetally · a permission or a question (test)".into() }
+        activity::Alert { waiting: true, title: "Claude Code needs you".into(), body: "devicetally · a permission or a question (test)".into(), ..Default::default() }
     } else {
-        activity::Alert { waiting: false, title: "Claude Code finished".into(), body: "devicetally · took 3 min (test)".into() }
+        activity::Alert { waiting: false, title: "Claude Code finished".into(), body: "devicetally · took 3 min (test)".into(), ..Default::default() }
     };
     // With a notification: send it and say how it was shown (macOS's own, or DeviceTally's card).
     let banner = if waiting { cfg.wait_banner } else { cfg.done_banner };
@@ -437,7 +681,11 @@ async fn test_alert(app: AppHandle, state: State<'_, AppState>, waiting: bool) -
         });
         return Ok(rx.await.unwrap_or("card").into());
     }
-    give_alert(&app, &cfg, &a);
+    if banner {
+        notify_user(&app, &a.title, &a.body, cfg.sound(waiting));
+    } else if let Some(s) = cfg.sound(waiting) {
+        play_sound(s);
+    }
     Ok("shown".into())
 }
 
@@ -559,10 +807,10 @@ fn show_card_as(app: &AppHandle, title: &str, body: &str, kind: &str, secs: u64)
         let w2 = w.clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(Duration::from_secs(secs)).await;
-            // Hide unless a newer card replaced it.
+            // Gone (its web view too) unless a newer card replaced it.
             let latest = w2.app_handle().state::<AppState>().card_id.load(std::sync::atomic::Ordering::Relaxed);
             if latest == id {
-                let _ = w2.hide();
+                let _ = w2.close();
             }
         });
         app2.state::<AppState>().card_id.store(id, std::sync::atomic::Ordering::Relaxed);
@@ -575,25 +823,36 @@ fn show_notice(app: AppHandle, title: String, body: String, kind: String) {
     show_card_as(&app, &title, &body, &kind, if kind == "update" { 60 } else { 8 });
 }
 
-/// The update card's buttons: tells the popover (which runs the updater) what was chosen.
+/// The update card's buttons: Update now installs at once; Later skips that version.
 #[tauri::command]
 fn card_update(app: AppHandle, install: bool) {
     if let Some(w) = app.get_webview_window("card") {
-        let _ = w.hide();
+        let _ = w.close();
     }
-    let _ = app.emit("dt:update-choice", install);
+    if install {
+        let a = app.clone();
+        tauri::async_runtime::spawn(async move { update::check(&a, true).await });
+    } else {
+        update::later(&app);
+    }
 }
 
-/// Whether someone is using DeviceTally right now (its window or panel is open): updates wait.
+/// "Update automatically" on this computer.
 #[tauri::command]
-fn in_use(app: AppHandle) -> bool {
-    ["main", "popover"].iter().any(|l| app.get_webview_window(l).is_some_and(|w| w.is_visible().unwrap_or(false)))
+fn get_auto_update(app: AppHandle) -> bool {
+    update::load(&app).auto
+}
+
+#[tauri::command]
+fn set_auto_update(app: AppHandle, on: bool) {
+    let mut m = update::load(&app);
+    m.auto = on;
+    update::save(&app, &m);
 }
 
 /// How this computer should update, as the admin set it: ("ask" | "auto", update-now time in ms).
 /// The device's own setting wins over the global one. Read with this computer's device key.
-#[tauri::command]
-async fn update_policy(state: State<'_, AppState>) -> Result<(String, i64), String> {
+async fn update_policy_of(state: &AppState) -> Result<(String, i64), String> {
     let Some((server, key)) = state.agent.lock().unwrap().clone() else { return Ok(("auto".into(), 0)) };
     let v: Value = state.http.get(format!("{server}/api/v1/config")).bearer_auth(&key).send().await.map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
     Ok(policy_of(&v))
@@ -610,21 +869,14 @@ fn policy_of(config: &Value) -> (String, i64) {
     (if mode == "ask" { mode } else { "auto".into() }, now)
 }
 
-/// The last failed update (e.g. a Mac account that can't change Applications), sent with the
-/// check-in so the admin sees it. None clears it.
-#[tauri::command]
-fn report_update_error(state: State<'_, AppState>, error: Option<String>) {
-    *state.update_error.lock().unwrap() = error;
-}
-
 /// The card's click and close.
 #[tauri::command]
 fn card_action(app: AppHandle, open: bool) {
     if let Some(w) = app.get_webview_window("card") {
-        let _ = w.hide();
+        let _ = w.close();
     }
     if open {
-        let _ = show_main(&app, "overview");
+        let _ = show_main(&app, "agents");
     }
 }
 
@@ -715,6 +967,9 @@ async fn heartbeat(app: &AppHandle) {
         h.insert("os".into(), std::env::consts::OS.into());
         // Always sent (null when fine): the server merges reports, so a left-out key would keep an
         // old error forever.
+        if let Some(l) = state.limits.lock().unwrap().clone() {
+            h.insert("limits".into(), serde_json::to_value(l).unwrap_or_default());
+        }
         h.insert("update_error".into(), state.update_error.lock().unwrap().clone().map(Value::String).unwrap_or(Value::Null));
     }
     let res = state.http.post(format!("{server}/api/v1/health")).bearer_auth(&key).json(&health).send().await;
@@ -832,7 +1087,7 @@ fn dark_mode() -> bool {
 /// and the icon is replaced only when it changed.
 fn draw_menubar(app: &AppHandle) {
     let state = app.state::<AppState>();
-    let cfg = state.config.lock().unwrap().menubar.clone();
+    let cfg = menubar_shown(&state);
     let needs_stats = cfg.items.iter().any(|i| matches!(i.as_str(), "net" | "cpu" | "temp" | "mem" | "disk" | "battery"));
     let sessions = activity::read(&agent_dir().join("activity"));
     let agent = activity::agent(&sessions, now_ms(), *state.activity_seen.lock().unwrap());
@@ -840,7 +1095,7 @@ fn draw_menubar(app: &AppHandle) {
     let fresh = state.last_sample.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_millis(1800));
     let mut values = menubar::Values {
         agent,
-        tick: ((now_ms() as u64 / menubar::RING_MS) % menubar::RING_STEPS as u64) as u8,
+        tick: if cfg.agent_animate { ((now_ms() as u64 / menubar::RING_MS) % menubar::RING_STEPS as u64) as u8 } else { menubar::RING_STILL },
         tokens: state.tokens_today.lock().unwrap().clone(),
         stats: if needs_stats && fresh {
             state.last_stats.lock().unwrap().clone()
@@ -872,7 +1127,7 @@ fn draw_menubar(app: &AppHandle) {
     // only with the 2-second redraw: a ring turning several times a second for a long task cost
     // a lot of battery.
     let on_battery = values.stats.battery.is_some() && !values.stats.charging;
-    state.animating.store(cfg!(target_os = "macos") && agent.0 == menubar::Agent::Working && !on_battery && cfg.items.iter().any(|i| i == "agent"), std::sync::atomic::Ordering::Relaxed);
+    state.animating.store(cfg!(target_os = "macos") && cfg.agent_animate && agent.0 == menubar::Agent::Working && !on_battery && cfg.items.iter().any(|i| i == "agent"), std::sync::atomic::Ordering::Relaxed);
     // Charger plugged in or unplugged: a short animation on the battery-in-icon item.
     if values.stats.battery.is_some() {
         let mut b = state.battery_change.lock().unwrap();
@@ -899,6 +1154,19 @@ fn draw_menubar(app: &AppHandle) {
     let fired = {
         let mut seen = state.seen_sessions.lock().unwrap();
         let first = seen.is_none();
+        if !first {
+            let new = activity::changes(seen.as_ref().unwrap(), &sessions, now_ms());
+            for c in new.iter().filter(|c| c.state == "gone") {
+                seen.as_mut().unwrap().insert(c.id.clone(), ("gone".into(), c.at));
+            }
+            if !new.is_empty() {
+                let mut t = state.timeline.lock().unwrap();
+                let cut = now_ms() - 8 * 86_400_000;
+                t.retain(|c| c.at > cut);
+                t.extend(new);
+                let _ = std::fs::write(agent_dir().join("app-agent-timeline.json"), serde_json::to_vec(&*t).unwrap_or_default());
+            }
+        }
         {
             let mut log = state.agent_log.lock().unwrap();
             let before = log.len();
@@ -911,7 +1179,7 @@ fn draw_menubar(app: &AppHandle) {
         }
     };
     for a in fired {
-        give_alert(app, &cfg.alerts, &a);
+        deliver(app, &event_of(&a));
     }
     if let Some(d) = dot {
         units.insert(0, menubar::status_unit(d.rgb()));
@@ -954,6 +1222,34 @@ fn draw_menubar(app: &AppHandle) {
     });
 }
 
+/// The menu bar as configured, without the items of modules that are off.
+fn menubar_shown(state: &AppState) -> menubar::MenuBar {
+    let c = state.config.lock().unwrap();
+    let mut m = c.menubar.clone();
+    m.items.retain(|i| c.modules.shows(i));
+    m
+}
+
+#[tauri::command]
+fn get_modules(state: State<'_, AppState>) -> Modules {
+    state.config.lock().unwrap().modules
+}
+
+/// Turns modules on or off; the menu bar follows at once, the 5-minute jobs at their next round.
+#[tauri::command]
+async fn set_modules(app: AppHandle, state: State<'_, AppState>, modules: Modules) -> Result<(), String> {
+    let mut c = state.config.lock().unwrap().clone();
+    c.modules = modules;
+    save_config(&app, &c)?;
+    *state.config.lock().unwrap() = c;
+    if !modules.usage {
+        *state.tokens_today.lock().unwrap() = None;
+    }
+    audit(&["modules"]);
+    draw_menubar(&app);
+    Ok(())
+}
+
 /// Time between frames while the ring turns or the charger animates: about 4 a second. The ring's
 /// position follows the clock, so it turns at the same speed, in bigger steps; 12 frames a second
 /// kept the Mac busy for as long as an agent worked.
@@ -963,7 +1259,7 @@ const FRAME_MS: u64 = 250;
 /// macOS). Redrawing every item 20 times a second cost ~12% CPU. False when a full redraw is needed.
 fn draw_ring(app: &AppHandle) -> bool {
     let state = app.state::<AppState>();
-    let cfg = state.config.lock().unwrap().menubar.clone();
+    let cfg = menubar_shown(&state);
     if !cfg!(target_os = "macos") || cfg.combined || !cfg.items.iter().any(|i| i == "agent") || state.battery_moving.load(std::sync::atomic::Ordering::Relaxed) {
         return false;
     }
@@ -1213,7 +1509,8 @@ async fn run_tracker(args: Vec<String>) -> Result<Value, String> {
         let mut c = msg.chars();
         return Err(c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default());
     }
-    serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())
+    // Commands that only say what they did print plain text (or nothing).
+    Ok(serde_json::from_slice(&out.stdout).unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&out.stdout).trim().to_string())))
 }
 
 /// Sets up "Just this computer": the bundled tracker installs itself and the hooks, no server.
@@ -1593,7 +1890,7 @@ async fn api_remote(state: &AppState, method: String, path: String, body: Option
             }
             return Err(if local_mode(&state) { "local".into() } else { "not_set_up".into() });
         };
-        let read = method == "GET" && ["/overview", "/sessions", "/summary"].iter().any(|p| path == *p || path.starts_with(&format!("{p}?")) || path.starts_with("/sessions/"));
+        let read = method == "GET" && ["/overview", "/sessions", "/summary", "/audit"].iter().any(|p| path == *p || path.starts_with(&format!("{p}?")) || path.starts_with("/sessions/"));
         let request = path == "/disconnect-request" && ["GET", "POST", "DELETE"].contains(&method.as_str());
         if !read && !request {
             return Err("admin_only".into());
@@ -1856,7 +2153,7 @@ async fn create_admin(app: AppHandle, state: State<'_, AppState>, server: String
 /// "Open DeviceTally": the main window (the web dashboard is gone; everything lives in the app).
 #[tauri::command]
 fn open_dashboard(app: AppHandle) -> Result<(), String> {
-    show_main(&app, "overview").map_err(|e| e.to_string())
+    show_main(&app, "agents").map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -2048,7 +2345,7 @@ fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 fn on_tray_menu(app: &AppHandle, e: tauri::menu::MenuEvent) {
     match e.id.as_ref() {
         "dashboard" => {
-            let _ = show_main(app, "overview");
+            let _ = show_main(app, "agents");
         }
         "settings" => {
             let _ = show_main_settings(app);
@@ -2156,14 +2453,57 @@ fn panel_height(panel: &str) -> f64 {
     }
 }
 
+/// The popover's window, created when first needed. It is closed (its web view with it) once it
+/// has been hidden for 2 minutes, so with every window shut no web view runs at all.
+fn popover(app: &AppHandle) -> Option<tauri::WebviewWindow> {
+    if let Some(w) = app.get_webview_window("popover") {
+        return Some(w);
+    }
+    use tauri::utils::config::WindowEffectsConfig;
+    use tauri::window::{Effect, EffectState};
+    let w = WebviewWindowBuilder::new(app, "popover", WebviewUrl::App("index.html".into()))
+        .inner_size(340.0, 560.0)
+        .visible(false)
+        .decorations(false)
+        .transparent(true)
+        .resizable(false)
+        .skip_taskbar(true)
+        .always_on_top(true)
+        .shadow(true)
+        .effects(WindowEffectsConfig { effects: vec![Effect::Popover, Effect::Mica], state: Some(EffectState::FollowsWindowActiveState), radius: Some(10.0), color: None, ..Default::default() })
+        .build()
+        .ok()?;
+    #[cfg(target_os = "macos")]
+    float_everywhere(&w);
+    // The popover closes when it loses focus, like a system popover.
+    let w2 = w.clone();
+    w.on_window_event(move |e| {
+        if let WindowEvent::Focused(false) = e {
+            let _ = w2.hide();
+            let w3 = w2.clone();
+            let hidden_at = now_ms();
+            *w2.app_handle().state::<AppState>().popover_hidden.lock().unwrap() = hidden_at;
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(120)).await;
+                let still = *w3.app_handle().state::<AppState>().popover_hidden.lock().unwrap() == hidden_at;
+                if still && !w3.is_visible().unwrap_or(true) {
+                    let _ = w3.close();
+                }
+            });
+        }
+    });
+    Some(w)
+}
+
 fn toggle_popover(app: &AppHandle, panel: &str) {
-    let Some(w) = app.get_webview_window("popover") else { return };
+    let Some(w) = popover(app) else { return };
     let state = app.state::<AppState>();
     let same = *state.panel.lock().unwrap() == panel;
     if w.is_visible().unwrap_or(false) && same {
         let _ = w.hide();
     } else {
         *state.activity_seen.lock().unwrap() = now_ms();
+        *state.popover_hidden.lock().unwrap() = 0;
         *state.panel.lock().unwrap() = panel.to_string();
         let _ = w.emit("dt:panel", panel.to_string());
         let _ = w.set_size(tauri::LogicalSize::new(340.0, panel_height(panel)));
@@ -2188,7 +2528,7 @@ pub fn run() {
     tauri::Builder::default()
         // One DeviceTally at a time: opening it again (Finder, Spotlight, login) shows the running one.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            let _ = show_main(app, "overview");
+            let _ = show_main(app, "agents");
         }))
         .plugin(tauri_plugin_positioner::init())
         .plugin(tauri_plugin_opener::init())
@@ -2196,7 +2536,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
-        .invoke_handler(tauri::generate_handler![status, sign_in, sign_out, summary, add_this_device, connect_with_code, setup_local, api, save_export, create_admin, create_server, update_server, delete_server, bundled_server_version, disconnect_this_computer, servers, switch_server, get_menubar, set_menubar, set_dock, get_dock, set_menubar_live, menubar_preview, menubar_dark, test_build, system_stats, stats_history, current_panel, top_processes, net_details, reset_net_totals, net_processes, public_ip, open_tab, activity, agent_history, test_alert, open_notification_settings, card_action, show_notice, card_update, in_use, update_policy, report_update_error, preview_sound, list_sounds, storage_scan, storage_history, open_full_disk_access, reveal_path, trash_path, lock_status, lock_computer, unlock_computer, open_dashboard, open_settings, quit])
+        .invoke_handler(tauri::generate_handler![status, sign_in, sign_out, summary, add_this_device, connect_with_code, setup_local, api, save_export, create_admin, create_server, update_server, delete_server, bundled_server_version, disconnect_this_computer, servers, switch_server, get_menubar, set_menubar, set_dock, get_dock, set_menubar_live, menubar_preview, menubar_dark, test_build, system_stats, stats_history, current_panel, top_processes, net_details, reset_net_totals, net_processes, public_ip, open_tab, activity, agent_history, test_alert, open_notification_settings, card_action, show_notice, card_update, get_auto_update, set_auto_update, get_modules, set_modules, get_alerts, set_alerts, get_channels, set_channels, test_channel, set_phone_approve, set_limits_feed, plan_limits, recent_projects, agent_timeline, my_audit, request_action, preview_sound, list_sounds, storage_scan, storage_history, open_full_disk_access, reveal_path, trash_path, lock_status, lock_computer, unlock_computer, open_dashboard, open_settings, quit])
         .setup(|app| {
             let handle = app.handle().clone();
             let cfg = load_config(&handle);
@@ -2223,6 +2563,7 @@ pub fn run() {
                 tray_items: Mutex::new(vec![]),
                 agent_log: Mutex::new(std::fs::read(agent_dir().join("app-agent-history.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()),
                 update_error: Mutex::new(None),
+                updating: Default::default(),
                 battery_change: Mutex::new((None, None)),
                 battery_moving: Default::default(),
                 connectivity: Mutex::new(Default::default()),
@@ -2231,6 +2572,11 @@ pub fn run() {
                 public_ip: Mutex::new(None),
                 net_wanted: Mutex::new(None),
                 item_icons: Mutex::new(Default::default()),
+                timeline: Mutex::new(std::fs::read(agent_dir().join("app-agent-timeline.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()),
+                said: Mutex::new(Default::default()),
+                away: Default::default(),
+                limits: Mutex::new(None),
+                popover_hidden: Mutex::new(0),
                 panel: Mutex::new("all".into()),
                 history: Mutex::new(Default::default()),
             });
@@ -2265,18 +2611,6 @@ pub fn run() {
             if let Some(mtm) = objc2_foundation::MainThreadMarker::new() {
                 notify::setup(mtm);
             }
-            // The popover closes when it loses focus, like a system popover.
-            if let Some(w) = app.get_webview_window("popover") {
-                #[cfg(target_os = "macos")]
-                float_everywhere(&w);
-                let w2 = w.clone();
-                w.on_window_event(move |e| {
-                    if let WindowEvent::Focused(false) = e {
-                        let _ = w2.hide();
-                    }
-                });
-            }
-
             // First run: no server yet, so open Settings to sign in.
             if cfg.server.is_empty() && read_agent().is_none() {
                 let _ = show_main_settings(&handle);
@@ -2306,9 +2640,10 @@ pub fn run() {
                 });
             }
             std::thread::spawn(update_tracker);
+            tauri::async_runtime::spawn(update::keep_up_to_date(handle.clone()));
             // `npm run try` (local testing): open the main window right away, so it's clear the app is up.
             if std::env::var("DEVICETALLY_OPEN_WINDOW").is_ok() {
-                let _ = show_main(&handle, "overview");
+                let _ = show_main(&handle, "agents");
             }
             // Connectivity checks every 2 s while the Network panel was looked at in the last 15 s (one
             // small connection to 1.1.1.1, like Stats). Only the panel shows them; checking all day
@@ -2329,16 +2664,24 @@ pub fn run() {
             let h2 = handle.clone();
             tauri::async_runtime::spawn(async move {
                 loop {
-                    refresh_tray(&handle).await;
+                    let m = handle.state::<AppState>().config.lock().unwrap().modules;
+                    if m.usage {
+                        refresh_tray(&handle).await;
+                    }
                     heartbeat(&handle).await;
-                    disk_check(&handle);
-                    storage_sample().await;
-                    device_check(&handle).await;
+                    if m.storage {
+                        disk_check(&handle);
+                        storage_sample().await;
+                    }
+                    if m.devices {
+                        device_check(&handle).await;
+                    }
                     tokio::time::sleep(Duration::from_secs(300)).await;
                 }
             });
             tauri::async_runtime::spawn(async move {
                 let mut last_full = std::time::Instant::now();
+                let mut last_tick = std::time::Instant::now();
                 loop {
                     let fast = h2.state::<AppState>().animating.load(std::sync::atomic::Ordering::Relaxed);
                     tokio::time::sleep(Duration::from_millis(if fast { FRAME_MS } else { 2000 })).await;
@@ -2346,6 +2689,10 @@ pub fn run() {
                     if !fast || last_full.elapsed() >= Duration::from_secs(2) || !draw_ring(&h2) {
                         draw_menubar(&h2);
                         last_full = std::time::Instant::now();
+                    }
+                    if last_tick.elapsed() >= Duration::from_secs(10) {
+                        last_tick = std::time::Instant::now();
+                        alert_tick(&h2, &activity::read(&agent_dir().join("activity")));
                     }
                 }
             });
@@ -2357,7 +2704,7 @@ pub fn run() {
             // Clicking DeviceTally in the Dock (or opening it again from Finder) opens its window.
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = e {
-                let _ = show_main(app, "overview");
+                let _ = show_main(app, "agents");
             }
             #[cfg(not(target_os = "macos"))]
             let _ = (app, e);
@@ -2395,6 +2742,18 @@ mod tests {
         ]);
         let keys: Vec<String> = device_alerts(&devices, now).into_iter().map(|(k, ..)| k).collect();
         assert_eq!(keys, vec!["a:blocked".to_string(), format!("a:ev:{}:hosts", now - 1000)]);
+    }
+
+    #[test]
+    fn modules_hide_their_menu_bar_items() {
+        use super::{Config, Modules};
+        let light = Modules { usage: false, system: false, storage: false, devices: false };
+        assert!(light.shows("agent"));
+        assert!(!light.shows("tokens") && !light.shows("cpu") && !light.shows("clock"));
+        assert!(Modules::default().shows("tokens") && Modules::default().shows("net"));
+        // Settings saved before 1.11 have no modules: everything stays on.
+        let c: Config = serde_json::from_str(r#"{"server":""}"#).unwrap();
+        assert_eq!(c.modules, Modules::default());
     }
 
     #[test]

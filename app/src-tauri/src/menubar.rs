@@ -41,6 +41,9 @@ pub struct MenuBar {
     pub ring_color: bool,
     /// Agent status while working: "ring" (comet), "pulse" or "dots"; when done: "burst", "dot", "spark".
     pub agent_motion: String,
+    /// The working ring turns (macOS, on mains power). Off by default since 1.11: a still ring costs
+    /// nothing, a turning one redraws the menu bar 4 times a second.
+    pub agent_animate: bool,
     pub agent_done: String,
     /// Drawn as its own menu-bar item (set by the app, not saved).
     #[serde(skip)]
@@ -172,7 +175,7 @@ impl Default for MenuBar {
         MenuBar {
             // First launch: three items, normal size and spacing, the menu bar's own colour.
             items: vec!["agent".into(), "net".into(), "temp".into()], layout: "row".into(), size: "small".into(), spacing: "normal".into(), labels: true, net_stack: true, scale: 1.2, gap: 0.0,
-            gap_pt: None, weight: "regular".into(), font: "system".into(), label_color: String::new(), value_color: String::new(), styles: BTreeMap::new(), clock: Clock::default(), max_width: 0.0, status_dot: false, alerts: Alerts::default(), combined: false, ring_color: false, solo: false, agent_motion: "ring".into(), agent_done: "burst".into(),
+            gap_pt: None, weight: "regular".into(), font: "system".into(), label_color: String::new(), value_color: String::new(), styles: BTreeMap::new(), clock: Clock::default(), max_width: 0.0, status_dot: false, alerts: Alerts::default(), combined: false, ring_color: false, solo: false, agent_motion: "ring".into(), agent_animate: false, agent_done: "burst".into(),
         }
     }
 }
@@ -947,6 +950,8 @@ pub const RING_STEPS: u8 = 24;
 /// Milliseconds between redraws while the ring turns: 24 × 80 ms, one turn in about 2 s, in 15°
 /// steps (it was 45° steps, 4 a second: choppy). Smoother still costs noticeably more CPU.
 pub const RING_MS: u64 = 80;
+/// The still working ring's position: the comet's head at the top.
+pub const RING_STILL: u8 = 18;
 
 /// RGBA image, 36 px high = 18 pt menu bar at 2x. Items without their own colour are drawn in `fg`
 /// (only the alpha matters for a template image).

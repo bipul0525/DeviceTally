@@ -10,6 +10,10 @@ import { OpenLink, Onboarding, SignIn, TOKEN_URL } from './onboarding'
 import { Mark, modelName } from './brands'
 import { AppGroup } from './updates'
 import { StorageTab, gbText } from './storage'
+import { AgentsTab, WeekTab, type Live } from './agents'
+import { AlertsTab } from './alerts'
+import { AboutMe, AuditLog, Requests, TrustSettings } from './trust'
+import { Heat, Ring as LimitRing, Share, Stat, Strip } from './ui'
 
 const api = <T,>(path: string, method = 'GET', body?: unknown) => invoke<T>('api', { method, path, body: body ?? null })
 
@@ -141,6 +145,7 @@ type Overview = {
   totals: Totals; previous: Totals
   daily: ({ day: string } & Totals)[]
   by: Record<'device' | 'model' | 'tool' | 'project', ({ key: string } & Totals)[]>
+  heat?: number[][]
   labels: { devices: { id: string; name: string }[]; projects: { key: string; display_name: string | null }[]; tools: Record<string, string>; tools_seen: string[] }
 }
 
@@ -272,6 +277,43 @@ function DevicesAtGlance({ selected, select }: { selected: string; select: (id: 
   )
 }
 
+// Validated categorical order (docs/dev/DESIGN.md, 2.0 palette): blue, orange, violet.
+const SHARE = ['var(--c-work)', 'var(--c-wait)', '#8e6cd8']
+const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+function busiest(heat: number[][]) {
+  let best = [0, 0, -1]
+  heat.forEach((row, d) => row.forEach((v, h) => { if (v > best[2]) best = [d, h, v] }))
+  return best[2] > 0 ? `busiest ${DAYS[best[0]]} ${String(best[1]).padStart(2, '0')}:00` : ''
+}
+
+type Window = { used: number; resets_at: number }
+type Limits = { at: number; five_hour?: Window; seven_day?: Window }
+const resetIn = (t: number) => { const m = Math.max(0, Math.round((t - Date.now()) / 60000)); return m >= 120 ? `${Math.round(m / 60)} h` : `${m} min` }
+
+/** Plan limits from Claude Code (statusline): two rings and, at today's pace, when 5-hour runs out. */
+export function PlanLimits({ compact }: { compact?: boolean }) {
+  const [l, setL] = useState<Limits | null | undefined>(undefined)
+  useEffect(() => { invoke<Limits | null>('plan_limits').then(setL, () => setL(null)) }, [])
+  if (l === undefined || (compact && !l)) return null
+  if (!l) return <section class="card2"><h2>Plan limits</h2><p class="hint" style={{ margin: 0 }}>Turn on in Alerts → From Claude Code.</p></section>
+  const f = l.five_hour, w = l.seven_day
+  // Pace: the share used so far over the time gone in the 5-hour window.
+  let forecast = ''
+  if (f && f.resets_at > Date.now() && f.used > 0 && f.used < 100) {
+    const start = f.resets_at - 5 * 3600_000, gone = Date.now() - start
+    const full = start + (gone * 100) / f.used
+    forecast = full < f.resets_at ? `hits 100% at ${new Date(full).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'lasts until it resets'
+  }
+  const rings = <div style={{ display: "flex", gap: compact ? 10 : 18, alignItems: "center" }}>
+    <LimitRing value={f && f.resets_at > Date.now() ? f.used / 100 : 0} size={compact ? 48 : 72} label="5 hours" sub={f ? `Resets in ${resetIn(f.resets_at)}` : undefined} />
+    <LimitRing value={w && w.resets_at > Date.now() ? w.used / 100 : 0} size={compact ? 48 : 72} label="Week" sub={w ? `Resets in ${resetIn(w.resets_at)}` : undefined} />
+    {!compact && f && f.resets_at > Date.now() && (forecast.startsWith('hits')
+      ? <Stat value={forecast.slice(14)} label="hits 100% at this pace" />
+      : <Stat value={resetIn(f.resets_at)} label="until it resets" />)}
+  </div>
+  return compact ? rings : <section class="card2"><h2>Plan limits</h2>{rings}</section>
+}
+
 function OverviewTab({ admin }: { admin: boolean }) {
   const [range, setRange] = useState<(typeof RANGES)[number][0]>('30')
   const [tool, setTool] = useState('')
@@ -329,11 +371,15 @@ function OverviewTab({ admin }: { admin: boolean }) {
                 <span><b>{fmt(t.turns)}</b> replies</span>
               </div>
               <DailyChart days={d.daily} series={series} />
+              <div class="grid2">
+                {d.heat && d.heat.flat().some((v) => v > 0) && <section class="card2"><h2>When you code<span class="spacer" /><span class="hint" style={{ margin: 0 }}>{busiest(d.heat)}</span></h2><Heat grid={d.heat} /></section>}
+                {d.by.model.length > 0 && <section class="card2"><h2>Models</h2>
+                  <Share parts={[...d.by.model.slice(0, 3).map((x, i) => ({ label: modelName(x.key), value: x.tokens, color: SHARE[i] })), ...(d.by.model.length > 3 ? [{ label: 'Other', value: d.by.model.slice(3).reduce((n, x) => n + x.tokens, 0), color: 'var(--c-other)' }] : [])]} /></section>}
+                <PlanLimits />
+              </div>
               <div class="cols">
                 {<section class="section"><h2>By tool</h2>
                   <Bars items={d.by.tool.map((x) => ({ key: x.key, label: <><Mark of={x.key} />{d.labels.tools[x.key] ?? x.key}</>, value: x.tokens, text: fmt(x.tokens) }))} /></section>}
-                {<section class="section"><h2>By model</h2>
-                  <Bars items={d.by.model.slice(0, 6).map((x) => ({ key: x.key, label: <span title={x.key}><Mark of={x.key} />{modelName(x.key)}</span>, value: x.tokens, text: fmt(x.tokens) }))} /></section>}
                 {admin && d.labels.devices.length > 1 && (
                   <section class="section"><h2>By device</h2>
                     <Bars items={d.by.device.map((x) => ({ key: x.key, label: <><Chip i={devIndex(x.key)} />{d.labels.devices.find((v) => v.id === x.key)?.name ?? 'Unknown'}</>, value: x.tokens, text: fmt(x.tokens) }))} /></section>
@@ -440,7 +486,7 @@ function SessionDetail({ id, admin, back, project, devices }: { id: string; admi
 }
 
 // ---------- Devices (admin) ----------
-type Device = { id: string; name: string; os: string | null; arch: string | null; agent_version: string | null; last_seen: number | null; revoked_at: number | null; disconnect_requested_at?: number | null
+type Device = { id: string; name: string; os: string | null; arch: string | null; agent_version: string | null; last_seen: number | null; revoked_at: number | null; disconnect_requested_at?: number | null; checkins?: boolean[]; silent_since?: number | null
   health?: DeviceHealth | null; health_at?: number | null; disk_full_in_days?: number | null }
 type DeviceHealth = { hooks?: 'locked' | 'user' | 'missing'; locked?: boolean; paused?: boolean; removed?: { path: string; at: number }[]; config_dirs?: string[]; disk_free?: number; disk_total?: number; app?: string; agent?: string; update_error?: string; app_at?: number; tracker_at?: number; app_running?: boolean; server_blocked?: boolean
   hosts_lines?: string[]; hosts_changed_at?: number; dns_routed?: boolean; proxy?: string; events?: DeviceEvent[] }
@@ -558,7 +604,7 @@ function DevicesTab({ server }: { server: string }) {
    Code: ${code} (valid 15 minutes)` : ''
   return (
     <div class="page">
-      <p class="hint" style={{ marginTop: 0 }}>Online: checked in within 15 minutes. Computers running the DeviceTally app check in every 5 minutes; ones with only the terminal tracker check in when Claude Code is used.</p>
+      <Requests />
       <div class="toolbar"><span class="hint" style={{ margin: 0 }}>{live.length} connected{live.some((d) => d.disconnect_requested_at) ? ' · a computer asks to be disconnected' : ''}</span><span class="spacer" />
         <button class="btn primary" onClick={() => { setAdding(true); setCode(null); setName('') }}>Add device</button></div>
       {adding && (
@@ -592,7 +638,7 @@ function DevicesTab({ server }: { server: string }) {
                 <tr key={d.id} style={d.revoked_at ? { opacity: 0.5 } : undefined} class={d.revoked_at ? '' : 'has-details'}>
                   <td><span class="name"><Chip i={i} /> {d.name}</span></td>
                   <td class="hint" style={{ margin: 0 }}>{d.os ? `${OS[d.os] ?? d.os} · ${d.agent_version ?? ''}` : 'Waiting for first sync'}</td>
-                  <td>{d.revoked_at ? 'Disconnected' : <Health ts={d.last_seen} appAt={d.health?.app_at} />}
+                  <td>{d.revoked_at ? 'Disconnected' : <><Health ts={d.last_seen} appAt={d.health?.app_at} />{d.checkins && <div title="Check-ins, last 24 hours"><Strip cells={d.checkins} /></div>}{d.silent_since && <span class="pill bad">silent since {ago(d.silent_since)}</span>}</>}
                     {!d.revoked_at && d.disconnect_requested_at && <div class="request">Asks to be disconnected · {ago(d.disconnect_requested_at)}
                       <span><button class="btn primary" onClick={revoke(d)}>Approve</button> <button class="btn" onClick={() => decline(d)}>Decline</button></span></div>}</td>
                   <td class="r num">{fmt(usage.data?.by.device.find((x) => x.key === d.id)?.tokens ?? 0)}</td>
@@ -616,6 +662,8 @@ function DevicesTab({ server }: { server: string }) {
         )}
       </Load>
       <AccountsSection />
+      <TrustSettings />
+      <AuditLog />
     </div>
   )
 }
@@ -1129,7 +1177,7 @@ const CLOCK_SPACING = ['tight', 'thin', '', 'wide']
 type ClockCfg = { hour12: boolean; ampm: boolean; weekday: boolean; day: boolean; month: boolean; spacing: string }
 type MenuBarCfg = { items: string[]; layout: 'row' | 'stacked' | 'top'; size: string; spacing: string; labels: boolean; net_stack: boolean; scale: number; gap: number
   gap_pt: number | null; weight: 'regular' | 'medium' | 'bold'; font: string; label_color: string; value_color: string
-  styles: Record<string, ItemStyle>; clock: ClockCfg; max_width: number; status_dot: boolean; combined: boolean; ring_color: boolean; agent_motion: string; agent_done: string
+  styles: Record<string, ItemStyle>; clock: ClockCfg; max_width: number; status_dot: boolean; combined: boolean; ring_color: boolean; agent_motion: string; agent_animate: boolean; agent_done: string
   alerts: { done_banner: boolean; done_sound: string; done_sound_on: boolean; wait_banner: boolean; wait_sound: string; wait_sound_on: boolean; min_seconds: number; disk_alert: boolean } }
 /** One alert event: notification on/off, sound on/off, which sound (▶ to hear it), and a test. */
 function AlertRow({ title, hint, banner, soundOn, sound, onBanner, onSoundOn, onSound, test }: {
@@ -1390,6 +1438,8 @@ function ItemPane({ k, cfg, save, live }: { k: string; cfg: MenuBarCfg; save: (c
             ['ring', <span class="look-demo look-ring" />, 'Ring'], ['pulse', <span class="look-demo look-pulse" />, 'Pulse'], ['dots', <span class="look-demo look-dots"><i /><i /><i /></span>, 'Dots']]} /></div>
           <div class="field col"><span class="field-label">When done</span><Tiles label="When done" value={['burst', 'dot', 'spark'].includes(cfg.agent_done) ? cfg.agent_done : 'burst'} onChange={(v) => save({ ...cfg, agent_done: v })} options={[
             ['burst', <span class="look-done-spark">✺</span>, 'Burst'], ['dot', <span class="look-done-dot" />, 'Dot'], ['spark', <span class="look-done-spark">✦</span>, 'Spark']]} /></div>
+          {IS_MAC && <div class="field"><label for="mba" title="A turning ring redraws the menu bar 4 times a second while an agent works; a still one costs nothing">Animate while working</label>
+            <input id="mba" type="checkbox" checked={cfg.agent_animate} onChange={(e) => save({ ...cfg, agent_animate: e.currentTarget.checked })} /></div>}
         </Card>}
         <Card title="Size">
           <div class="field"><SizeControl id={`sz-${k}`} value={Math.round((st.scale || 1) * 100)} live={(v) => live(with_({ scale: v / 100 }))} save={(v) => save(with_({ scale: v / 100 }))} /></div>
@@ -1651,6 +1701,7 @@ function SettingsTab({ st, refresh, signIn }: { st: Status; refresh: () => void;
         )}
         {st.this_device_connected && <DeviceSettings st={st} refresh={refresh} />}
         {st.local && <LocalGroup refresh={refresh} />}
+        <ModulesGroup />
         <AppGroup />
       </div>
     )
@@ -1660,9 +1711,42 @@ function SettingsTab({ st, refresh, signIn }: { st: Status; refresh: () => void;
       <ConnectionGroup st={st} refresh={refresh} />
       <ServerGroup />
       {st.this_device_connected && <LockGroup />}
+      <ModulesGroup />
       <AppGroup />
       <AdminSettings openPrompts={() => setPrompts(true)} />
     </div>
+  )
+}
+
+export type Modules = { usage: boolean; system: boolean; storage: boolean; devices: boolean }
+const MODULES: [keyof Modules, string, string][] = [
+  ['usage', 'Usage and cost', 'Reads usage every 5 min'],
+  ['system', 'System monitor', 'Network, CPU, memory, battery, clock'],
+  ['storage', 'Storage', 'Free space once a day, disk alerts'],
+  ['devices', 'Devices', 'Other computers\' health (admin)'],
+]
+
+/** What DeviceTally does on this computer. Agent alerts are always on; off means not loaded. */
+function ModulesGroup() {
+  const [m, setM] = useState<Modules | null>(null)
+  useEffect(() => { invoke<Modules>('get_modules').then(setM, () => {}) }, [])
+  if (!m) return null
+  const set = (n: Modules) => { setM(n); invoke('set_modules', { modules: n }).then(() => window.dispatchEvent(new Event('dt:modules'))) }
+  const light = !m.usage && !m.system && !m.storage && !m.devices
+  return (
+    <section class="section"><h2>What DeviceTally does</h2>
+      <div class="group">
+        <div class="field"><span>Agent alerts<div class="hint" style={{ margin: 0 }}>Always on</div></span><span class="val">✓</span></div>
+        {MODULES.map(([k, label, hint]) => (
+          <div class="field" key={k}><label for={`mod-${k}`}>{label}<div class="hint" style={{ margin: 0 }}>{hint}</div></label>
+            <input id={`mod-${k}`} type="checkbox" checked={m[k]} onChange={(e) => set({ ...m, [k]: e.currentTarget.checked })} /></div>
+        ))}
+        <div class="field">
+          <button class="btn" disabled={light} onClick={() => set({ usage: false, system: false, storage: false, devices: false })} title="Only the agent ring and its alerts: no timers, no sampling">Agent alerts only</button>
+          <button class="btn" disabled={m.usage && m.system && m.storage && m.devices} onClick={() => set({ usage: true, system: true, storage: true, devices: true })}>Everything</button>
+        </div>
+      </div>
+    </section>
   )
 }
 
@@ -1729,7 +1813,7 @@ export function AppTitle({ big }: { big?: boolean }) {
 
 export function MainWindow() {
   const [st, setSt] = useState<Status | null>(null)
-  const [tab, setTab] = useState(new URLSearchParams(location.search).get('tab') ?? 'overview')
+  const [tab, setTab] = useState(new URLSearchParams(location.search).get('tab') ?? 'agents')
   const [signIn, setSignIn] = useState(false)
   const refresh = () => invoke<Status>('status').then((s) => { setSt(s); if (s.signed_in) setSignIn(false) })
   useEffect(() => {
@@ -1738,31 +1822,77 @@ export function MainWindow() {
     window.addEventListener('dt:tab', on)
     return () => window.removeEventListener('dt:tab', on)
   }, [])
-  if (!st) return <div class="main" />
+  const [mods, setMods] = useState<Modules | null>(null)
+  useEffect(() => {
+    const load = () => invoke<Modules>('get_modules').then(setMods, () => {})
+    load()
+    window.addEventListener('dt:modules', load)
+    return () => window.removeEventListener('dt:modules', load)
+  }, [])
+  const [waiting, setWaiting] = useState(0)
+  useEffect(() => {
+    const load = () => invoke<Live[]>('activity').then((l) => setWaiting(l.filter((x) => x.state === 'waiting' && Date.now() - x.since < 86_400_000).length), () => {})
+    load()
+    const id = setInterval(() => document.visibilityState === 'visible' && load(), 5000)
+    return () => clearInterval(id)
+  }, [])
+  const [weekCost, setWeekCost] = useState<number | null>(null)
+  useEffect(() => { if (st && !st.signed_in && mods?.usage) api<Overview>('/overview?days=7').then((o) => setWeekCost(o.totals.cost), () => {}) }, [st?.signed_in, mods?.usage])
+  if (!st || !mods) return <div class="main" />
   const admin = st.signed_in
   const connected = admin || st.this_device_connected || !!st.local
   if (!connected) return <div class="main"><Onboarding done={refresh} /></div>
-  const tabs: [string, string][] = admin
-    ? [['overview', 'Overview'], ['sessions', 'Sessions'], ['devices', 'Devices'], ['menubar', 'Menu bar'], ['storage', 'Storage'], ['settings', 'Settings']]
-    : st.local ? [['overview', 'My usage'], ['menubar', 'Menu bar'], ['storage', 'Storage'], ['settings', 'Settings']]
-    : [['overview', 'My usage'], ['sessions', 'Sessions'], ['menubar', 'Menu bar'], ['storage', 'Storage'], ['settings', 'Settings']]
-  const current = tabs.some(([k]) => k === tab) ? tab : tabs[0][0]
+  const tabs: [string, string][] = [
+    ['agents', 'Agents'], ['week', 'Your week'], ['overview', 'Usage'], ['alerts', 'Alerts'],
+    ...(!st.local ? [['sessions', 'Sessions'] as [string, string]] : []),
+    ...(admin && mods.devices ? [['devices', 'Devices'] as [string, string]] : []),
+    ...(mods.storage ? [['storage', 'Storage'] as [string, string]] : []),
+    ['menubar', 'Menu bar'], ['about', 'About me'], ['settings', 'Settings'],
+  ]
+  const usageOff = !mods.usage
+  const shown = tabs.filter(([k]) => !(usageOff && (k === 'overview' || k === 'sessions')))
+  const current = shown.some(([k]) => k === tab) ? tab : 'agents'
   return (
-    <div class="main">
-      <nav class="tabs" role="tablist">
-        <AppTitle big />
-        {tabs.map(([k, l]) => <button key={k} role="tab" aria-selected={current === k} onClick={() => setTab(k)}>{l}</button>)}
-        {!admin && !st.local && <button class="btn tab-signin" onClick={() => { setSignIn(true); setTab('settings') }}>Sign in as admin</button>}
+    <div class="shell">
+      <nav class="side" role="tablist" aria-orientation="vertical">
+        <AppTitle />
+        {shown.slice(0, -3).map(([k, l]) => <SideTab key={k} k={k} l={l} current={current} set={setTab} badge={k === 'agents' ? waiting : 0} />)}
+        <div class="side-foot">
+          {!admin && !st.local && <button onClick={() => { setSignIn(true); setTab('settings') }}><SideIcon k="admin" />Sign in as admin</button>}
+          {shown.slice(-3).map(([k, l]) => <SideTab key={k} k={k} l={l} current={current} set={setTab} />)}
+        </div>
       </nav>
-      {admin && <ServerBanner />}
       <main key={`${current}-${admin}`}>
+        {admin && <ServerBanner />}
+        {current === 'agents' && <AgentsTab />}
+        {current === 'week' && <WeekTab cost={admin ? null : weekCost} />}
         {current === 'overview' && <OverviewTab admin={admin} />}
+        {current === 'alerts' && <AlertsTab />}
         {current === 'sessions' && <SessionsTab admin={admin} />}
         {current === 'devices' && <DevicesTab server={st.server} />}
         {current === 'storage' && <StorageTab />}
         {current === 'menubar' && <MenuBarTab />}
+        {current === 'about' && <AboutMe connected={st.this_device_connected} admin={admin} />}
         {current === 'settings' && <SettingsTab key={String(signIn)} st={st} refresh={refresh} signIn={signIn} />}
       </main>
     </div>
   )
+}
+
+const SIDE_ICON: Record<string, ComponentChildren> = {
+  agents: <><circle cx="8" cy="8" r="5.5" /><path d="M8 2.5a5.5 5.5 0 0 1 5.5 5.5" stroke-width="2" /></>,
+  week: <><rect x="2.5" y="3.5" width="11" height="10" rx="1.5" /><path d="M2.5 6.5h11M5.5 2v3M10.5 2v3" /></>,
+  overview: <path d="M3 13V8M6.3 13V4.5M9.7 13V7M13 13V3" />,
+  alerts: <><path d="M4.5 11V7.5a3.5 3.5 0 0 1 7 0V11l1 1.2H3.5z" /><path d="M7 13.5a1.2 1.2 0 0 0 2 0" /></>,
+  sessions: <><path d="M3 4.5h10M3 8h10M3 11.5h6" /></>,
+  devices: <><rect x="2" y="3" width="12" height="8" rx="1.2" /><path d="M5.5 13.5h5" /></>,
+  storage: <><ellipse cx="8" cy="4.5" rx="5" ry="2" /><path d="M3 4.5v7c0 1.1 2.2 2 5 2s5-.9 5-2v-7M3 8c0 1.1 2.2 2 5 2s5-.9 5-2" /></>,
+  menubar: <><rect x="2" y="3" width="12" height="10" rx="1.5" /><path d="M2 6h12" /></>,
+  about: <><circle cx="8" cy="5.5" r="2.5" /><path d="M3.5 13.5a4.5 4.5 0 0 1 9 0" /></>,
+  settings: <><circle cx="8" cy="8" r="2" /><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M3.6 12.4L5 11M11 5l1.4-1.4" /></>,
+  admin: <><rect x="3.5" y="7" width="9" height="6.5" rx="1.2" /><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" /></>,
+}
+const SideIcon = ({ k }: { k: string }) => <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{SIDE_ICON[k]}</svg>
+function SideTab({ k, l, current, set, badge }: { k: string; l: string; current: string; set: (k: string) => void; badge?: number }) {
+  return <button role="tab" aria-selected={current === k} onClick={() => set(k)}><SideIcon k={k} />{l}{!!badge && <span class="badge num" aria-label={`${badge} need you`}>{badge}</span>}</button>
 }

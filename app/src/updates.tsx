@@ -6,7 +6,6 @@ import { getVersion } from '@tauri-apps/api/app'
 import { relaunch } from '@tauri-apps/plugin-process'
 import { check, type Update } from '@tauri-apps/plugin-updater'
 import { useEffect, useState } from 'preact/hooks'
-import { listen } from '@tauri-apps/api/event'
 
 const DAY = 24 * 3600_000
 
@@ -104,10 +103,15 @@ export function AppGroup() {
 }
 
 function AutoUpdateToggle() {
-  const [on, setOn] = useState(autoUpdateOn())
+  const [on, setOn] = useState(false)
+  useEffect(() => {
+    // 1.11 moved the setting from this page's storage into the app: carried over once.
+    if (ls.get('dt-auto-update') === '1') { ls.del('dt-auto-update'); invoke('set_auto_update', { on: true }) }
+    invoke<boolean>('get_auto_update').then(setOn, () => {})
+  }, [])
   return (
     <div class="field"><label for="dt-auto">Update automatically<div class="hint" style={{ margin: 0 }}>Installs new versions when DeviceTally isn't in use, then tells you. Off: it asks first.</div></label>
-      <input id="dt-auto" type="checkbox" checked={on} onChange={(e) => { const v = e.currentTarget.checked; setOn(v); ls.set('dt-auto-update', v ? '1' : '0') }} /></div>
+      <input id="dt-auto" type="checkbox" checked={on} onChange={(e) => { const v = e.currentTarget.checked; setOn(v); invoke('set_auto_update', { on: v }) }} /></div>
   )
 }
 
@@ -158,7 +162,6 @@ export async function runUpdate(u: Update, onStep: (s: UpdateStep) => void = () 
     log('Installed; restarting')
     onStep({ phase: 'restarting', got, total })
     ls.del('dt-update-available'); ls.del('dt-update-failed')
-    ls.set('dt-updated-to', u.version)
     await relaunch()
   } catch (x) {
     log(`FAILED: ${String(x)}`)
@@ -180,75 +183,6 @@ export function CopyLog() {
   return <button class="link-btn" onClick={() => navigator.clipboard.writeText(ls.get('dt-update-log') ?? 'No update log.').then(() => { setDone(true); setTimeout(() => setDone(false), 2000) })}>{done ? '✓ Copied' : 'Copy details'}</button>
 }
 
-/** "Update automatically" on this computer (the user's own choice; the admin can also set it). */
-export const autoUpdateOn = () => ls.get('dt-auto-update') === '1'
-
-/**
- * Keeps DeviceTally up to date, from the always-running menu-bar panel. Checks at start and every
- * 3 hours. "Ask" (default): a card with Update now / Later (Later skips that version). Automatic
- * (this computer's setting, or the admin's): downloads, waits until DeviceTally isn't in use,
- * installs and restarts. The admin's "Update now" (read at the 5-minute check-in) installs too.
- * After a restart: "DeviceTally updated to X". A failed install is shown and reported to the admin.
- */
-export function UpdateAgent() {
-  useEffect(() => {
-    let busy = false, asked = '', alive = true
-    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
-    // Open at login. On a joined computer (not the admin's) it's required: switched back on at every
-    // start. Elsewhere it's on by default once set up, and turning it off in Settings sticks.
-    invoke<{ signed_in: boolean; this_device_connected: boolean; local?: boolean }>('status').then((st) => {
-      const required = st.this_device_connected && !st.signed_in
-      if (!required && (!(st.signed_in || st.local) || ls.get('dt-autostart-default'))) return
-      ls.set('dt-autostart-default', '1')
-      import('@tauri-apps/plugin-autostart').then((m) => m.isEnabled().then((on) => (on ? undefined : m.enable()))).catch(() => {})
-    }, () => {})
-    getVersion().then((v) => {
-      if (ls.get('dt-updated-to') === v) {
-        ls.del('dt-updated-to')
-        invoke('show_notice', { title: `DeviceTally updated to ${v}`, body: 'Click to open DeviceTally.', kind: '' })
-      }
-    }, () => {})
-    const install = async (u: Update, waitQuiet: boolean) => {
-      if (busy) return
-      busy = true
-      try {
-        while (waitQuiet && alive && await invoke<boolean>('in_use')) await sleep(30_000)
-        await invoke('report_update_error', { error: null })
-        if (!waitQuiet) invoke('show_notice', { title: `Updating DeviceTally to ${u.version}`, body: 'Downloading… it restarts by itself in a moment.', kind: '' })
-        await runUpdate(u)
-      } catch (x) {
-        const msg = String(x)
-        await invoke('report_update_error', { error: msg }).catch(() => {})
-        invoke('show_notice', { title: "DeviceTally couldn't update", body: `${updateErrorText(msg)} Details: Settings → App.`, kind: '' })
-      } finally { busy = false }
-    }
-    const run = async () => {
-      if (busy || !alive) return
-      const [mode, now] = await invoke<[string, number]>('update_policy').catch(() => ['auto', 0] as [string, number]) // server unreachable: the default
-      const forced = now > Number(ls.get('dt-update-now-done') ?? 0)
-      const due = forced || Date.now() - Number(ls.get('dt-update-check') ?? 0) > 3 * 3600_000
-      if (!due) return
-      const u = await findUpdate(true).catch(() => null)
-      if (forced) ls.set('dt-update-now-done', String(now))
-      if (!u) return
-      if (forced || mode === 'auto' || autoUpdateOn()) return install(u, !forced)
-      if (asked !== u.version && ls.get('dt-update-later') !== u.version) {
-        asked = u.version
-        invoke('show_notice', { title: `DeviceTally ${u.version} is available`, body: 'Update now takes a few seconds.', kind: 'update' })
-      }
-    }
-    const choice = listen<boolean>('dt:update-choice', async (e) => {
-      const u = await findUpdate(true).catch(() => null)
-      if (!u) return
-      if (e.payload) install(u, false)
-      else ls.set('dt-update-later', u.version)
-    })
-    const first = setTimeout(run, 20_000)
-    const t = setInterval(run, 5 * 60_000) // follows the check-in, so the admin's "Update now" lands within minutes
-    return () => { alive = false; clearTimeout(first); clearInterval(t); choice.then((f) => f()) }
-  }, [])
-  return null
-}
 
 /** One quiet line in the popover when an update is waiting. */
 export function UpdateNote({ open }: { open: () => void }) {

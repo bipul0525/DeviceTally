@@ -3,9 +3,9 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { render } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
 import './styles.css'
-import { AppTitle, ErrorState, FallbackNote, MainWindow } from './window'
-import { Mark, modelName } from './brands'
-import { UpdateAgent, UpdateNote } from './updates'
+import { AppTitle, ErrorState, FallbackNote, MainWindow, PlanLimits, type Modules } from './window'
+import { Share, StateMark, span } from './ui'
+import { UpdateNote } from './updates'
 import { listen } from '@tauri-apps/api/event'
 import { ModulePanel, PANEL_TITLE } from './panels'
 
@@ -51,22 +51,24 @@ const STATE_TEXT = { working: 'Working', waiting: 'Needs you', done: 'Done' } as
 
 // Claude Code on this computer right now: each recent session and what it's doing.
 function ClaudeNow() {
-  const [list, setList] = useState<Session[]>([])
+  const [list, setList] = useState<(Session & { id: string; started: number; prompt: string })[]>([])
   useEffect(() => {
-    const load = () => document.visibilityState === 'visible' && invoke<Session[]>('activity').then((r) => setList(r ?? []), () => {})
+    const load = () => document.visibilityState === 'visible' && invoke<(Session & { id: string; started: number; prompt: string })[]>('activity').then((r) => setList(r ?? []), () => {})
     load()
     const t = setInterval(load, 2000)
     return () => clearInterval(t)
   }, [])
-  const recent = list.filter((s) => Date.now() - s.since < (s.state === 'working' ? 3 : 24) * 3600_000).slice(0, 5)
+  const order = { waiting: 0, working: 1, done: 2 }
+  const recent = list.filter((s) => Date.now() - s.since < (s.state === 'working' ? 3 : s.state === 'done' ? 1 : 24) * 3600_000)
+    .sort((x, y) => order[x.state] - order[y.state] || y.since - x.since).slice(0, 6)
   if (!recent.length) return null
   return (
-    <div class="section">
-      <h2>Agents now</h2>
-      {recent.map((s, i) => (
-        <div class="row" key={i}>
-          <span class="name"><span class={`sdot ${s.state}`} /><Mark of={s.tool || 'claude'} />{s.project || (s.tool === 'codex' ? 'Codex' : 'Claude Code')}</span>
-          <span class="val">{STATE_TEXT[s.state]} · {ago(s.since)}</span>
+    <div class="section" aria-label="Agents">
+      {recent.map((s) => (
+        <div class="agent-row" key={s.id} title={`${STATE_TEXT[s.state]} · ${s.tool === 'codex' ? 'Codex' : 'Claude Code'}`}>
+          <StateMark state={s.state} />
+          <span class="what"><b>{s.project || (s.tool === 'codex' ? 'Codex' : 'Claude Code')}</b>{s.prompt && <small>{s.prompt}</small>}</span>
+          <span class="t num">{span(Date.now() - (s.state === 'working' && s.started ? s.started : s.since))}</span>
         </div>
       ))}
     </div>
@@ -118,6 +120,8 @@ function Popover() {
     const un = listen<string>('dt:panel', (e) => setPanel(e.payload))
     return () => { un.then((f) => f()) }
   }, [])
+  const [mods, setMods] = useState<Modules | null>(null)
+  useEffect(() => { invoke<Modules>('get_modules').then(setMods, () => {}) }, [])
   const [range, setRange] = useState<(typeof RANGES)[number][0]>('today')
   const [data, setData] = useState<Summary | null>(null)
   const [error, setError] = useState('')
@@ -125,6 +129,7 @@ function Popover() {
 
   useEffect(() => {
     let live = true
+    if (!mods || !mods.usage) return
     const load = () => invoke<Summary>('summary', { range }).then((d) => live && (setData(d), setError('')), (e) => live && setError(String(e)))
     load()
     // Every 30 s while the popover is open (docs/dev/DESIGN.md: freshness); also when it is shown again.
@@ -132,7 +137,7 @@ function Popover() {
     const onShow = () => document.visibilityState === 'visible' && load()
     document.addEventListener('visibilitychange', onShow)
     return () => { live = false; clearInterval(t); document.removeEventListener('visibilitychange', onShow) }
-  }, [range, n])
+  }, [range, n, mods?.usage])
 
   useEffect(() => {
     const esc = (e: KeyboardEvent) => e.key === 'Escape' && getCurrentWindow().hide()
@@ -190,66 +195,37 @@ function Popover() {
     )
   }
 
-  const max = Math.max(1, ...(data?.by_tool ?? []).map((t) => t.tokens))
-  const maxModel = Math.max(1, ...(data?.by_model ?? []).map((t) => t.tokens))
   const change = data && data.previous_tokens ? Math.round(((data.tokens - data.previous_tokens) / data.previous_tokens) * 100) : null
-  const prevLabel = range === 'today' ? 'yesterday' : range === '7d' ? 'previous 7 days' : 'previous 30 days'
+  const toolColor = ['var(--c-work)', 'var(--c-wait)', '#8e6cd8', '#2a9da8']
 
   return (
     <div class="pop">
-      <header class="pop-head">
-        {brand}
-        <div class="seg" role="group" aria-label="Range">
-          {RANGES.map(([k, l]) => <button key={k} aria-pressed={range === k} onClick={() => setRange(k)}>{l}</button>)}
-        </div>
-      </header>
+      <header class="pop-head">{brand}</header>
       <div class="pop-body">
-      {!data ? (
-        <div class="section" aria-label="Loading"><div class="skel" style={{ height: 34, width: '60%' }} /><div class="skel" style={{ height: 12, width: '40%' }} /></div>
-      ) : (
-        <>
-          {data.scope === 'device' && data.device && <div class="section"><h2 style={{ display: 'flex', gap: 6, alignItems: 'center' }}><Chip i={data.device.chip} />{data.device.name}</h2></div>}
-          <div class="focal">
-            <div class="big num">{fmt(data.tokens)} <span style={{ fontSize: 13, fontWeight: 400 }}>tokens</span></div>
-            <div class="sub num">
-              {data.cost > 0 && <span title="What this usage would cost at API prices. Subscriptions are a flat fee.">{usd(data.cost)} API-equivalent</span>}
-              {change !== null && <span class="trend">{change >= 0 ? '+' : ''}{change}% vs {prevLabel}</span>}
-            </div>
+      <ClaudeNow />
+      <div class="pop-today">
+        <PlanLimits compact />
+        {mods?.usage !== false && (!data ? <div class="skel" style={{ height: 34, width: '50%' }} aria-label="Loading" /> : (
+          <div class="focal" title={data.cost > 0 ? `${usd(data.cost)} at API prices` : undefined}>
+            <div class="big num">{fmt(data.tokens)}</div>
+            <div class="sub num"><span>{range === 'today' ? 'today' : range === '7d' ? '7 days' : '30 days'}</span>{data.cost > 0 && <span>{usd(data.cost)}</span>}{change !== null && <span class="trend">{change >= 0 ? '↑' : '↓'}{Math.abs(change)}%</span>}</div>
           </div>
-          <div class="section">
-            <h2>By tool</h2>
-            {data.by_tool.length ? data.by_tool.map((t) => (
-              <div class="row" key={t.key}>
-                <span class="name"><Mark of={t.key} />{t.label}</span><span class="val num">{fmt(t.tokens)}</span>
-                <div class="track" aria-hidden="true"><div style={{ width: `${(t.tokens / max) * 100}%` }} /></div>
-              </div>
-            )) : <span class="val">No usage yet {range === 'today' ? 'today' : 'in this range'}.</span>}
+        ))}
+      </div>
+      {mods?.usage !== false && data && data.by_tool.length > 1 && <Share parts={data.by_tool.map((t, i) => ({ label: t.label, value: t.tokens, color: toolColor[i] ?? 'var(--c-other)' }))} />}
+      {mods?.usage !== false && <div class="seg" role="group" aria-label="Range">
+        {RANGES.map(([k, l]) => <button key={k} aria-pressed={range === k} onClick={() => setRange(k)}>{l}</button>)}
+      </div>}
+      {data?.scope === 'all' && data.by_device.length > 1 && <div class="section" aria-label="Devices">
+        {data.by_device.map((d) => (
+          <div class="row" key={d.id}>
+            <span class="name"><Chip i={d.chip} />{d.name}</span>
+            <span class="val num" title={`Last seen ${ago(d.last_seen)}`}>{fmt(d.tokens)} · <span class={`health ${!d.last_seen ? 'offline' : Date.now() - d.last_seen < 15 * 60000 ? 'online' : Date.now() - d.last_seen < 86400000 ? 'idle' : 'offline'}`}><i />{ago(d.last_seen)}</span></span>
           </div>
-          {data.by_model.length > 0 && (
-            <div class="section">
-              <h2>By model</h2>
-              {data.by_model.map((m) => (
-                <div class="row" key={m.key}>
-                  <span class="name" title={m.key}><Mark of={m.key} />{modelName(m.label)}</span><span class="val num">{fmt(m.tokens)}</span>
-                  <div class="track" aria-hidden="true"><div style={{ width: `${(m.tokens / maxModel) * 100}%` }} /></div>
-                </div>
-              ))}
-            </div>
-          )}
-          {data.scope === 'all' && <div class="section">
-            <h2>Devices</h2>
-            {data.by_device.map((d) => (
-              <div class="row" key={d.id}>
-                <span class="name"><Chip i={d.chip} />{d.name}</span>
-                <span class="val num" title={`Last seen ${ago(d.last_seen)}`}>{fmt(d.tokens)} · <span class={`health ${!d.last_seen ? 'offline' : Date.now() - d.last_seen < 15 * 60000 ? 'online' : Date.now() - d.last_seen < 86400000 ? 'idle' : 'offline'}`}><i />{ago(d.last_seen)}</span></span>
-              </div>
-            ))}
-          </div>}
-        </>
-      )}
-      {panel === 'all' && <><ClaudeNow /><ThisComputer /></>}
+        ))}
+      </div>}
+      {panel === 'all' && mods?.system !== false && <ThisComputer />}
       <UpdateNote open={() => invoke('open_settings')} />
-      <p class="note">Updates every 30 s</p>
       </div>
     </div>
   )
@@ -282,4 +258,4 @@ function NoticeCard() {
 
 const view = new URLSearchParams(location.search).get('view')
 // The update logic lives beside the menu-bar panel (always loaded, whichever panel shows).
-render(view === 'main' ? <MainWindow /> : view === 'card' ? <NoticeCard /> : <><Popover /><UpdateAgent /></>, document.getElementById('app')!)
+render(view === 'main' ? <MainWindow /> : view === 'card' ? <NoticeCard /> : <Popover />, document.getElementById('app')!)
