@@ -96,7 +96,7 @@ impl Studio {
 /// What has been said already, so repeats and long-task alerts come once each.
 #[derive(Default)]
 pub struct Said {
-    pub nagged: HashMap<String, i64>,       // session → last "needs you" (ms)
+    pub nagged: HashMap<String, (i64, i64)>, // session → (the wait's start, last "needs you"), ms
     pub long: HashSet<(String, i64)>,       // (session, task start)
     pub limit: HashMap<&'static str, i64>,  // window → its reset time already alerted
 }
@@ -104,12 +104,16 @@ pub struct Said {
 /// Repeats of "needs you" and long-task alerts, from the sessions at `now`.
 pub fn timed(st: &Studio, said: &mut Said, sessions: &[Session], now: i64) -> Vec<Event> {
     let mut out = vec![];
+    // Sessions that are gone are forgotten.
+    said.nagged.retain(|id, _| sessions.iter().any(|s| &s.id == id));
+    said.long.retain(|(id, _)| sessions.iter().any(|s| &s.id == id));
     for s in sessions {
         let place = if s.project.is_empty() { s.tool_name().to_string() } else { s.project.clone() };
         if s.state == "waiting" && st.repeat_min > 0 {
-            let last = *said.nagged.entry(s.id.clone()).or_insert(s.since);
+            // A new wait (answered and asked again between two looks) starts over.
+            let (_, last) = *said.nagged.entry(s.id.clone()).and_modify(|e| if e.0 != s.since { *e = (s.since, s.since) }).or_insert((s.since, s.since));
             if now - last >= st.repeat_min as i64 * 60_000 && now - s.since < 6 * 3_600_000 {
-                said.nagged.insert(s.id.clone(), now);
+                said.nagged.insert(s.id.clone(), (s.since, now));
                 let mins = (now - s.since) / 60_000;
                 out.push(Event { kind: "needs_you", project: s.project.clone(), tool: s.tool.clone(), prompt: s.prompt.clone(), secs: (now - s.since) / 1000, title: format!("{} still needs you", s.tool_name()), body: format!("{place} · waiting {mins} min") });
             }
@@ -126,6 +130,7 @@ pub fn timed(st: &Studio, said: &mut Said, sessions: &[Session], now: i64) -> Ve
 
 /// Plan limits written by `devicetally statusline` (Claude Code's own numbers).
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
+#[serde(default)]
 pub struct Window {
     pub used: f64,
     pub resets_at: i64,
@@ -240,11 +245,24 @@ mod tests {
         assert_eq!(e[0].kind, "needs_you");
         assert!(timed(&st, &mut said, &w, t0 + 200_000).is_empty(), "not again before 3 more minutes");
         assert_eq!(timed(&st, &mut said, &w, t0 + 360_000).len(), 1);
+        // Answered and asked again between two looks: the new wait starts its own count.
+        let again = [sess("a", "waiting", t0 + 400_000, t0 - 60_000)];
+        assert!(timed(&st, &mut said, &again, t0 + 420_000).is_empty());
 
         let k = [sess("b", "working", t0, t0)];
         assert!(timed(&st, &mut said, &k, t0 + 9 * 60_000).is_empty());
         assert_eq!(timed(&st, &mut said, &k, t0 + 10 * 60_000)[0].kind, "long");
         assert!(timed(&st, &mut said, &k, t0 + 20 * 60_000).is_empty(), "once per task");
+    }
+
+    #[test]
+    fn limits_without_a_reset_time_still_read() {
+        let dir = std::env::temp_dir().join(format!("dt-limits-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("limits.json"), r#"{"at":1,"five_hour":{"used":40},"seven_day":{"used":10,"resets_at":5}}"#).unwrap();
+        let l = limits(&dir).expect("one window without resets_at mustn't hide both");
+        assert_eq!(l.five_hour.unwrap().used, 40.0);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

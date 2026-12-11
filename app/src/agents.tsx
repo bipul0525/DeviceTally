@@ -26,8 +26,9 @@ export function stretches(changes: Change[], live: Live[], from: number, to: num
     cs.forEach((c, i) => {
       if (c.state !== 'working' && c.state !== 'waiting') return
       const next = cs[i + 1]
-      // The last change: still in it only if the session still says so.
-      const end = next ? next.at : now && now.state === c.state ? to : c.at
+      // The last change: still in it only if the session still says so, and working for at most
+      // 3 hours (a session killed without a goodbye stays "working" in its file).
+      const end = next ? next.at : now && now.state === c.state ? (c.state === 'working' ? Math.min(to, c.at + 3 * 3600_000) : to) : c.at
       const a = Math.max(from, c.at), b = Math.min(to, end)
       if (b > a) out.push({ id, project, from: a, to: b, state: c.state as Seg['state'] })
     })
@@ -45,7 +46,7 @@ function useAgents(days: number) {
       const t = Date.now()
       setNow(t)
       invoke<Live[]>('activity').then(setLive, () => {})
-      invoke<Change[]>('agent_timeline', { since: startOfDay(t) - (days - 1) * DAY }).then(setChanges, () => {})
+      invoke<Change[]>('agent_timeline', { since: startOfDay(t) - days * DAY }) // a day more: stretches still open at the start.then(setChanges, () => {})
       invoke<Finished[]>('agent_history').then(setDone, () => {})
     }
     load()
@@ -124,13 +125,14 @@ function union(segs: Seg[]) {
 
 export function WeekTab({ cost }: { cost: number | null }) {
   const { live, changes, done, now } = useAgents(7)
-  const from = startOfDay(now) - 6 * DAY
+  const n0 = new Date(now); const from = new Date(n0.getFullYear(), n0.getMonth(), n0.getDate() - 6).getTime()
   const segs = stretches(changes, live, from, now)
   const work = segs.filter((s) => s.state === 'working'), wait = segs.filter((s) => s.state === 'waiting')
   const sum = (v: Seg[]) => v.reduce((n, s) => n + s.to - s.from, 0)
   const finished = done.filter((d) => d.at >= from)
   const days = [...Array(7).keys()].map((i) => {
-    const a = from + i * DAY, b = a + DAY
+    // Calendar days (a day with a clock change is 23 or 25 hours).
+    const d0 = new Date(from); const a = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + i).getTime(), b = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + i + 1).getTime()
     const clip = (v: Seg[]) => v.reduce((n, s) => n + Math.max(0, Math.min(b, s.to) - Math.max(a, s.from)), 0)
     return { label: new Date(a).toLocaleDateString([], { weekday: 'short' }), a: clip(work), b: clip(wait) }
   })

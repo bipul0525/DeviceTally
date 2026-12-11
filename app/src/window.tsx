@@ -298,17 +298,17 @@ export function PlanLimits({ compact }: { compact?: boolean }) {
   if (!l) return <section class="card2"><h2>Plan limits</h2><p class="hint" style={{ margin: 0 }}>Turn on in Alerts → From Claude Code.</p></section>
   const f = l.five_hour, w = l.seven_day
   // Pace: the share used so far over the time gone in the 5-hour window.
-  let forecast = ''
+  let hits = ''
   if (f && f.resets_at > Date.now() && f.used > 0 && f.used < 100) {
     const start = f.resets_at - 5 * 3600_000, gone = Date.now() - start
     const full = start + (gone * 100) / f.used
-    forecast = full < f.resets_at ? `hits 100% at ${new Date(full).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'lasts until it resets'
+    if (full < f.resets_at) hits = new Date(full).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
   }
   const rings = <div style={{ display: "flex", gap: compact ? 10 : 18, alignItems: "center" }}>
     <LimitRing value={f && f.resets_at > Date.now() ? f.used / 100 : 0} size={compact ? 48 : 72} label="5 hours" sub={f ? `Resets in ${resetIn(f.resets_at)}` : undefined} />
     <LimitRing value={w && w.resets_at > Date.now() ? w.used / 100 : 0} size={compact ? 48 : 72} label="Week" sub={w ? `Resets in ${resetIn(w.resets_at)}` : undefined} />
-    {!compact && f && f.resets_at > Date.now() && (forecast.startsWith('hits')
-      ? <Stat value={forecast.slice(14)} label="hits 100% at this pace" />
+    {!compact && f && f.resets_at > Date.now() && (hits
+      ? <Stat value={hits} label="hits 100% at this pace" />
       : <Stat value={resetIn(f.resets_at)} label="until it resets" />)}
   </div>
   return compact ? rings : <section class="card2"><h2>Plan limits</h2>{rings}</section>
@@ -1177,36 +1177,6 @@ type MenuBarCfg = { items: string[]; layout: 'row' | 'stacked' | 'top'; size: st
   gap_pt: number | null; weight: 'regular' | 'medium' | 'bold'; font: string; label_color: string; value_color: string
   styles: Record<string, ItemStyle>; clock: ClockCfg; max_width: number; status_dot: boolean; combined: boolean; ring_color: boolean; agent_motion: string; agent_animate: boolean; agent_done: string
   alerts: { done_banner: boolean; done_sound: string; done_sound_on: boolean; wait_banner: boolean; wait_sound: string; wait_sound_on: boolean; min_seconds: number; disk_alert: boolean } }
-/** One alert event: notification on/off, sound on/off, which sound (▶ to hear it), and a test. */
-function AlertRow({ title, hint, banner, soundOn, sound, onBanner, onSoundOn, onSound, test }: {
-  title: string; hint: string; banner: boolean; soundOn: boolean; sound: string
-  onBanner: (v: boolean) => void; onSoundOn: (v: boolean) => void; onSound: (v: string) => void; test: () => Promise<string>
-}) {
-  const [sounds, setSounds] = useState<string[]>([])
-  const [sent, setSent] = useState(false)
-  const [result, setResult] = useState('')
-  useEffect(() => { invoke<string[]>('list_sounds').then(setSounds, () => {}) }, [])
-  return (
-    <div class="field alert-row">
-      <span>{title}<div class="hint" style={{ margin: 0 }}>{hint}</div></span>
-      <span class="alert-ctl">
-        <label><input type="checkbox" checked={banner} onChange={(e) => onBanner(e.currentTarget.checked)} /> Notification</label>
-        <label><input type="checkbox" checked={soundOn} onChange={(e) => onSoundOn(e.currentTarget.checked)} /> Sound</label>
-        <select aria-label={`${title}: sound`} disabled={!soundOn} value={sound} onChange={(e) => { onSound(e.currentTarget.value); invoke('preview_sound', { name: e.currentTarget.value }) }}>
-          {(sounds.includes(sound) || !sound ? sounds : [sound, ...sounds]).map((n) => <option key={n} value={n}>{n}</option>)}
-        </select>
-        <button class="btn" title="Hear the sound" disabled={!soundOn} onClick={() => invoke('preview_sound', { name: sound })}>▶</button>
-        <button class="btn" disabled={!banner && !soundOn} onClick={async () => { setSent(true); setResult(await test()); setSent(false) }}>{sent ? 'Sending…' : 'Send a test'}</button>
-      </span>
-      {result && <div class="test-result">{
-        result === 'system' ? <span>✓ Sent. Didn't see it? A Focus mode (Do Not Disturb) hides banners.</span>
-        : result === 'card' ? <span>✓ Shown in the top-right corner.</span>
-        : result === 'shown' ? <span>✓ Played.</span>
-        : <span class="warn">Couldn't show it ({result.replace('fallback:', '')}).</span>
-      }</div>}
-    </div>
-  )
-}
 const COLORS: [string, string][] = [['', 'Menu bar colour'], ['#ffffff', 'White'], ['#34c759', 'Green'], ['#0a84ff', 'Blue'], ['#ff9f0a', 'Orange'], ['#ff453a', 'Red'], ['#bf5af2', 'Purple'], ['#ffd60a', 'Yellow']]
 const presetScale = (c: MenuBarCfg) => c.scale > 0 ? c.scale : c.size === 'tiny' ? 0.85 : c.size === 'normal' ? 1.2 : 1
 const presetGap = (c: MenuBarCfg) => c.gap_pt != null ? c.gap_pt : c.gap > 0 ? c.gap : c.spacing === 'tight' ? 3 : c.spacing === 'loose' ? 9 : 5.5
@@ -1507,20 +1477,13 @@ function GeneralPane({ cfg, save, live }: { cfg: MenuBarCfg; save: (c: MenuBarCf
 }
 
 /** Agent notifications and sounds (inside Agent status; they work whether or not the ring is shown). */
-function AgentAlerts({ cfg, save, live }: { cfg: MenuBarCfg; save: (c: MenuBarCfg) => void; live: (c: MenuBarCfg) => void }) {
-  const a = cfg.alerts
-  const set = (patch: Partial<MenuBarCfg['alerts']>) => save({ ...cfg, alerts: { ...a, ...patch } })
-  return <>
+function AgentAlerts(_: { cfg: MenuBarCfg; save: (c: MenuBarCfg) => void; live: (c: MenuBarCfg) => void }) {
+  return (
     <Card title="Notifications and sounds">
-      <AlertRow title="When a task finishes" hint="Claude Code and Codex" banner={a.done_banner} soundOn={a.done_sound_on} sound={a.done_sound}
-        onBanner={(v) => set({ done_banner: v })} onSoundOn={(v) => set({ done_sound_on: v })} onSound={(v) => set({ done_sound: v })} test={() => invoke<string>('test_alert', { waiting: false }).catch((e) => `fallback:${e}`)} />
-      <AlertRow title="When an agent needs you" hint="A permission or a question" banner={a.wait_banner} soundOn={a.wait_sound_on} sound={a.wait_sound}
-        onBanner={(v) => set({ wait_banner: v })} onSoundOn={(v) => set({ wait_sound_on: v })} onSound={(v) => set({ wait_sound: v })} test={() => invoke<string>('test_alert', { waiting: true }).catch((e) => `fallback:${e}`)} />
-      <Slider id="mbmin" label="Skip short tasks" hint={'No "finished" alert for quick replies.'} min={0} max={300} step={5} value={a.min_seconds} fmt={(v) => (v ? `${v} s` : 'Off')}
-        live={(v) => live({ ...cfg, alerts: { ...a, min_seconds: v } })} save={(v) => set({ min_seconds: v })} />
+      <div class="field"><span>Per project and event, with sounds, quiet hours and your phone</span>
+        <button class="btn primary" onClick={() => window.dispatchEvent(new CustomEvent('dt:tab', { detail: 'alerts' }))}>Alerts →</button></div>
     </Card>
-    <p class="hint">These are normal Mac notifications from DeviceTally (style in System Settings → Notifications → DeviceTally). The sound plays with the notification and follows Focus; a sound alone always plays. Your own sounds: put files in ~/Library/Sounds.</p>
-  </>
+  )
 }
 
 /** Disk alert (inside Disk free). */
@@ -1844,7 +1807,7 @@ export function MainWindow() {
   const tabs: [string, string][] = [
     ['agents', 'Agents'], ['week', 'Your week'], ['overview', 'Usage'], ['alerts', 'Alerts'],
     ...(!st.local ? [['sessions', 'Sessions'] as [string, string]] : []),
-    ...(admin && mods.devices ? [['devices', 'Devices'] as [string, string]] : []),
+    ...(admin ? [['devices', 'Devices'] as [string, string]] : []),
     ...(mods.storage ? [['storage', 'Storage'] as [string, string]] : []),
     ['menubar', 'Menu bar'], ['about', 'About me'], ['settings', 'Settings'],
   ]

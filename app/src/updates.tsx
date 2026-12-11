@@ -187,7 +187,11 @@ export function CopyLog() {
 /** One quiet line in the popover when an update is waiting. */
 export function UpdateNote({ open }: { open: () => void }) {
   const [v, setV] = useState('')
-  useEffect(() => { findUpdate().then((u) => u && setV(u.version), () => {}) }, [])
+  useEffect(() => {
+    // 1.x kept "Update automatically" in this page's storage: carried over once.
+    if (ls.get('dt-auto-update') === '1') { ls.del('dt-auto-update'); invoke('set_auto_update', { on: true }) }
+    invoke<string | null>('update_available').then((x) => setV(x ?? ''), () => {})
+  }, [])
   if (!v) return null
   return <button class="link-btn" style={{ justifySelf: 'start', paddingLeft: 0 }} onClick={open}>Update available: {v} →</button>
 }

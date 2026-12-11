@@ -60,12 +60,19 @@ func approveCmd(args []string) error {
 // approveWait is how long the phone has to answer (the hook's timeout is 130 s).
 var approveWait = 120 * time.Second
 
+// awayNow: the app rewrites the away marker every 10 s while you're away; an older one is left
+// from an app that quit meanwhile, and you may well be back at the terminal.
+func awayNow(marker string) bool {
+	fi, err := os.Stat(marker)
+	return err == nil && time.Since(fi.ModTime()) < time.Minute
+}
+
 // approveHook answers a PermissionRequest (code.claude.com/docs/en/hooks#permissionrequest). It
 // prints nothing, so the terminal asks as usual, unless the person is away, phone approvals are on
 // and the phone answered in time.
 func approveHook(in io.Reader, out io.Writer) {
 	defer func() { recover() }()
-	if !fileExists(filepath.Join(state.Dir(), "away")) {
+	if !awayNow(filepath.Join(state.Dir(), "away")) {
 		return
 	}
 	c := alert.Load(state.Dir())

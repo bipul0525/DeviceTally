@@ -131,6 +131,7 @@ struct AppState {
     said: Mutex<alerting::Said>,
     // Away from the computer (no input for 5 min), checked every 10 s; the latest plan limits.
     away: std::sync::atomic::AtomicBool,
+    idle_known: std::sync::atomic::AtomicBool,
     limits: Mutex<Option<alerting::Limits>>,
     // When the popover was last hidden (0 = shown): it is closed 2 minutes later.
     popover_hidden: Mutex<i64>,
@@ -309,7 +310,7 @@ fn deliver(app: &AppHandle, e: &alerting::Event) {
     } else if let Some(s) = sound {
         play_sound(s);
     }
-    let away = state.away.load(std::sync::atomic::Ordering::Relaxed);
+    let away = state.away.load(std::sync::atomic::Ordering::Relaxed) || !state.idle_known.load(std::sync::atomic::Ordering::Relaxed);
     if r.phone && (away || !studio.phone_when_away) {
         let list = phone_channels();
         if list.is_empty() {
@@ -323,7 +324,7 @@ fn deliver(app: &AppHandle, e: &alerting::Event) {
             }
         }
         if e.secs > 0 {
-            args.extend([if e.kind == "done" { "--took-s" } else { "--waiting-s" }.to_string(), e.secs.to_string()]);
+            args.extend([if e.kind == "needs_you" { "--waiting-s" } else { "--took-s" }.to_string(), e.secs.to_string()]);
         }
         tauri::async_runtime::spawn(async move {
             if let Err(err) = run_tracker(args).await {
@@ -418,8 +419,21 @@ async fn set_phone_approve(on: bool) -> Result<(), String> {
 
 /// Plan limits through Claude Code's statusline: on or off.
 #[tauri::command]
-async fn set_limits_feed(on: bool) -> Result<(), String> {
-    run_tracker(vec!["statusline".into(), if on { "on" } else { "off" }.into()]).await.map(|_| ())
+async fn set_limits_feed(state: State<'_, AppState>, on: bool) -> Result<(), String> {
+    run_tracker(vec!["statusline".into(), if on { "on" } else { "off" }.into()]).await?;
+    if !on {
+        let _ = std::fs::remove_file(agent_dir().join("limits.json"));
+        *state.limits.lock().unwrap() = None;
+    }
+    Ok(())
+}
+
+/// Whether Claude Code's statusline runs DeviceTally's (the plan-limits feed).
+#[tauri::command]
+fn limits_feed() -> bool {
+    let home = std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default();
+    let dir = std::env::var("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from(home).join(".claude"));
+    std::fs::read(dir.join("settings.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| v["statusLine"]["command"].as_str().map(|c| c.contains("devicetally") && c.contains("statusline"))).unwrap_or(false)
 }
 
 /// The latest plan limits (5-hour and weekly), from Claude Code's statusline.
@@ -477,11 +491,14 @@ fn alert_tick(app: &AppHandle, sessions: &[activity::Session]) {
     let state = app.state::<AppState>();
     let studio = state.config.lock().unwrap().alerts.clone();
     if !phone_channels().is_empty() || cfg!(not(target_os = "linux")) {
-        let away = alerting::idle_secs().is_some_and(|s| s >= alerting::AWAY_SECS);
-        let was = state.away.swap(away, std::sync::atomic::Ordering::Relaxed);
-        if away != was || !away == agent_dir().join("away").exists() {
-            let _ = if away { std::fs::write(agent_dir().join("away"), b"") } else { std::fs::remove_file(agent_dir().join("away")) };
-        }
+        // Unknown idle time (some Linux desktops): treated as away, so phone alerts still go out.
+        let idle = alerting::idle_secs();
+        state.idle_known.store(idle.is_some(), std::sync::atomic::Ordering::Relaxed);
+        let away = idle.is_some_and(|s| s >= alerting::AWAY_SECS);
+        state.away.store(away, std::sync::atomic::Ordering::Relaxed);
+        // Rewritten every tick while away: the phone approval hook ignores a marker older than a
+        // minute (DeviceTally quit while you were away).
+        let _ = if away { std::fs::write(agent_dir().join("away"), b"") } else { std::fs::remove_file(agent_dir().join("away")) };
     }
     let limits = alerting::limits(&agent_dir());
     let mut events = {
@@ -837,6 +854,13 @@ fn card_update(app: AppHandle, install: bool) {
     }
 }
 
+/// A newer version found by the last check (the popover's quiet line), if any.
+#[tauri::command]
+fn update_available(app: AppHandle) -> Option<String> {
+    let v = update::load(&app).available;
+    (!v.is_empty() && v != app.package_info().version.to_string()).then_some(v)
+}
+
 /// "Update automatically" on this computer.
 #[tauri::command]
 fn get_auto_update(app: AppHandle) -> bool {
@@ -1003,9 +1027,13 @@ async fn lock_computer(app: AppHandle, state: State<'_, AppState>, only_ours: bo
     let tmp = app.path().app_data_dir().map_err(|e| e.to_string())?.join("managed-settings.json");
     std::fs::create_dir_all(tmp.parent().unwrap()).map_err(|e| e.to_string())?;
     std::fs::write(&tmp, merged).map_err(|e| e.to_string())?;
-    let script = lock::lock_script(&agent.to_string_lossy(), &tmp.to_string_lossy());
+    // A copy the administrator step can read (an AppImage's own files can't be read by root).
+    let staged = tmp.with_file_name(if cfg!(windows) { "devicetally-locked.exe" } else { "devicetally-locked" });
+    std::fs::copy(&agent, &staged).map_err(|e| e.to_string())?;
+    let script = lock::lock_script(&staged.to_string_lossy(), &tmp.to_string_lossy());
     let r = tokio::task::spawn_blocking(move || lock::as_admin(&script, "DeviceTally wants to lock tracking on this computer, so it can't be turned off without an administrator.")).await.map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(&tmp);
+    let _ = std::fs::remove_file(&staged);
     r?;
     audit(&["lock"]);
     // The tracker drops its user-level hooks at its next sync (they'd run twice).
@@ -1154,7 +1182,10 @@ fn draw_menubar(app: &AppHandle) {
             let before = log.len();
             let a = activity::alerts(seen.get_or_insert_with(Default::default), first, &sessions, now_ms(), cfg.alerts.min_seconds as i64 * 1000, &mut log);
             if log.len() != before {
-                log.truncate(100);
+                // About 8 days (Your week), at most 3000 tasks.
+                let cut = now_ms() - 8 * 86_400_000;
+                log.retain(|f| f.at > cut);
+                log.truncate(3000);
                 let _ = std::fs::write(agent_dir().join("app-agent-history.json"), serde_json::to_vec(&*log).unwrap_or_default());
             }
             a
@@ -2526,7 +2557,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
-        .invoke_handler(tauri::generate_handler![status, sign_in, sign_out, summary, add_this_device, connect_with_code, setup_local, api, save_export, create_admin, create_server, update_server, delete_server, bundled_server_version, disconnect_this_computer, servers, switch_server, get_menubar, set_menubar, set_dock, get_dock, set_menubar_live, menubar_preview, menubar_dark, test_build, system_stats, stats_history, current_panel, top_processes, net_details, reset_net_totals, net_processes, public_ip, open_tab, activity, agent_history, test_alert, open_notification_settings, card_action, show_notice, card_update, get_auto_update, set_auto_update, get_modules, set_modules, get_alerts, set_alerts, get_channels, set_channels, test_channel, set_phone_approve, set_limits_feed, plan_limits, recent_projects, agent_timeline, my_audit, request_action, preview_sound, list_sounds, storage_scan, storage_history, open_full_disk_access, reveal_path, trash_path, lock_status, lock_computer, unlock_computer, open_dashboard, open_settings, quit])
+        .invoke_handler(tauri::generate_handler![status, sign_in, sign_out, summary, add_this_device, connect_with_code, setup_local, api, save_export, create_admin, create_server, update_server, delete_server, bundled_server_version, disconnect_this_computer, servers, switch_server, get_menubar, set_menubar, set_dock, get_dock, set_menubar_live, menubar_preview, menubar_dark, test_build, system_stats, stats_history, current_panel, top_processes, net_details, reset_net_totals, net_processes, public_ip, open_tab, activity, agent_history, test_alert, open_notification_settings, card_action, show_notice, card_update, get_auto_update, set_auto_update, update_available, get_modules, set_modules, get_alerts, set_alerts, get_channels, set_channels, test_channel, set_phone_approve, set_limits_feed, limits_feed, plan_limits, recent_projects, agent_timeline, my_audit, request_action, preview_sound, list_sounds, storage_scan, storage_history, open_full_disk_access, reveal_path, trash_path, lock_status, lock_computer, unlock_computer, open_dashboard, open_settings, quit])
         .setup(|app| {
             let handle = app.handle().clone();
             let cfg = load_config(&handle);
@@ -2565,6 +2596,7 @@ pub fn run() {
                 timeline: Mutex::new(std::fs::read(agent_dir().join("app-agent-timeline.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()),
                 said: Mutex::new(Default::default()),
                 away: Default::default(),
+                idle_known: std::sync::atomic::AtomicBool::new(true),
                 limits: Mutex::new(None),
                 popover_hidden: Mutex::new(0),
                 panel: Mutex::new("all".into()),
@@ -2691,13 +2723,21 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running DeviceTally")
         .run(|app, e| {
+            // A menu-bar app keeps running with no window open (the popover and cards are closed
+            // when hidden). Quit and restarts ask with an exit code and still go through.
+            if let tauri::RunEvent::ExitRequested { code: None, api, .. } = &e {
+                api.prevent_exit();
+            }
+            if let tauri::RunEvent::Exit = e {
+                let _ = std::fs::remove_file(agent_dir().join("away"));
+            }
             // Clicking DeviceTally in the Dock (or opening it again from Finder) opens its window.
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = e {
                 let _ = show_main(app, "agents");
             }
             #[cfg(not(target_os = "macos"))]
-            let _ = (app, e);
+            let _ = app;
         });
 }
 

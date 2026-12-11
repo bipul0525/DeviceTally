@@ -218,6 +218,7 @@ func statuslineOff() error {
 	if err := restoreStatusLines(); err != nil {
 		return err
 	}
+	os.Remove(filepath.Join(state.Dir(), "limits.json")) // no stale limits once the feed is off
 	logAudit("user", "statusline_off", nil)
 	fmt.Println("Statusline off: Claude Code's statusline is back as it was.")
 	return nil

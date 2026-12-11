@@ -18,7 +18,8 @@ pub struct Memory {
     checked: i64,           // last GitHub check, ms
     now_done: i64,          // the admin's last "Update now" already handled
     later: String,          // the version "Later" was chosen for
-    updated_to: String,     // set just before the restart, to say "updated" once
+    updated_to: String,     // set just before installing, to say "updated" once after the restart
+    pub available: String,  // the newest version found and not installed yet ("" = up to date)
 }
 
 fn path(app: &AppHandle) -> std::path::PathBuf {
@@ -71,21 +72,34 @@ fn open_at_login(app: &AppHandle) {
 /// One round. `chosen`: the card's "Update now" (installs now, without waiting).
 pub async fn check(app: &AppHandle, chosen: bool) {
     let st = app.state::<AppState>();
-    if st.updating.swap(true, std::sync::atomic::Ordering::SeqCst) {
-        return;
+    // "Update now" waits for a check that's running (up to a minute) instead of being dropped.
+    let mut waited = 0;
+    while st.updating.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        if !chosen || waited >= 60 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        waited += 1;
     }
     let (mode, now) = crate::update_policy_of(&st).await.unwrap_or(("auto".into(), 0)); // server unreachable: the default
-    let mut m = load(app);
+    let m = load(app);
     let forced = now > m.now_done;
     let due = chosen || forced || now_ms() - m.checked > 3 * 3600_000;
-    let found = if due { find(app).await } else { None };
+    let result = if due { find(app).await } else { Ok(None) };
+    // Only a check that got an answer counts (offline: try again in 5 minutes). Re-read, so a
+    // choice made meanwhile (Later, Update automatically) isn't overwritten.
+    let mut m = load(app);
     if due {
-        m.checked = now_ms();
+        if let Ok(f) = &result {
+            m.checked = now_ms();
+            m.available = f.as_ref().map(|u| u.version.clone()).unwrap_or_default();
+        }
         if forced {
             m.now_done = now;
         }
         save(app, &m);
     }
+    let found = result.ok().flatten();
     if let Some(u) = found {
         if chosen || forced || mode == "auto" || m.auto {
             install(app, u, !(chosen || forced)).await;
@@ -96,15 +110,15 @@ pub async fn check(app: &AppHandle, chosen: bool) {
     st.updating.store(false, std::sync::atomic::Ordering::SeqCst);
 }
 
-async fn find(app: &AppHandle) -> Option<tauri_plugin_updater::Update> {
-    app.updater_builder().timeout(Duration::from_secs(30)).build().ok()?.check().await.ok().flatten()
+async fn find(app: &AppHandle) -> Result<Option<tauri_plugin_updater::Update>, String> {
+    app.updater_builder().timeout(Duration::from_secs(30)).build().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())
 }
 
 /// "Later" on the card: that version isn't offered again.
 pub fn later(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        if let Some(u) = find(&app).await {
+        if let Ok(Some(u)) = find(&app).await {
             let mut m = load(&app);
             m.later = u.version;
             save(&app, &m);
@@ -120,14 +134,16 @@ async fn install(app: &AppHandle, u: tauri_plugin_updater::Update, wait_quiet: b
     if !wait_quiet {
         show_card(app, &format!("Updating DeviceTally to {}", u.version), "Downloading… it restarts by itself in a moment.");
     }
+    // Saved first: on Windows the installer ends this process itself.
+    let mut m = load(app);
+    m.updated_to = u.version.clone();
+    save(app, &m);
     match u.download_and_install(|_, _| {}, || {}).await {
-        Ok(()) => {
-            let mut m = load(app);
-            m.updated_to = u.version.clone();
-            save(app, &m);
-            app.restart();
-        }
+        Ok(()) => app.restart(),
         Err(e) => {
+            let mut m = load(app);
+            m.updated_to.clear();
+            save(app, &m);
             let msg = e.to_string();
             *app.state::<AppState>().update_error.lock().unwrap() = Some(msg.clone());
             show_card(app, "DeviceTally couldn't update", &format!("{} Details: Settings → App.", plain(&msg)));

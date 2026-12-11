@@ -113,7 +113,7 @@ function Phone({ studio, save }: { studio: Studio; save: (s: Studio) => void }) 
   const [limits, setLimits] = useState<boolean | null>(null)
   useEffect(() => {
     invoke<Channels>('get_channels').then(setCh, () => setCh({}))
-    invoke<unknown>('plan_limits').then((l) => setLimits(!!l), () => setLimits(false))
+    invoke<boolean>('limits_feed').then(setLimits, () => setLimits(false))
   }, [])
   if (!ch) return null
   const put = (n: Channels) => { setCh(n); invoke('set_channels', { channels: n }) }

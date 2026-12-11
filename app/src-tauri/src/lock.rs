@@ -178,7 +178,7 @@ mod tests {
         let locked: Value = serde_json::from_str(&with_hooks(theirs, true, true).unwrap()).unwrap();
         assert_eq!(locked["model"], "opus", "other settings kept");
         assert_eq!(locked["hooks"]["Stop"].as_array().unwrap().len(), 2, "their Stop hook kept, ours added");
-        assert!(locked["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"].as_str().unwrap().contains("DeviceTally/bin/devicetally\" hook UserPromptSubmit"));
+        assert!(locked["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"].as_str().unwrap().contains(&format!("\"{BIN}\" hook UserPromptSubmit")));
         assert_eq!(locked["cleanupPeriodDays"], 30, "the user's own retention is left alone");
         assert_eq!(locked["allowManagedHooksOnly"], true);
         assert_eq!(locked["permissions"]["disableBypassPermissionsMode"], "disable");

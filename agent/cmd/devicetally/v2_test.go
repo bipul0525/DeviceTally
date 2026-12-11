@@ -312,3 +312,19 @@ func TestAuditCommandsAndUpload(t *testing.T) {
 		t.Fatal("404: nothing marked as sent")
 	}
 }
+
+func TestStaleAwayMarkerIsIgnored(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "away")
+	if awayNow(p) {
+		t.Fatal("no marker: not away")
+	}
+	os.WriteFile(p, nil, 0o600)
+	if !awayNow(p) {
+		t.Fatal("fresh marker: away")
+	}
+	old := time.Now().Add(-2 * time.Minute)
+	os.Chtimes(p, old, old)
+	if awayNow(p) {
+		t.Fatal("a marker the app stopped refreshing must not send prompts to the phone")
+	}
+}
