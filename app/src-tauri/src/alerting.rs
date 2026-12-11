@@ -166,6 +166,28 @@ pub fn limit_events(st: &Studio, said: &mut Said, l: &Limits, now: i64) -> Vec<E
     out
 }
 
+/// What happened while you were away from the computer: tasks that finished and agents now
+/// waiting for you. None for a short absence or when nothing happened.
+#[derive(Serialize, Clone, PartialEq, Debug)]
+pub struct Recap {
+    pub from: i64,
+    pub to: i64,
+    pub done: Vec<crate::activity::Finished>,
+    pub waiting: Vec<String>,
+    pub working: Vec<String>,
+}
+
+pub fn recap(from: i64, to: i64, log: &[crate::activity::Finished], sessions: &[Session]) -> Option<Recap> {
+    if to - from < 10 * 60_000 {
+        return None;
+    }
+    let name = |s: &Session| if s.project.is_empty() { s.tool_name().to_string() } else { s.project.clone() };
+    let done: Vec<_> = log.iter().filter(|f| f.at >= from && f.at <= to).cloned().collect();
+    let waiting: Vec<_> = sessions.iter().filter(|s| s.state == "waiting" && s.since >= from).map(name).collect();
+    let working: Vec<_> = sessions.iter().filter(|s| s.state == "working" && to - s.since < 3 * 3_600_000).map(name).collect();
+    (!done.is_empty() || !waiting.is_empty()).then_some(Recap { from, to, done, waiting, working })
+}
+
 /// Seconds since the last keyboard or mouse input, where the system says.
 pub fn idle_secs() -> Option<u64> {
     #[cfg(target_os = "macos")]
@@ -253,6 +275,18 @@ mod tests {
         assert!(timed(&st, &mut said, &k, t0 + 9 * 60_000).is_empty());
         assert_eq!(timed(&st, &mut said, &k, t0 + 10 * 60_000)[0].kind, "long");
         assert!(timed(&st, &mut said, &k, t0 + 20 * 60_000).is_empty(), "once per task");
+    }
+
+    #[test]
+    fn recap_of_an_absence() {
+        let t0 = 1_000_000_000;
+        let done = crate::activity::Finished { at: t0 + 20 * 60_000, took: 600_000, project: "web".into(), tool: String::new(), prompt: "fix it".into() };
+        let before = crate::activity::Finished { at: t0 - 60_000, ..done.clone() };
+        let live = [sess("a", "waiting", t0 + 25 * 60_000, t0), sess("b", "working", t0 + 5 * 60_000, t0)];
+        let r = recap(t0, t0 + 40 * 60_000, &[done.clone(), before], &live).unwrap();
+        assert_eq!((r.done, r.waiting, r.working), (vec![done.clone()], vec!["web".to_string()], vec!["web".to_string()]));
+        assert!(recap(t0, t0 + 5 * 60_000, &[done], &live).is_none(), "a short break needs no recap");
+        assert!(recap(t0, t0 + 40 * 60_000, &[], &[sess("b", "working", t0, t0)]).is_none(), "nothing finished, nobody waiting");
     }
 
     #[test]

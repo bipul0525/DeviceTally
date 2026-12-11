@@ -3,7 +3,8 @@
 // doing (its tool, files, skills) is read here and shown here only; it is never uploaded.
 import { invoke } from '@tauri-apps/api/core'
 import { useEffect, useState } from 'preact/hooks'
-import { Card, Chip, DayBars, Empty, Lanes, Meter, inkRamp, INK_BAR, Share, Stat, StateMark, short, span, STATE_COLOR, type Lane, type Seg } from './ui'
+import { Card, Chip, Empty, Lanes, Meter, inkRamp, INK_BAR, Share, Stat, StateMark, short, span, STATE_COLOR, type Lane, type Seg } from './ui'
+import { RankRows, WeekRibbons } from './charts'
 import { modelName } from './brands'
 
 export type Live = { id: string; state: 'working' | 'waiting' | 'done'; since: number; started: number; project: string; tool: string; prompt: string }
@@ -115,6 +116,33 @@ function AgentCard({ l, d, now }: { l: Live; d?: Detail; now: number }) {
   )
 }
 
+type Recap = { from: number; to: number; done: Finished[]; waiting: string[]; working: string[] }
+
+/** What happened while you were away, shown when you come back until you dismiss it. */
+export function AwayRecap() {
+  const [r, setR] = useState<Recap | null>(null)
+  useEffect(() => {
+    const load = () => document.visibilityState === 'visible' && invoke<Recap | null>('away_recap').then(setR, () => {})
+    load()
+    const t = setInterval(load, 10_000)
+    return () => clearInterval(t)
+  }, [])
+  if (!r) return null
+  const bits = [r.done.length ? `${r.done.length} finished` : '', r.waiting.length ? `${r.waiting.length} ${r.waiting.length === 1 ? 'needs' : 'need'} you` : '', r.working.length ? `${r.working.length} still working` : ''].filter(Boolean)
+  return (
+    <Card class="recap" label={`While you were away, ${span(r.to - r.from)}`} take={bits.join(' · ')} right={<button class="btn" onClick={() => { setR(null); invoke('dismiss_recap') }}>Got it</button>}>
+      <div class="rows">
+        {r.waiting.map((p, i) => <div class="agent-row" key={`w${i}`}><StateMark state="waiting" /><span class="what"><b>{p}</b><small>needs you</small></span><span /></div>)}
+        {r.done.map((f, i) => (
+          <div class="agent-row" key={`d${i}`}><StateMark state="done" />
+            <span class="what"><b>{place(f.project, f.tool)}</b>{f.prompt && <small>{f.prompt}</small>}</span>
+            <span class="t num">{f.took > 0 ? span(f.took) : ''}</span></div>
+        ))}
+      </div>
+    </Card>
+  )
+}
+
 export function AgentsTab() {
   const { live, changes, done, now } = useAgents(1)
   const today = startOfDay(now)
@@ -132,6 +160,7 @@ export function AgentsTab() {
   return (
     <div class="page">
       <div class="page-head" data-tauri-drag-region><h1>Agents</h1></div>
+      <AwayRecap />
       <Card>
         <div class="strip-stats">
           <Stat value={working.length} label="Working" tone={STATE_COLOR.working} />
@@ -182,8 +211,9 @@ export function WeekTab({ cost }: { cost: number | null }) {
   const days = [...Array(7).keys()].map((i) => {
     // Calendar days (a day with a clock change is 23 or 25 hours).
     const d0 = new Date(from); const a = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + i).getTime(), b = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + i + 1).getTime()
-    const clip = (v: Seg[]) => v.reduce((n, s) => n + Math.max(0, Math.min(b, s.to) - Math.max(a, s.from)), 0)
-    return { label: new Date(a).toLocaleDateString([], { weekday: 'short' }), a: clip(work), b: clip(wait) }
+    const inDay = segs.filter((s) => s.to > a && s.from < b)
+    const worked = inDay.filter((s) => s.state === 'working').reduce((n, s) => n + Math.min(b, s.to) - Math.max(a, s.from), 0)
+    return { label: new Date(a).toLocaleDateString([], { weekday: 'short' }), start: a, text: worked ? span(worked) : '', stretches: inDay.map((s) => ({ from: Math.max(a, s.from), to: Math.min(b, s.to), kind: s.state })) }
   })
   const parallel = union(work) ? sum(work) / union(work) : 0
   if (!segs.length && !finished.length) {
@@ -205,18 +235,12 @@ export function WeekTab({ cost }: { cost: number | null }) {
         </div>
       </Card>
       <div class="grid">
-        <Card span={7} label="Per day" take={`Agents worked ${span(sum(work))}${sum(wait) ? ` and waited for you ${span(sum(wait))}` : ', never waiting for you'}`}>
-          <DayBars days={days} a={['Agents working', STATE_COLOR.working]} b={['Waiting for you', STATE_COLOR.waiting]} />
+        <Card span={7} label="Day by day" take={`Agents worked ${span(sum(work))}${sum(wait) ? ` and waited for you ${span(sum(wait))}` : ', never waiting for you'}`}
+          right={<span class="legend"><span><i class="dot" style={{ background: STATE_COLOR.working }} />Working</span><span><i class="dot" style={{ background: STATE_COLOR.waiting }} />Waiting for you</span></span>}>
+          <WeekRibbons days={days} />
         </Card>
         <Card span={5} label="By project" take={projects[0] ? `Most work in ${projects[0].p}` : undefined}>
-          <div class="hbars">
-            {projects.map((x) => (
-              <div class="hbar-row" key={x.p} title={`${x.p}: worked ${span(x.w)}${x.q ? `, waited ${span(x.q)}` : ''}`}>
-                <span class="clip">{x.p}</span><span class="v num">{span(x.w)}</span>
-                <Meter parts={[{ value: x.w, color: STATE_COLOR.working }, { value: x.q, color: STATE_COLOR.waiting }]} max={Math.max(1, ...projects.map((y) => y.w + y.q))} />
-              </div>
-            ))}
-          </div>
+          <RankRows items={projects.map((x) => ({ key: x.p, label: x.p, value: x.w, text: x.q ? `${span(x.w)} · waited ${span(x.q)}` : span(x.w), title: `${x.p}: worked ${span(x.w)}${x.q ? `, waited for you ${span(x.q)}` : ''}` }))} />
         </Card>
       </div>
     </div>

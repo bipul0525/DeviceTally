@@ -2,7 +2,8 @@
 // (docs/dev/DESIGN.md, 2.1). Live while shown (every 2 s); nothing is read while it's closed.
 import { invoke } from '@tauri-apps/api/core'
 import { useEffect, useState } from 'preact/hooks'
-import { Area, Card, HBars, INK_BAR, Ring, Stat } from './ui'
+import { Card, Ring, Stat } from './ui'
+import { Mirror, RankRows, Trend } from './charts'
 import { useLive, type Proc } from './panels'
 
 const gb = (b: number) => `${(b / 1e9).toFixed(b >= 100e9 ? 0 : 1)} GB`
@@ -21,7 +22,6 @@ export function SystemTab({ storage }: { storage: boolean }) {
   if (!s) return <div class="page"><div class="page-head" data-tauri-drag-region><h1>System</h1></div><div class="skel" style={{ height: 120, borderRadius: 12 }} /></div>
   const memPct = s.mem_total ? s.mem_used / s.mem_total : 0
   const diskUsed = s.disk_total ? (s.disk_total - s.disk_free) / s.disk_total : 0
-  const peak = Math.max(1, ...h.map((x) => Math.max(x.down, x.up)))
   return (
     <div class="page">
       <div class="page-head" data-tauri-drag-region><h1>System</h1><span class="stat-label">Up for {uptime(s.uptime)}</span></div>
@@ -36,17 +36,16 @@ export function SystemTab({ storage }: { storage: boolean }) {
       </Card>
       <div class="grid">
         <Card span={6} label="CPU" take={`${Math.round(s.cpu)}% in use`}>
-          <Area values={h.map((x) => x.cpu)} max={100} label="CPU over the last minutes" height={64} />
-          <HBars color={INK_BAR} max={100} items={p.slice(0, 5).map((x) => ({ key: x.name, label: x.name, value: x.cpu, text: `${x.cpu.toFixed(1)}%` }))} />
+          <Trend values={h.map((x) => x.cpu)} max={100} label="CPU over the last minutes" height={64} format={(v) => `${Math.round(v)}%`} />
+          <RankRows color="var(--fg)" max={100} items={p.slice(0, 5).map((x) => ({ key: x.name, label: x.name, value: x.cpu, text: `${x.cpu.toFixed(1)}%` }))} />
         </Card>
         <Card span={6} label="Memory" take={`${gb(s.mem_used)} of ${gb(s.mem_total)} in use`}>
-          <Area values={h.map((x) => x.mem)} max={100} label="Memory over the last minutes" height={64} color="var(--c-alt)" />
-          <HBars color={INK_BAR} items={mem.slice(0, 5).map((x) => ({ key: x.name, label: x.name, value: x.mem, text: gb(x.mem) }))} />
+          <Trend values={h.map((x) => x.mem)} max={100} label="Memory over the last minutes" height={64} color="var(--c-alt)" format={(v) => `${Math.round(v)}%`} />
+          <RankRows color="var(--fg)" items={mem.slice(0, 5).map((x) => ({ key: x.name, label: x.name, value: x.mem, text: gb(x.mem) }))} />
         </Card>
         <Card span={8} label={`Network${s.net_iface ? ` · ${s.net_iface}` : ''}`} take={<>↓ {rate(s.net_down)} &nbsp; ↑ {rate(s.net_up)}</>}
           right={<span class="legend"><span><i class="dot" style={{ background: 'var(--c-work)' }} />Down</span><span><i class="dot" style={{ background: 'var(--c-alt)' }} />Up</span></span>}>
-          <Area values={h.map((x) => x.down)} max={peak} label="Download over the last minutes" height={56} />
-          <Area values={h.map((x) => x.up)} max={peak} label="Upload over the last minutes" height={36} color="var(--c-alt)" />
+          <Mirror up={h.map((x) => x.up)} down={h.map((x) => x.down)} format={rate} height={110} />
         </Card>
         <Card span={4} label="Disk" take={`${gb(s.disk_free)} free`}>
           <div class="strip-stats">

@@ -799,7 +799,7 @@ input.toggle, .mb-main .field input[type='checkbox'] { background: rgb(120 120 1
 .trend-dot { position: absolute; width: 7px; height: 7px; border-radius: 50%; transform: translate(-50%, -50%); box-shadow: 0 0 0 2px var(--card); pointer-events: none; }
 .pop .trend-dot { box-shadow: 0 0 0 2px var(--pop-tile); }
 .trend-rule { position: absolute; top: 0; bottom: 0; width: 1px; background: color-mix(in srgb, var(--fg) 28%, transparent); pointer-events: none; }
-.trend-tip, .cols2-tip { position: absolute; transform: translateX(-50%); font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 6px; background: var(--fg); color: var(--card); white-space: nowrap; pointer-events: none; z-index: 2; }
+.trend-tip { position: absolute; transform: translateX(-50%); font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 6px; background: var(--fg); color: var(--card); white-space: nowrap; pointer-events: none; z-index: 2; }
 .mirror2 { display: grid; }
 .mirror2 > .trend + .trend { border-top: 1px solid var(--hair); }
 .rings { position: relative; flex: none; }
@@ -810,17 +810,6 @@ input.toggle, .mb-main .field input[type='checkbox'] { background: rgb(120 120 1
 .pace { position: relative; height: 8px; border-radius: 4px; background: var(--track); }
 .pace-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; transition: width 0.7s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .pace-mark { position: absolute; top: -3px; bottom: -3px; width: 2px; border-radius: 1px; background: var(--fg); transform: translateX(-1px); }
-.cols2 { display: grid; gap: 6px; }
-.cols2-plot { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 3px; align-items: end; border-bottom: 1px solid var(--hair); }
-.cols2-max { position: absolute; left: 0; top: -2px; font-size: 10.5px; color: var(--faint); pointer-events: none; }
-.cols2-avg { position: absolute; left: 0; right: 0; border-top: 1px dashed color-mix(in srgb, var(--fg) 30%, transparent); pointer-events: none; }
-.col2 { height: 100%; display: flex; align-items: flex-end; justify-content: center; transition: opacity 0.12s; }
-.col2.dim { opacity: 0.35; }
-.col2-stack { width: min(100%, 26px); display: flex; flex-direction: column; gap: 2px; border-radius: 4px 4px 0 0; overflow: hidden; transition: height 0.5s cubic-bezier(0.2, 0.8, 0.2, 1); min-height: 0; }
-.col2-stack > i { min-height: 1px; }
-.cols2-tip { top: -4px; }
-.cols2-x { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 3px; font-size: 10.5px; color: var(--faint); }
-.cols2-x span { white-space: nowrap; overflow: visible; }
 .dots { display: grid; grid-template-columns: repeat(30, 1fr); gap: 3px; }
 .dots i { aspect-ratio: 1; border-radius: 50%; background: var(--track); }
 .dots i.ok { background: var(--c-done); } .dots i.slow { background: var(--c-wait); } .dots i.bad { background: var(--c-bad); }
@@ -834,3 +823,32 @@ input.toggle, .mb-main .field input[type='checkbox'] { background: rgb(120 120 1
 @keyframes rise { from { opacity: 0; transform: translateY(4px); } }
 .page > *, .pop-body > * { animation: rise 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 .page > *:nth-child(2), .pop-body > *:nth-child(2) { animation-delay: 0.03s; } .page > *:nth-child(3), .pop-body > *:nth-child(3) { animation-delay: 0.06s; } .page > *:nth-child(n + 4), .pop-body > *:nth-child(n + 4) { animation-delay: 0.09s; }
+.daygrid { display: grid; gap: 6px; width: min(100%, calc(var(--weeks) * (var(--cell) + 4px))); }
+.daygrid-months { display: grid; grid-template-columns: repeat(var(--weeks), 1fr); font-size: 10.5px; color: var(--faint); height: 13px; }
+.daygrid-months span { white-space: nowrap; }
+.daygrid-cells { display: grid; grid-template-rows: repeat(7, 1fr); grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; }
+.daygrid-cells i, .daygrid-key i { aspect-ratio: 1; border-radius: 4px; background: var(--track); }
+.daygrid-cells i.none { background: none; }
+.daygrid-cells i.at { outline: 1.5px solid var(--fg); outline-offset: 1px; }
+.daygrid i.l1 { background: color-mix(in srgb, var(--c) 28%, transparent); } .daygrid i.l2 { background: color-mix(in srgb, var(--c) 52%, transparent); }
+.daygrid i.l3 { background: color-mix(in srgb, var(--c) 76%, transparent); } .daygrid i.l4 { background: var(--c); }
+.daygrid-read { font-size: 11.5px; color: var(--muted); min-height: 16px; white-space: nowrap; }
+.daygrid-key { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; color: var(--faint); }
+.daygrid-key i { width: 10px; display: inline-block; border-radius: 3px; }
+.rank { display: grid; gap: 4px; }
+.rank-row { position: relative; display: flex; justify-content: space-between; gap: 12px; align-items: center; padding: 6px 9px; border-radius: 7px; overflow: hidden; min-height: 30px; }
+.rank-row > .clip { position: relative; display: flex; align-items: center; gap: 6px; }
+.rank-row > b { position: relative; font-weight: 500; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.rank-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 7px; opacity: 0.16; transition: width 0.6s cubic-bezier(0.2, 0.8, 0.2, 1); min-width: 3px; }
+.ribbons { display: grid; gap: 6px; }
+.ribbon-row { display: grid; grid-template-columns: 34px minmax(0, 1fr) 72px; gap: 10px; align-items: center; }
+.ribbon-day { font-size: 11.5px; color: var(--muted); }
+.ribbon { position: relative; height: 16px; border-radius: 5px; background: var(--track); overflow: hidden; }
+.ribbon > i { position: absolute; top: 0; bottom: 0; border-radius: 3px; }
+.ribbon > i.working { background: var(--c-work); } .ribbon > i.waiting { background: var(--c-wait); top: -1px; bottom: -1px; z-index: 1; }
+.ribbon-total { font-size: 11.5px; color: var(--muted); text-align: right; white-space: nowrap; }
+.ribbon-hours { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--faint); }
+.daystrip { width: 100%; gap: 4px; }
+.daystrip-cells { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 3px; }
+.daystrip-cells i { height: 10px; border-radius: 3px; background: var(--track); aspect-ratio: auto; }
+.daystrip-x { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--faint); }

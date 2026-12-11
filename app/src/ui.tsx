@@ -154,66 +154,9 @@ export function Meter({ parts, max, title }: { parts: { value: number; color?: s
   return <div class="meter" title={title} aria-hidden="true">{parts.filter((p) => p.value > 0).map((p, i) => <i key={i} style={{ width: `${Math.min(100, (p.value / (max || 1)) * 100)}%`, background: p.color ?? 'var(--c-work)' }} />)}</div>
 }
 
-/** Named values as horizontal bars on one scale, biggest first as given. */
-export function HBars({ items, color, max }: { items: { key: string; label: ComponentChildren; value: number; text: string; title?: string; color?: string }[]; color?: string; max?: number }) {
-  const m = max ?? Math.max(1, ...items.map((i) => i.value))
-  return (
-    <div class="hbars">
-      {items.map((it) => (
-        <div class="hbar-row" key={it.key} title={it.title}>
-          <span class="clip">{it.label}</span><span class="v num">{it.text}</span>
-          <Meter parts={[{ value: it.value, color: it.color ?? color }]} max={m} />
-        </div>
-      ))}
-    </div>
-  )
-}
-
-/** A bare area chart of recent values (newest on the right), for small tiles. */
-export function Area({ values, max, color = 'var(--c-work)', height = 44, label }: { values: number[]; max?: number; color?: string; height?: number; label: string }) {
-  const W = 300, m = Math.max(max ?? 0, ...values, 1e-9)
-  const n = Math.max(2, values.length)
-  const pts = values.map((v, i) => `${(i / (n - 1)) * W},${height - 1 - (v / m) * (height - 3)}`)
-  return (
-    <svg class="area" viewBox={`0 0 ${W} ${height}`} height={height} preserveAspectRatio="none" role="img" aria-label={label}>
-      {values.length > 1 && <>
-        <polygon points={`0,${height} ${pts.join(' ')} ${W},${height}`} fill={color} opacity="0.14" />
-        <polyline points={pts.join(' ')} fill="none" stroke={color} stroke-width="1.6" stroke-linejoin="round" vector-effect="non-scaling-stroke" />
-      </>}
-    </svg>
-  )
-}
-
-/** Small vertical bars (per-day counts), bare. */
-export function VBars({ values, height = 56, color, title }: { values: number[]; height?: number; color?: string; title?: (i: number) => string }) {
-  const m = Math.max(1, ...values)
-  return <div class="vbars" style={{ height }} aria-hidden="true">{values.map((v, i) => <i key={i} style={{ height: `${(v / m) * 100}%`, background: color }} title={title?.(i)} />)}</div>
-}
-
 /** 24 hours of check-ins, oldest first: a filled cell per hour the computer reported. */
 export function Strip({ cells }: { cells: boolean[] }) {
   return <span class="strip" role="img" aria-label={`${cells.filter(Boolean).length} of ${cells.length} hours reported`}>{cells.map((c, i) => <i key={i} class={c ? 'on' : ''} />)}</span>
-}
-
-/** Per day, two values stacked (agents working, waiting for you), on one scale. */
-export function DayBars({ days, a, b }: { days: { label: string; a: number; b: number }[]; a: [string, string]; b: [string, string] }) {
-  const max = Math.max(1, ...days.map((d) => d.a + d.b))
-  return (
-    <div class="daybars">
-      <div class="daybars-plot">
-        {days.map((d) => (
-          <div class="daybar" key={d.label} title={`${d.label}: ${a[0]} ${span(d.a)}, ${b[0]} ${span(d.b)}`}>
-            <div class="daybar-stack">
-              {d.b > 0 && <i style={{ height: `${(d.b / max) * 100}%`, background: b[1] }} />}
-              {d.a > 0 && <i style={{ height: `${(d.a / max) * 100}%`, background: a[1] }} />}
-            </div>
-          </div>
-        ))}
-      </div>
-      <div class="daybars-x">{days.map((d) => <span key={d.label}>{d.label}</span>)}</div>
-      <div class="legend"><span><i class="dot" style={{ background: a[1] }} />{a[0]}</span><span><i class="dot" style={{ background: b[1] }} />{b[0]}</span></div>
-    </div>
-  )
 }
 
 /** An empty screen: one shape and one line. */

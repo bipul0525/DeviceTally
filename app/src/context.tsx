@@ -3,7 +3,8 @@
 // shown here only; MCP arguments, environment and addresses are never read out.
 import { invoke } from '@tauri-apps/api/core'
 import { useEffect, useState } from 'preact/hooks'
-import { Card, Chip, Empty, HBars, INK_BAR, ramp, Share, StateMark, short } from './ui'
+import { Card, Chip, Empty, ramp, Share, StateMark, short } from './ui'
+import { RankRows } from './charts'
 
 type Mem = { name: string; path: string; kind: string; bytes: number; tokens: number; modified?: number; imports?: string[] }
 type Skill = { name: string; description: string; source: string; path: string; bytes: number; tokens: number; files?: number }
@@ -56,7 +57,7 @@ export function ContextTab() {
       </Card>
       <div class="grid">
         <Card span={7} label="Memory files" take={memory.length ? `${memory.length} ${memory.length === 1 ? 'file' : 'files'}, the biggest is ${[...memory].sort((a, b) => b.tokens - a.tokens)[0].name}` : 'No CLAUDE.md yet'}>
-          {memory.length ? <HBars items={[...memory].sort((a, b) => b.tokens - a.tokens).map((m) => ({ key: m.path, title: `${m.path}${m.imports?.length ? `\nimports ${m.imports.join(', ')}` : ''}`, value: m.tokens, text: `${short(m.tokens)} tokens`,
+          {memory.length ? <RankRows items={[...memory].sort((a, b) => b.tokens - a.tokens).map((m) => ({ key: m.path, title: `${m.path}${m.imports?.length ? `\nimports ${m.imports.join(', ')}` : ''}`, value: m.tokens, text: `${short(m.tokens)} tokens`,
             label: <>{m.name} <span class="stat-label" style={{ display: 'inline' }}>· {m.scope === 'project' ? KIND[m.kind] ?? m.kind : m.scope === 'managed' ? 'Managed' : `You${m.kind === 'rule' ? ', rule' : ''}`}</span></> }))} />
             : <Empty>A CLAUDE.md in the project tells the agent how you work.</Empty>}
         </Card>
@@ -72,13 +73,13 @@ export function ContextTab() {
           <div class="rows">{mcp.map((m) => <div class="agent-row" key={m.name + m.source} style={{ gridTemplateColumns: 'minmax(0,1fr) auto' }}><span class="what"><b>{m.name}</b><small>{m.target}</small></span><Chip>{m.transport}</Chip></div>)}</div>
         </Card>
         <Card span={4} label="Hooks and commands" take={`${hookCount} ${hookCount === 1 ? 'hook' : 'hooks'} · ${commands.length} ${commands.length === 1 ? 'command' : 'commands'}`}>
-          <HBars color={INK_BAR} items={[...hooks].sort((a, b) => b[1].count - a[1].count).map(([event, h]) => ({ key: event, label: event, value: h.count, text: h.ours ? `${h.count} · ${h.ours} DeviceTally` : String(h.count) }))} />
+          <RankRows color="var(--fg)" items={[...hooks].sort((a, b) => b[1].count - a[1].count).map(([event, h]) => ({ key: event, label: event, value: h.count, text: h.ours ? `${h.count} · ${h.ours} DeviceTally` : String(h.count) }))} />
           {plugins.length > 0 && <div class="facts" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>{plugins.map((p) => <Chip key={p.name} title={`Plugin from ${p.marketplace}`}>{p.name}</Chip>)}</div>}
         </Card>
       </div>
       {c.codex?.dir && (c.codex.memory.length > 0 || c.codex.mcp.length > 0) && (
         <Card label="Codex" take={`${c.codex.memory.length} AGENTS.md · ${c.codex.mcp.length} MCP ${c.codex.mcp.length === 1 ? 'server' : 'servers'}`}>
-          <HBars color="var(--c-alt)" items={c.codex.memory.map((m) => ({ key: m.path, label: m.name, title: m.path, value: m.tokens, text: `${short(m.tokens)} tokens` }))} />
+          <RankRows color="var(--c-alt)" items={c.codex.memory.map((m) => ({ key: m.path, label: m.name, title: m.path, value: m.tokens, text: `${short(m.tokens)} tokens` }))} />
         </Card>
       )}
       {!scopes.length && <Card><Empty><StateMark state="idle" size={24} />Claude Code isn't set up on this computer.</Empty></Card>}

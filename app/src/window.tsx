@@ -13,7 +13,8 @@ import { StorageTab, gbText } from './storage'
 import { AgentsTab, WeekTab, type Live } from './agents'
 import { AlertsTab } from './alerts'
 import { AboutMe, AuditLog, Requests, TrustSettings } from './trust'
-import { Card, Chip as StatusChip, HBars, Heat, INK_BAR, Logo, Meter, ramp, Ring as LimitRing, SERIES, Share, Stat, Strip, VBars, short } from './ui'
+import { Card, Chip as StatusChip, Heat, Logo, Meter, ramp, Ring as LimitRing, Share, Stat, Strip } from './ui'
+import { DayGrid, DayStrip, RankRows, Trend } from './charts'
 import { ContextTab } from './context'
 import { SystemTab } from './system'
 
@@ -151,44 +152,7 @@ type Overview = {
   labels: { devices: { id: string; name: string }[]; projects: { key: string; display_name: string | null }[]; tools: Record<string, string>; tools_seen: string[] }
 }
 
-const PALETTE = SERIES
-
-/** Tokens per day: one bar per day, split by device (colours), with a scale and dates. */
-function DailyChart({ days, series }: { days: { day: string; tokens: number }[]; series: { name: string; daily: Map<string, number> }[] | null }) {
-  const W = 1000, H = 200, L = 52, B = 22, T = 8
-  const max = Math.max(1, ...days.map((d) => d.tokens))
-  const step = (W - L) / Math.max(1, days.length)
-  const bw = Math.max(1, step * 0.72)
-  const y = (v: number) => H - B - (v / max) * (H - B - T)
-  const every = Math.max(1, Math.ceil(days.length / 8))
-  const label = (day: string) => new Date(`${day}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
-  const stacks = series && series.length > 1
-  return (
-    <div class="chart">
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Tokens per day">
-        <g class="grid">
-          {[0, 1 / 3, 2 / 3, 1].map((f) => <g key={f}><line x1={L} x2={W} y1={y(max * f)} y2={y(max * f)} /><text x={L - 8} y={y(max * f) + 3} text-anchor="end">{fmt(Math.round(max * f))}</text></g>)}
-        </g>
-        {days.map((d, i) => {
-          const x = L + i * step + (step - bw) / 2
-          let acc = 0
-          const parts = stacks ? series!.map((s, k) => ({ k, name: s.name, v: s.daily.get(d.day) ?? 0 })).filter((p) => p.v > 0) : [{ k: 0, name: '', v: d.tokens }]
-          return (
-            <g key={d.day}>
-              {parts.map((p) => {
-                const top = y(acc + p.v), h = y(acc) - top
-                acc += p.v
-                return <rect key={p.k} x={x} y={top} width={bw} height={Math.max(0, h)} rx={Math.min(2, bw / 4)} fill={PALETTE[Math.min(p.k, PALETTE.length - 1)]}><title>{`${label(d.day)}${p.name ? ` · ${p.name}` : ''}: ${fmt(p.v)} tokens`}</title></rect>
-              })}
-              {i % every === 0 && <text x={x + bw / 2} y={H - 6} text-anchor="middle">{label(d.day)}</text>}
-            </g>
-          )
-        })}
-      </svg>
-      {stacks && <div class="legend">{series!.map((s, k) => <span key={s.name}><i class="dot" style={{ background: PALETTE[Math.min(k, PALETTE.length - 1)] }} />{s.name}</span>)}</div>}
-    </div>
-  )
-}
+const dayName = (day: string) => new Date(`${day}T00:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
 
 type DeviceUsage = { id: string; name: string; os: string | null; chip: number; today: number; week: number; month: number; active_week: number; last_active: number | null; last_prompt: number | null; last_seen: number | null }
 
@@ -319,18 +283,6 @@ function OverviewTab({ admin }: { admin: boolean }) {
   const [tool, setTool] = useState('')
   const [device, setDevice] = useState('')
   const q = useLoad<Overview>(`/overview?days=${range}${tool ? `&tool=${tool}` : ''}${device ? `&device=${device}` : ''}`)
-  // Admin, all devices: each device's own daily totals, for the stacked chart.
-  const [series, setSeries] = useState<{ name: string; daily: Map<string, number> }[] | null>(null)
-  const devs = q.data?.labels.devices ?? []
-  useEffect(() => {
-    setSeries(null)
-    if (!admin || device || devs.length < 2) return
-    let live = true
-    Promise.all(devs.map((d) => api<Overview>(`/overview?days=${range}${tool ? `&tool=${tool}` : ''}&device=${d.id}`)
-      .then((o) => ({ name: d.name, daily: new Map(o.daily.map((x) => [x.day, x.tokens])) }))))
-      .then((s) => live && setSeries(s), () => {})
-    return () => { live = false }
-  }, [admin, device, range, tool, devs.map((d) => d.id).join()])
   const devIndex = (id: string) => q.data?.labels.devices.findIndex((d) => d.id === id) ?? 0
   const rangeName = RANGES.find((r) => r[0] === range)![1].toLowerCase()
   return (
@@ -365,10 +317,13 @@ function OverviewTab({ admin }: { admin: boolean }) {
                 right={<div class="strip-stats" style={{ gridAutoColumns: 'auto' }}>
                   {t.cost > 0 && <Stat value={usd(t.cost)} label="At API prices" title="What this usage would cost at API prices. Subscriptions are a flat fee." />}
                   {change !== null && <Stat value={`${change >= 0 ? '↑' : '↓'} ${Math.abs(change)}%`} label={range === '1' ? 'vs yesterday' : `vs the ${rangeName} before`} />}
-                  <Stat value={fmt(t.sessions)} label="Sessions" />
-                  <Stat value={dur(t.active_seconds)} label="Active" />
+                  {t.sessions > 0 && <Stat value={fmt(t.sessions)} label="Sessions" />}
+                  {t.active_seconds > 0 && <Stat value={dur(t.active_seconds)} label="Active" />}
                 </div>}>
-                <DailyChart days={d.daily} series={series} />
+                {d.daily.length > 1 && <Trend values={d.daily.map((x) => x.tokens)} height={120} label="Tokens per day" format={(v, i) => `${dayName(d.daily[i].day)} · ${fmt(v)}`} />}
+                {d.daily.length > 1 && (d.daily.length <= 100
+                  ? <DayStrip days={d.daily.map((x) => ({ day: x.day, value: x.tokens }))} format={(v) => `${fmt(v)} tokens`} />
+                  : <DayGrid days={d.daily.map((x) => ({ day: x.day, value: x.tokens }))} format={(v) => `${fmt(v)} tokens`} />)}
               </Card>
               <div class="grid">
                 {d.heat && d.heat.flat().some((v) => v > 0) && <Card span={6} label="When you code" take={busiest(d.heat)}><Heat grid={d.heat} /></Card>}
@@ -378,14 +333,14 @@ function OverviewTab({ admin }: { admin: boolean }) {
                 </Card>}
                 {d.by.model.length === 0 && <div class="s6"><PlanLimits /></div>}
                 <Card span={4} label="By tool" take={d.by.tool[0] ? d.labels.tools[d.by.tool[0].key] ?? d.by.tool[0].key : undefined}>
-                  <HBars items={d.by.tool.map((x) => ({ key: x.key, label: <><Mark of={x.key} />{d.labels.tools[x.key] ?? x.key}</>, value: x.tokens, text: fmt(x.tokens) }))} />
+                  <RankRows items={d.by.tool.map((x) => ({ key: x.key, label: <><Mark of={x.key} />{d.labels.tools[x.key] ?? x.key}</>, value: x.tokens, text: fmt(x.tokens) }))} />
                 </Card>
                 <Card span={4} label="By project" take={d.by.project[0] ? projectName(d.by.project[0].key) : undefined}>
-                  <HBars items={d.by.project.slice(0, 6).map((x) => ({ key: x.key, label: projectName(x.key), value: x.tokens, text: fmt(x.tokens) }))} />
+                  <RankRows items={d.by.project.slice(0, 6).map((x) => ({ key: x.key, label: projectName(x.key), value: x.tokens, text: fmt(x.tokens) }))} />
                 </Card>
                 {admin && d.labels.devices.length > 1 ? (
                   <Card span={4} label="By computer" take={d.labels.devices.find((v) => v.id === d.by.device[0]?.key)?.name}>
-                    <HBars items={d.by.device.map((x) => ({ key: x.key, label: <><Chip i={devIndex(x.key)} /> {d.labels.devices.find((v) => v.id === x.key)?.name ?? 'Unknown'}</>, value: x.tokens, text: fmt(x.tokens) }))} />
+                    <RankRows items={d.by.device.map((x) => ({ key: x.key, label: <><Chip i={devIndex(x.key)} /> {d.labels.devices.find((v) => v.id === x.key)?.name ?? 'Unknown'}</>, value: x.tokens, text: fmt(x.tokens) }))} />
                   </Card>
                 ) : (
                   <Card span={4} label="Replies" take={t.prompts ? `${fmt(t.turns)} replies to ${fmt(t.prompts)} prompts` : `${fmt(t.turns)} replies`}>
@@ -439,15 +394,17 @@ function SessionsTab({ admin }: { admin: boolean }) {
         {(rows) => {
           if (!rows.length) return <Card><div class="empty">No Claude Code sessions in this range.</div></Card>
           // Sessions per day (the list holds the newest 50), and each one's share of the biggest.
-          const days = new Map<string, number>()
-          for (const r of rows) { const k = new Date(r.started_at).toLocaleDateString([], { month: 'short', day: 'numeric' }); days.set(k, (days.get(k) ?? 0) + 1) }
-          const perDay = [...days].reverse()
+          const iso = (t: number) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
+          const counts = new Map<string, number>()
+          for (const r of rows) counts.set(iso(r.started_at), (counts.get(iso(r.started_at)) ?? 0) + 1)
+          // Every day from the oldest listed session to today, so quiet days show as quiet.
+          const perDay: [string, number][] = []
+          for (let t = new Date(Math.min(...rows.map((r) => r.started_at))).setHours(0, 0, 0, 0); t <= Date.now(); t += 86_400_000) perDay.push([iso(t), counts.get(iso(t)) ?? 0])
           const top = Math.max(1, ...rows.map((r) => r.tokens))
           const active = rows.reduce((n, r) => n + r.active_seconds, 0)
           return (<>
             <Card label={`The latest ${rows.length} sessions`} take={`${dur(active)} of active time, ${fmt(rows.reduce((n, r) => n + r.tokens, 0))} tokens`}>
-              <VBars values={perDay.map(([, n]) => n)} title={(i) => `${perDay[i][0]}: ${perDay[i][1]} sessions`} />
-              <div class="daybar24-x"><span>{perDay[0]?.[0]}</span><span>{perDay[perDay.length - 1]?.[0]}</span></div>
+              <DayGrid days={perDay.map(([day, n]) => ({ day, value: n }))} format={(v) => `${v} ${v === 1 ? 'session' : 'sessions'}`} />
             </Card>
             <Card>
               <table class="list">

@@ -134,6 +134,9 @@ struct AppState {
     // Away from the computer (no input for 5 min), checked every 10 s; the latest plan limits.
     away: std::sync::atomic::AtomicBool,
     idle_known: std::sync::atomic::AtomicBool,
+    // When you went away (no input), and what agents did by the time you came back.
+    away_since: Mutex<Option<i64>>,
+    recap: Mutex<Option<alerting::Recap>>,
     limits: Mutex<Option<alerting::Limits>>,
     // When the popover was last hidden (0 = shown): it is closed 2 minutes later.
     popover_hidden: Mutex<i64>,
@@ -336,6 +339,17 @@ fn deliver(app: &AppHandle, e: &alerting::Event) {
     }
 }
 
+/// What agents did while you were away, until dismissed or two hours old.
+#[tauri::command]
+fn away_recap(state: State<'_, AppState>) -> Option<alerting::Recap> {
+    state.recap.lock().unwrap().clone().filter(|r| now_ms() - r.to < 2 * 3_600_000)
+}
+
+#[tauri::command]
+fn dismiss_recap(state: State<'_, AppState>) {
+    *state.recap.lock().unwrap() = None;
+}
+
 /// What each agent on this computer is doing (tools, files, skills, context), by session id: read
 /// from its transcript by the tracker, shown here only.
 #[tauri::command]
@@ -533,7 +547,27 @@ fn alert_tick(app: &AppHandle, sessions: &[activity::Session]) {
         let idle = alerting::idle_secs();
         state.idle_known.store(idle.is_some(), std::sync::atomic::Ordering::Relaxed);
         let away = idle.is_some_and(|s| s >= alerting::AWAY_SECS);
-        state.away.store(away, std::sync::atomic::Ordering::Relaxed);
+        let was = state.away.swap(away, std::sync::atomic::Ordering::Relaxed);
+        // Gone and back: note when you left, and on return gather what happened meanwhile.
+        if away && !was {
+            *state.away_since.lock().unwrap() = Some(now_ms() - idle.unwrap_or(0) as i64 * 1000);
+        } else if !away && was {
+            if let Some(from) = state.away_since.lock().unwrap().take() {
+                let log = state.agent_log.lock().unwrap().clone();
+                if let Some(r) = alerting::recap(from, now_ms(), &log, sessions) {
+                    let (d, w) = (r.done.len(), r.waiting.len());
+                    let mut parts = vec![];
+                    if d > 0 {
+                        parts.push(format!("{d} finished"));
+                    }
+                    if w > 0 {
+                        parts.push(format!("{w} {} you", if w == 1 { "needs" } else { "need" }));
+                    }
+                    show_card(app, "While you were away", &parts.join(" · "));
+                    *state.recap.lock().unwrap() = Some(r);
+                }
+            }
+        }
         // Rewritten every tick while away: the phone approval hook ignores a marker older than a
         // minute (DeviceTally quit while you were away).
         let _ = if away { std::fs::write(agent_dir().join("away"), b"") } else { std::fs::remove_file(agent_dir().join("away")) };
@@ -2771,7 +2805,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
-        .invoke_handler(tauri::generate_handler![status, sign_in, sign_out, summary, add_this_device, connect_with_code, setup_local, api, save_export, create_admin, create_server, update_server, delete_server, bundled_server_version, disconnect_this_computer, servers, switch_server, get_menubar, set_menubar, set_dock, get_dock, set_menubar_live, menubar_preview, menubar_dark, test_build, system_stats, stats_history, current_panel, top_processes, net_details, reset_net_totals, net_processes, public_ip, open_tab, activity, agent_history, test_alert, open_notification_settings, card_action, show_notice, card_update, get_auto_update, set_auto_update, update_available, get_modules, set_modules, get_alerts, set_alerts, get_channels, set_channels, test_channel, set_phone_approve, set_limits_feed, limits_feed, plan_limits, recent_projects, agent_timeline, my_audit, request_action, agent_detail, agent_context, self_usage, tracking_status, preview_sound, list_sounds, storage_scan, storage_history, open_full_disk_access, reveal_path, trash_path, lock_status, lock_computer, unlock_computer, open_dashboard, open_settings, quit])
+        .invoke_handler(tauri::generate_handler![status, sign_in, sign_out, summary, add_this_device, connect_with_code, setup_local, api, save_export, create_admin, create_server, update_server, delete_server, bundled_server_version, disconnect_this_computer, servers, switch_server, get_menubar, set_menubar, set_dock, get_dock, set_menubar_live, menubar_preview, menubar_dark, test_build, system_stats, stats_history, current_panel, top_processes, net_details, reset_net_totals, net_processes, public_ip, open_tab, activity, agent_history, test_alert, open_notification_settings, card_action, show_notice, card_update, get_auto_update, set_auto_update, update_available, get_modules, set_modules, get_alerts, set_alerts, get_channels, set_channels, test_channel, set_phone_approve, set_limits_feed, limits_feed, plan_limits, recent_projects, agent_timeline, my_audit, request_action, agent_detail, agent_context, self_usage, tracking_status, away_recap, dismiss_recap, preview_sound, list_sounds, storage_scan, storage_history, open_full_disk_access, reveal_path, trash_path, lock_status, lock_computer, unlock_computer, open_dashboard, open_settings, quit])
         .setup(|app| {
             let handle = app.handle().clone();
             let cfg = load_config(&handle);
@@ -2811,6 +2845,8 @@ pub fn run() {
                 said: Mutex::new(Default::default()),
                 away: Default::default(),
                 idle_known: std::sync::atomic::AtomicBool::new(true),
+                away_since: Mutex::new(None),
+                recap: Mutex::new(None),
                 limits: Mutex::new(None),
                 popover_hidden: Mutex::new(0),
                 panel: Mutex::new("all".into()),

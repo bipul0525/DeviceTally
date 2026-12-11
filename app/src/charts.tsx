@@ -136,31 +136,86 @@ export function PaceBar({ used, pace, color }: { used: number; pace?: number | n
   )
 }
 
-export type Column = { key: string; label?: string; title: string; parts: { value: number; color?: string }[]; strong?: boolean }
-
-/** Columns with round tops; hovering one dims the rest and shows its read-out. */
-export function Columns({ items, height = 150, format, avg }: { items: Column[]; height?: number; format: (v: number) => string; avg?: boolean }) {
-  const drawn = useDrawn()
+/** One cell per day, weeks as columns (Monday on top), stronger with more. Sparse data stays
+ *  readable: a quiet grid with the busy days standing out. The read-out follows the pointer. */
+export function DayGrid({ days, format, color = 'var(--c-work)' }: { days: { day: string; value: number }[]; format: (v: number) => string; color?: string }) {
   const [at, setAt] = useState<number | null>(null)
-  const totals = items.map((c) => c.parts.reduce((n, p) => n + p.value, 0))
-  const max = Math.max(1e-9, ...totals)
-  const mean = totals.length ? totals.reduce((a, b) => a + b, 0) / totals.length : 0
-  const every = Math.max(1, Math.ceil(items.length / 8))
+  if (!days.length) return null
+  const date = (d: string) => new Date(`${d}T00:00:00`)
+  const lead = (date(days[0].day).getDay() + 6) % 7
+  const max = Math.max(1e-9, ...days.map((d) => d.value))
+  const weeks = Math.ceil((lead + days.length) / 7)
+  const level = (v: number) => (v <= 0 ? 0 : Math.max(1, Math.ceil((v / max) * 4)))
+  const months: { col: number; name: string }[] = []
+  days.forEach((d, i) => { const dt = date(d.day); if (i === 0 || dt.getDate() === 1) months.push({ col: Math.floor((lead + i) / 7), name: dt.toLocaleDateString([], { month: 'short' }) }) })
+  const read = at === null ? null : `${date(days[at].day).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })} · ${format(days[at].value)}`
   return (
-    <div class="cols2" onPointerLeave={() => setAt(null)}>
-      <div class="cols2-plot" style={{ height }}>
-        <span class="cols2-max num">{format(max)}</span>
-        {avg && mean > 0 && <i class="cols2-avg" style={{ bottom: `${(mean / max) * 100}%` }} title={`Average ${format(mean)}`} />}
-        {items.map((c, i) => (
-          <div key={c.key} class={`col2${at !== null && at !== i ? ' dim' : ''}${c.strong ? ' strong' : ''}`} onPointerEnter={() => setAt(i)} title={c.title}>
-            <div class="col2-stack" style={{ height: `${(drawn ? totals[i] / max : 0) * 100}%` }}>
-              {[...c.parts].reverse().filter((p) => p.value > 0).map((p, k) => <i key={k} style={{ flex: p.value, background: p.color ?? 'var(--c-work)' }} />)}
-            </div>
-          </div>
-        ))}
-        {at !== null && <span class="cols2-tip num" style={{ left: `${Math.max(10, Math.min(90, ((at + 0.5) / items.length) * 100))}%` }}>{items[at].title}</span>}
+    <div class="daygrid" style={{ '--weeks': weeks, '--cell': weeks > 30 ? '12px' : weeks > 14 ? '16px' : '22px' } as never} onPointerLeave={() => setAt(null)}>
+      <div class="daygrid-months">{months.filter((m, i) => i === 0 || m.col - months[i - 1].col >= 3).map((m) => <span key={m.col + m.name} style={{ gridColumn: m.col + 1 }}>{m.name}</span>)}</div>
+      <div class="daygrid-cells" role="img" aria-label="Activity per day">
+        {Array.from({ length: lead }, (_, i) => <i key={`l${i}`} class="none" />)}
+        {days.map((d, i) => <i key={d.day} class={`l${level(d.value)}${at === i ? ' at' : ''}`} style={{ '--c': color } as never} onPointerEnter={() => setAt(i)} />)}
       </div>
-      <div class="cols2-x">{items.map((c, i) => <span key={c.key}>{i % every === 0 ? c.label : ''}</span>)}</div>
+      <div class="daygrid-read num">{read ?? <span class="daygrid-key">Less<i class="l1" style={{ '--c': color } as never} /><i class="l2" style={{ '--c': color } as never} /><i class="l3" style={{ '--c': color } as never} /><i class="l4" style={{ '--c': color } as never} />More</span>}</div>
+    </div>
+  )
+}
+
+/** One cell per day in a single row, under a trend with the same days: the row is the time axis,
+ *  and a busy day stands out even when the rest are empty. */
+export function DayStrip({ days, format, color = 'var(--c-work)' }: { days: { day: string; value: number }[]; format: (v: number) => string; color?: string }) {
+  if (!days.length) return null
+  const date = (d: string) => new Date(`${d}T00:00:00`)
+  const max = Math.max(1e-9, ...days.map((d) => d.value))
+  const level = (v: number) => (v <= 0 ? 0 : Math.max(1, Math.ceil((v / max) * 4)))
+  const short = (d: string) => date(d).toLocaleDateString([], { day: 'numeric', month: 'short' })
+  return (
+    <div class="daystrip daygrid">
+      <div class="daystrip-cells" role="img" aria-label="Activity per day">
+        {days.map((d) => <i key={d.day} class={`l${level(d.value)}`} style={{ '--c': color } as never} title={`${date(d.day).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })} · ${format(d.value)}`} />)}
+      </div>
+      <div class="daystrip-x"><span>{short(days[0].day)}</span>{days.length > 20 && <span>{short(days[Math.floor(days.length / 2)].day)}</span>}<span>Today</span></div>
+    </div>
+  )
+}
+
+/** A ranked list where each row carries its own soft fill: no separate bars to read across. */
+export function RankRows({ items, color = 'var(--c-work)', max }: { items: { key: string; label: ComponentChildren; value: number; text: string; title?: string }[]; color?: string; max?: number }) {
+  const drawn = useDrawn()
+  const m = max ?? Math.max(1e-9, ...items.map((i) => i.value))
+  return (
+    <div class="rank">
+      {items.map((it) => (
+        <div class="rank-row" key={it.key} title={it.title}>
+          <i class="rank-fill" style={{ width: `${(drawn ? Math.max(0, it.value) / m : 0) * 100}%`, background: color }} />
+          <span class="clip">{it.label}</span><b class="num">{it.text}</b>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+export type Stretch = { from: number; to: number; kind: 'working' | 'waiting' }
+
+/** A week as seven day-long ribbons: when agents worked (blue) and when they waited for you
+ *  (amber), hour by hour, with each day's total at the end. */
+export function WeekRibbons({ days }: { days: { label: string; start: number; stretches: Stretch[]; text: string }[] }) {
+  const DAY = 86_400_000
+  return (
+    <div class="ribbons">
+      {days.map((d) => (
+        <div class="ribbon-row" key={d.start}>
+          <span class="ribbon-day">{d.label}</span>
+          <div class="ribbon" role="img" aria-label={`${d.label}: ${d.text}`}>
+            {d.stretches.map((s, i) => {
+              const a = Math.max(0, (s.from - d.start) / DAY), b = Math.min(1, (s.to - d.start) / DAY)
+              return b > a ? <i key={i} class={s.kind} style={{ left: `${a * 100}%`, width: `max(2px, ${(b - a) * 100}%)` }} title={`${s.kind === 'waiting' ? 'Waiting for you' : 'Working'} ${new Date(s.from).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}–${new Date(s.to).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`} /> : null
+            })}
+          </div>
+          <span class="ribbon-total num">{d.text}</span>
+        </div>
+      ))}
+      <div class="ribbon-row ribbon-axis"><span class="ribbon-day" /><div class="ribbon-hours">{[0, 6, 12, 18, 24].map((h) => <span key={h}>{String(h % 24).padStart(2, '0')}</span>)}</div><span class="ribbon-total" /></div>
     </div>
   )
 }
