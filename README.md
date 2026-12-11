@@ -2,11 +2,12 @@
   <img src="docs/assets/banner.png" alt="DeviceTally: one menu-bar app for all your computers — AI coding usage, agent status, system stats and storage" width="100%">
 </p>
 
-<h1 align="center">DeviceTally: one menu-bar app for all your computers</h1>
+<h1 align="center">DeviceTally: Claude Code usage, cost and agent status on every computer</h1>
 
 <p align="center">
   <a href="https://github.com/bipul0525/devicetally/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/bipul0525/devicetally?label=download&color=0a84ff"></a>
-  <img alt="macOS, Windows, Linux" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-supported-30d158">
+  <img alt="macOS, Windows, Linux, x64 and ARM64" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-x64%20%2B%20ARM64-30d158">
+  <img alt="Menu bar, tray and terminal (CLI)" src="https://img.shields.io/badge/menu%20bar%20%C2%B7%20tray%20%C2%B7%20CLI-app-8e8e93">
   <img alt="Self-hosted on Cloudflare or Docker" src="https://img.shields.io/badge/self--hosted-Cloudflare%20free%20plan%20%C2%B7%20Docker-f38020">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-lightgrey"></a>
 </p>
@@ -14,13 +15,14 @@
 <p align="center"><b>AI coding usage, agent status, system stats and storage — for every Mac, Windows and Linux computer you use.</b><br>
 Claude Code, Codex, OpenCode and Kimi usage · know when your agent is done · a menu bar you design · storage cleanup · free and private on your own Cloudflare account or server.</p>
 
-**DeviceTally** is a free, open-source, self-hosted **menu-bar app for all your computers**:
+**DeviceTally** is a free, open-source **Claude Code usage tracker** and **menu-bar / tray app for all your computers**, with a **terminal (CLI)** view too. It counts tokens and cost for Claude Code, OpenAI Codex, OpenCode and Kimi on every Mac, Windows and Linux computer you use, tells you when your AI coding agent is done or needs you, and keeps an eye on CPU, memory, network, battery and disk space:
 
 - **AI coding usage:** tokens and API-equivalent cost from Claude Code, OpenAI Codex, OpenCode and Kimi, by model, project and computer. Think of [ccusage](https://github.com/ryoppippi/ccusage) for every computer you own.
-- **Agent status:** know when your AI coding agent is working, needs you, or is done, with Mac notifications and sounds.
+- **Agent status:** know when your AI coding agent is working, needs you, or is done, in the terminal and in VS Code, with notifications and sounds (menu bar on Mac, tray icon on Windows and Linux).
 - **System monitor:** CPU, temperature, memory, network, disk and battery, each in its own menu-bar item with a detailed panel, like Stats.
 - **Storage:** see what AI models, developer caches and big folders use, and clear caches safely.
 - **Device health:** every computer's status, disk forecast and tracking at a glance, and why a computer went silent.
+- **Terminal:** `devicetally` shows today at a glance; `devicetally usage`, `agents`, `storage` and `clean` with charts in your terminal, and `--json` for scripts. Works over SSH and on servers with no desktop.
 
 It runs on your own free Cloudflare Worker, or on any server with Docker, so your data stays yours. More tools are on the way.
 
@@ -42,7 +44,7 @@ Network, CPU, memory, disk, battery, clock and your coding agents each get **the
 
 ## Know when your agent is done
 
-Start a task in Claude Code, switch to something else. **Agent status** in your menu bar moves while it works, shows **!** when it needs you (a permission or a question), and **✓** when it's done, with a notification that names the prompt (*"Done: Fix the flaky login test · took 7 min"*) and a sound. It works in the terminal, in VS Code and in other editors. Codex too.
+Start a task in Claude Code, switch to something else. **Agent status** in your menu bar (the tray icon on Windows and Linux) moves while it works, shows **!** when it needs you (a permission or a question), and **✓** when it's done, with a notification that names the prompt (*"Done: Fix the flaky login test · took 7 min"*) and a sound. It works in the terminal, in VS Code and in other editors. Codex too.
 
 <p align="center"><img src="docs/assets/agent-status.gif" alt="The Agent status ring changes from working to needs you to done, with Mac notifications" width="760"></p>
 
@@ -151,11 +153,13 @@ The admin can collect prompt text (off by default) and browse it by day, with th
 | Codex, OpenCode, Kimi | ✅ | partly | ✅ | — |
 | **Several computers in one view** | ✅ | — (one machine) | — (one machine) | — |
 | Menu bar app | ✅ | — (CLI) | — (CLI) | ✅ |
+| Terminal (CLI) | ✅ | ✅ | ✅ | — |
+| macOS, Windows and Linux | ✅ | ✅ | ✅ | macOS only |
 | Agent status: working / needs you / done | ✅ | — | — | — |
 | CPU, memory, network, disk, battery in the menu bar | ✅ | — | — | ✅ |
 | Your data stays in your account | ✅ (your Cloudflare or server) | ✅ (local) | ✅ (local) | ✅ (local) |
 
-DeviceTally uses tokscale for the other tools and matches ccusage's cost per model. If you use one computer and want a quick terminal report, ccusage is great. DeviceTally is for **several computers, a team of your own devices, and a menu bar that tells you when the agent is done**.
+DeviceTally uses tokscale for the other tools and matches ccusage's cost per model. If you use one computer and want a quick terminal report, ccusage is great. DeviceTally is for **several computers, a team of your own devices, and a menu bar that tells you when the agent is done**, with a terminal view of the same data.
 
 ## How it works
 
@@ -287,6 +291,26 @@ Then open the **Menu bar** tab to design your menu-bar item. Using DeviceTally's
 <details><summary><b>Is it free?</b></summary>
 
 Yes. DeviceTally is MIT-licensed, and it runs on Cloudflare's free plan (or your own server). One person with 3 to 5 busy computers uses a few thousand requests a day (the limit is 100,000) and about 12,000 database writes (the limit is 100,000).
+</details>
+
+<details><summary><b>How do I see my Claude Code usage and cost?</b></summary>
+
+Install DeviceTally (app or terminal only, see [Install](#install)). It reads Claude Code's own transcripts on each computer, so the history you already have shows up: tokens per day, model, project and computer, and the API-equivalent cost per model (connected to a server). In a terminal: `devicetally usage`. Codex, OpenCode and Kimi are counted too.
+</details>
+
+<details><summary><b>Is it a ccusage alternative?</b></summary>
+
+It counts the same way (cost per model matches ccusage) and adds what a single-machine CLI can't: **every computer in one view**, a **menu-bar or tray app**, **agent status alerts** when Claude Code is done or needs you, and a system monitor. For one machine and a quick report, ccusage is great; DeviceTally's `devicetally usage` gives a similar terminal report.
+</details>
+
+<details><summary><b>Does it work on Windows, Linux, or in the terminal only?</b></summary>
+
+Yes: macOS, Windows and Linux, on Intel/AMD (x64) and ARM64 (Apple silicon, Windows on ARM, Raspberry Pi 4/5). On servers or over SSH, install the terminal version only (no app, no server needed): see [In the terminal only](#in-the-terminal-only-no-app-no-server).
+</details>
+
+<details><summary><b>How do I know when Claude Code is done?</b></summary>
+
+Agent status: the menu-bar ring (Mac) or tray icon (Windows, Linux) turns while Claude Code works, shows **!** when it needs you (a permission or a question) and ✓ when it's done, with a notification naming the prompt and how long it took. It works in the terminal, in VS Code and other editors, and for Codex. `devicetally agents --watch` shows the same in a terminal.
 </details>
 
 <details><summary><b>Who can see my data?</b></summary>

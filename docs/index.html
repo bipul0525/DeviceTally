@@ -3,19 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DeviceTally: AI coding usage, agent status, system monitor and storage for all your computers</title>
-<meta name="description" content="One free, self-hosted menu-bar app for all your Mac, Windows and Linux computers: Claude Code, Codex and OpenCode usage and cost, AI agent status alerts, a customizable system monitor, storage cleanup and device health.">
-<meta name="keywords" content="menu bar app, macOS system monitor, Claude Code usage tracker, Claude Code token usage, ccusage, Codex usage, OpenCode, AI agent status, disk space cleaner, developer cache cleanup, self-hosted, Cloudflare Workers">
+<title>DeviceTally: Claude Code usage tracker, agent status and system monitor for Mac, Windows and Linux</title>
+<meta name="description" content="Free, open-source Claude Code usage and cost tracker for all your Mac, Windows and Linux computers: a menu-bar and tray app plus a terminal (CLI). Codex, OpenCode and Kimi usage, AI agent status alerts, system monitor, storage cleanup. Self-hosted.">
+<meta name="keywords" content="Claude Code usage tracker, Claude Code cost, Claude Code token usage, ccusage alternative, Codex usage, OpenCode, AI agent status, Claude Code notifications, menu bar app, tray app, CLI, macOS system monitor, Windows, Linux, disk space cleaner, developer cache cleanup, self-hosted, Cloudflare Workers">
 <link rel="canonical" href="https://bipul0525.github.io/devicetally/">
 <meta property="og:type" content="website">
-<meta property="og:title" content="DeviceTally: one menu-bar app for all your computers">
-<meta property="og:description" content="AI coding usage, agent status, system stats and storage for every computer you use. Free and self-hosted on Cloudflare.">
+<meta property="og:title" content="DeviceTally: Claude Code usage and agent status on every computer">
+<meta property="og:description" content="Track Claude Code, Codex and OpenCode tokens and cost on all your Mac, Windows and Linux computers, know when your agent is done, and watch your system: menu bar, tray and terminal. Free and self-hosted.">
 <meta property="og:url" content="https://bipul0525.github.io/devicetally/">
 <meta property="og:image" content="https://bipul0525.github.io/devicetally/assets/social-preview.png">
 <meta property="og:image:width" content="1280"><meta property="og:image:height" content="640">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="DeviceTally: one menu-bar app for all your computers">
-<meta name="twitter:description" content="AI coding usage, agent status, system stats and storage for every computer you use. Free and self-hosted.">
+<meta name="twitter:title" content="DeviceTally: Claude Code usage and agent status on every computer">
+<meta name="twitter:description" content="Track Claude Code, Codex and OpenCode tokens and cost on all your Mac, Windows and Linux computers, know when your agent is done, and watch your system: menu bar, tray and terminal. Free and self-hosted.">
 <meta name="twitter:image" content="https://bipul0525.github.io/devicetally/assets/social-preview.png">
 <link rel="icon" href="assets/icon.png">
 <script type="application/ld+json">
@@ -69,8 +69,8 @@
 <main>
   <header>
     <img class="logo" src="assets/icon.png" alt="DeviceTally logo" width="72" height="72">
-    <h1>One menu-bar app for all your computers</h1>
-    <p class="lead"><b>DeviceTally</b> brings <b>AI coding usage</b> (Claude Code, Codex, OpenCode, Kimi), <b>agent status</b>, a <b>system monitor</b> and <b>storage cleanup</b> to every Mac, Windows and Linux computer you use, in one small menu-bar app. Free, open source, and self-hosted on your own Cloudflare account.</p>
+    <h1>Claude Code usage, cost and agent status on every computer</h1>
+    <p class="lead"><b>DeviceTally</b> brings <b>AI coding usage</b> (Claude Code, Codex, OpenCode, Kimi), <b>agent status</b>, a <b>system monitor</b> and <b>storage cleanup</b> to every Mac, Windows and Linux computer you use (x64 and ARM64): a small menu-bar or tray app, plus the same in your terminal. Free, open source, and self-hosted on your own Cloudflare account or server.</p>
     <div class="cta">
       <a class="btn primary" href="https://github.com/bipul0525/devicetally/releases/latest">Download for macOS, Windows, Linux</a>
       <a class="btn" href="https://github.com/bipul0525/devicetally">View on GitHub</a>
@@ -90,7 +90,8 @@
     <div class="card"><h3>Token usage and cost, every computer</h3><p>Tokens and API-equivalent cost by tool, model, project and device, with a daily chart split by computer. Claude Code costs match ccusage.</p></div>
     <div class="card"><h3>A menu bar you design</h3><p>Agent status, tokens today, network, CPU, temperature, memory, disk, battery (with the percentage inside) and clock. Per-item icons, layout, size, colour and 12 fonts.</p></div>
     <div class="card"><h3>Device health</h3><p>Online, idle or offline; locked; tracking problems; disk with a "full in N weeks" forecast; the projects each computer is meant for.</p></div>
-    <div class="card"><h3>Storage</h3><p>What Ollama models, Hugging Face, Xcode, npm and other caches use, with Show in Finder and Move to Bin for caches.</p></div>
+    <div class="card"><h3>Storage</h3><p>How much can be freed safely, with one button; free space over 30 days and what grew this week; what Ollama models, Hugging Face, Xcode, npm and other caches use.</p></div>
+    <div class="card"><h3>In your terminal</h3><p><code>devicetally</code> shows today at a glance; <code>usage</code>, <code>agents --watch</code>, <code>storage</code> and <code>clean</code> with charts, and <code>--json</code> for scripts. One-line install, no app or server needed.</p></div>
     <div class="card"><h3>Private by design</h3><p>Your own Cloudflare Worker and D1 database on the free plan. Filtered and redacted on your computer before upload. Prompt text only if you turn it on.</p></div>
     <div class="card"><h3>Never slows Claude Code</h3><p>Hooks only write locally (about 1 ms); uploads happen in the background, and nothing is lost offline.</p></div>
   </div>
