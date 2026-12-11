@@ -107,9 +107,9 @@ func TestCleanAsksFirstAndMovesOnlySafeCaches(t *testing.T) {
 func TestPromptKeepsThePersonsOwnWords(t *testing.T) {
 	for in, want := range map[string]string{
 		"<ide_opened_file>The user opened a.go</ide_opened_file> fix the test": " fix the test",
-		`<agent-message from="a1"> [Subagent hand-back] The text…`:            "",
-		"make Map<string, Item> sorted":                                       "make Map<string, Item> sorted",
-		"why is a<b && c>d false":                                             "why is a<b && c>d false",
+		`<agent-message from="a1"> [Subagent hand-back] The text…`:             "",
+		"make Map<string, Item> sorted":                                        "make Map<string, Item> sorted",
+		"why is a<b && c>d false":                                              "why is a<b && c>d false",
 	} {
 		if got := withoutMarkup(in); got != want {
 			t.Errorf("%q: got %q, want %q", in, got, want)

@@ -5,12 +5,25 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
+
+// isolate keeps a test away from the real /etc/paths and system folders: a link must never land in
+// /opt/homebrew/bin or /usr/local/bin from a test.
+func isolate(t *testing.T, home string) {
+	t.Helper()
+	oldFiles, oldBins := pathFiles, systemBins
+	sys := filepath.Join(home, "system-bin")
+	os.MkdirAll(sys, 0o700)
+	pathFiles, systemBins = func() []string { return nil }, []string{sys}
+	t.Cleanup(func() { pathFiles, systemBins = oldFiles, oldBins })
+}
 
 func TestLinkOnPath(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	isolate(t, home)
 	other := filepath.Join(home, ".othertool", "bin") // another tool's folder, earlier on PATH
 	local := filepath.Join(home, ".local", "bin")
 	os.MkdirAll(other, 0o700)
@@ -44,6 +57,7 @@ func TestLinkOnPath(t *testing.T) {
 func TestUnlinkFindsLinkOffPath(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	isolate(t, home)
 	t.Setenv("PATH", "/usr/bin")
 	local := filepath.Join(home, ".local", "bin")
 	os.MkdirAll(local, 0o700)
@@ -52,5 +66,26 @@ func TestUnlinkFindsLinkOffPath(t *testing.T) {
 	unlinkFromPath(exe)
 	if _, err := os.Lstat(filepath.Join(local, "devicetally")); err == nil {
 		t.Fatal("link left behind")
+	}
+}
+
+// On macOS a folder from /etc/paths counts, though the app's own PATH lacks it; a folder outside
+// that list and PATH doesn't.
+func TestLinksIntoFoldersNewTerminalsUse(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	isolate(t, home)
+	sys := systemBins[0]
+	list := filepath.Join(home, "paths")
+	os.WriteFile(list, []byte(sys+"\n"), 0o600)
+	pathFiles = func() []string { return []string{list} }
+	t.Setenv("PATH", "/usr/bin")
+	exe := filepath.Join(home, ".devicetally", "bin", "devicetally")
+	link := linkOnPath(exe)
+	if runtime.GOOS == "darwin" && link != filepath.Join(sys, "devicetally") {
+		t.Fatalf("darwin: want a link in the /etc/paths folder, got %q", link)
+	}
+	if runtime.GOOS == "linux" && link != filepath.Join(home, ".local", "bin", "devicetally") {
+		t.Fatalf("linux: want ~/.local/bin, got %q", link)
 	}
 }

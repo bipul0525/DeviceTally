@@ -14,6 +14,13 @@ func onPath(exe string) string { return linkOnPath(exe) }
 
 func offPath(exe string) { unlinkFromPath(exe) }
 
+// System places a terminal's PATH comes from, and folders outside home a link may go in (tests use
+// their own).
+var (
+	pathFiles  = func() []string { f, _ := filepath.Glob("/etc/paths.d/*"); return append([]string{"/etc/paths"}, f...) }
+	systemBins = []string{"/opt/homebrew/bin", "/usr/local/bin"}
+)
+
 // shellPath is the folders a new terminal looks in: this process's PATH, plus on macOS the system's
 // list (/etc/paths, /etc/paths.d: what Terminal gets, including Homebrew's), since the app and its
 // background jobs run with a short PATH of their own.
@@ -23,8 +30,7 @@ func shellPath() map[string]bool {
 		on[filepath.Clean(d)] = true
 	}
 	if runtime.GOOS == "darwin" {
-		files, _ := filepath.Glob("/etc/paths.d/*")
-		for _, f := range append([]string{"/etc/paths"}, files...) {
+		for _, f := range pathFiles() {
 			b, _ := os.ReadFile(f)
 			for _, l := range strings.Split(string(b), "\n") {
 				if l = strings.TrimSpace(l); strings.HasPrefix(l, "/") {
@@ -72,7 +78,7 @@ func linkOnPath(exe string) string {
 // linkDirs: where a link may go, in order. Never another tool's folder or a temporary per-shell one,
 // never one needing sudo.
 func linkDirs(home string) []string {
-	return []string{filepath.Join(home, ".local", "bin"), filepath.Join(home, "bin"), "/opt/homebrew/bin", "/usr/local/bin"}
+	return append([]string{filepath.Join(home, ".local", "bin"), filepath.Join(home, "bin")}, systemBins...)
 }
 
 // unlinkFromPath removes links that point at our binary.
