@@ -792,3 +792,45 @@ input.toggle, .mb-main .field input[type='checkbox'] { background: rgb(120 120 1
 .group:empty { display: none; }
 .btn.danger:hover { background: color-mix(in srgb, var(--c-bad) 86%, black); color: #fff; }
 .btn.danger { background: var(--c-bad); border-color: var(--c-bad); }
+
+/* ---------- 2.2 chart kit and panel kit (charts.tsx) ---------- */
+.trend { position: relative; width: 100%; touch-action: none; }
+.trend svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.trend-dot { position: absolute; width: 7px; height: 7px; border-radius: 50%; transform: translate(-50%, -50%); box-shadow: 0 0 0 2px var(--card); pointer-events: none; }
+.pop .trend-dot { box-shadow: 0 0 0 2px var(--pop-tile); }
+.trend-rule { position: absolute; top: 0; bottom: 0; width: 1px; background: color-mix(in srgb, var(--fg) 28%, transparent); pointer-events: none; }
+.trend-tip, .cols2-tip { position: absolute; transform: translateX(-50%); font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 6px; background: var(--fg); color: var(--card); white-space: nowrap; pointer-events: none; z-index: 2; }
+.mirror2 { display: grid; }
+.mirror2 > .trend + .trend { border-top: 1px solid var(--hair); }
+.rings { position: relative; flex: none; }
+.rings svg { display: block; }
+.ring-arc { transition: stroke-dashoffset 0.7s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.rings-mid { position: absolute; inset: 0; display: grid; place-items: center; align-content: center; text-align: center; font-weight: 600; line-height: 1.1; }
+.rings-mid small { display: block; font-size: 10.5px; font-weight: 500; color: var(--muted); }
+.pace { position: relative; height: 8px; border-radius: 4px; background: var(--track); }
+.pace-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; transition: width 0.7s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.pace-mark { position: absolute; top: -3px; bottom: -3px; width: 2px; border-radius: 1px; background: var(--fg); transform: translateX(-1px); }
+.cols2 { display: grid; gap: 6px; }
+.cols2-plot { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 3px; align-items: end; border-bottom: 1px solid var(--hair); }
+.cols2-max { position: absolute; left: 0; top: -2px; font-size: 10.5px; color: var(--faint); pointer-events: none; }
+.cols2-avg { position: absolute; left: 0; right: 0; border-top: 1px dashed color-mix(in srgb, var(--fg) 30%, transparent); pointer-events: none; }
+.col2 { height: 100%; display: flex; align-items: flex-end; justify-content: center; transition: opacity 0.12s; }
+.col2.dim { opacity: 0.35; }
+.col2-stack { width: min(100%, 26px); display: flex; flex-direction: column; gap: 2px; border-radius: 4px 4px 0 0; overflow: hidden; transition: height 0.5s cubic-bezier(0.2, 0.8, 0.2, 1); min-height: 0; }
+.col2-stack > i { min-height: 1px; }
+.cols2-tip { top: -4px; }
+.cols2-x { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 3px; font-size: 10.5px; color: var(--faint); }
+.cols2-x span { white-space: nowrap; overflow: visible; }
+.dots { display: grid; grid-template-columns: repeat(30, 1fr); gap: 3px; }
+.dots i { aspect-ratio: 1; border-radius: 50%; background: var(--track); }
+.dots i.ok { background: var(--c-done); } .dots i.slow { background: var(--c-wait); } .dots i.bad { background: var(--c-bad); }
+.battery-fill { transition: width 0.7s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.tile { display: grid; gap: 2px; align-content: start; padding: 10px 12px; border-radius: 12px; background: var(--card); border: 1px solid var(--hair); min-width: 0; }
+.tile.wide { grid-column: 1 / -1; }
+.tile-label { font-size: 11.5px; color: var(--muted); display: flex; align-items: center; white-space: nowrap; }
+.tile-num { font-size: 20px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.15; white-space: nowrap; }
+.tile-num small { font-size: 11.5px; font-weight: 500; color: var(--muted); letter-spacing: 0; margin-left: 3px; }
+@keyframes rise { from { opacity: 0; transform: translateY(4px); } }
+.page > *, .pop-body > * { animation: rise 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.page > *:nth-child(2), .pop-body > *:nth-child(2) { animation-delay: 0.03s; } .page > *:nth-child(3), .pop-body > *:nth-child(3) { animation-delay: 0.06s; } .page > *:nth-child(n + 4), .pop-body > *:nth-child(n + 4) { animation-delay: 0.09s; }
