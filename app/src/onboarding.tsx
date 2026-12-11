@@ -1,5 +1,6 @@
 // First run (docs/dev/PLAN-onboarding.md): one question, then only the steps that path needs.
 // The same three paths exist in the terminal; whichever is used, the app ends up in the same state.
+import { Logo } from './ui'
 import { DockToggle } from './updates'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
@@ -203,6 +204,7 @@ export function Onboarding({ done: finished }: { done: () => void }) {
   if (path === 'signin') return <SignIn back={() => setPath('choose')} done={done} />
   return (
     <div class="ob">
+      <Logo size={48} />
       <h1>Welcome to DeviceTally</h1>
       <p>Know when your agents are done or need you, on every computer, and what they cost.</p>
       <div class="ob-cards">

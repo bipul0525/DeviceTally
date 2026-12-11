@@ -775,3 +775,17 @@ table.list td { border-bottom-color: var(--hair); }
 .top-drag { position: fixed; top: 0; left: 0; right: 0; height: 20px; z-index: 5; }
 .shell .top-drag { left: 212px; }
 html[data-os='mac'] .main { padding-top: 26px; }
+/* Menu bar tab in the 2.1 look: no capitals, neutral tiles, the same switches as everywhere. */
+.mb-split { height: 100vh; grid-template-columns: 220px 1fr; }
+.mb-side { background: transparent; border-right-color: var(--hair); padding: 22px 10px 12px; }
+.mb-nav-h, .mb-card h3 { text-transform: none; letter-spacing: 0; font-size: 12px; font-weight: 600; }
+.mb-title-icon { background: var(--fill); color: var(--fg); }
+.mb-nav-item.active { background: rgb(120 120 128 / 0.18) !important; box-shadow: none !important; }
+.mb-nav-item.active .mb-nav-btn { color: var(--fg); }
+input.toggle:checked, .mb-main .field input[type='checkbox']:checked, .mb-nav-item.active input.toggle:checked { background: color-mix(in srgb, var(--accent) 88%, black); }
+input.toggle, .mb-main .field input[type='checkbox'] { background: rgb(120 120 128 / 0.3); cursor: default; }
+.mb-top, .sticky-day { background: var(--win); }
+.sticky-day { top: 0; }
+.chart-tip { background: var(--card); color: var(--fg); border-color: var(--hair); }
+.ob-input, .trash-confirm input:not([type]) { background: var(--card); border-color: var(--hair); }
+.group:empty { display: none; }
