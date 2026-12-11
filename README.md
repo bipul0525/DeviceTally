@@ -18,7 +18,11 @@ Claude Code, Codex, OpenCode and Kimi usage · know when your agent is done · a
 **DeviceTally** is a free, open-source **Claude Code usage tracker** and **menu-bar / tray app for all your computers**, with a **terminal (CLI)** view too. It counts tokens and cost for Claude Code, OpenAI Codex, OpenCode and Kimi on every Mac, Windows and Linux computer you use, tells you when your AI coding agent is done or needs you, and keeps an eye on CPU, memory, network, battery and disk space:
 
 - **AI coding usage:** tokens and API-equivalent cost from Claude Code, OpenAI Codex, OpenCode and Kimi, by model, project and computer. Think of [ccusage](https://github.com/ryoppippi/ccusage) for every computer you own.
-- **Agent status:** know when your AI coding agent is working, needs you, or is done, in the terminal and in VS Code, with notifications and sounds (menu bar on Mac, tray icon on Windows and Linux).
+- **Agent status:** know when your AI coding agent is working, needs you, or is done, in the terminal and in VS Code, with notifications and sounds (menu bar on Mac, tray icon on Windows and Linux). Today as a timeline, one lane per project, and **Your week**: agents' hours vs time they waited for you.
+- **Alerts on your phone:** Telegram, ntfy, Slack, Discord or any webhook when an agent is done, needs you, runs long or nears your plan limit, set per project, with quiet hours, and only while you're away. Opt-in: **approve permission prompts from your phone**.
+- **Plan limits:** your Claude 5-hour and weekly limits as rings, with the reset time and when you'll hit 100% at today's pace.
+- **Light:** "Agent alerts only" uses about 0% CPU and an 18 MB footprint; switch on only the modules you want.
+- **Tracking you can trust:** a signed audit log of every change, admin approval before tracking is paused or removed, and alerts when a computer goes silent.
 - **System monitor:** CPU, temperature, memory, network, disk and battery, each in its own menu-bar item with a detailed panel, like Stats.
 - **Storage:** see what AI models, developer caches and big folders use, and clear caches safely.
 - **Device health:** every computer's status, disk forecast and tracking at a glance, and why a computer went silent.
@@ -51,6 +55,16 @@ Start a task in Claude Code, switch to something else. **Agent status** in your 
 <table>
 <tr>
 <td width="42%" valign="top">
+
+### Today, your week, and alerts your way (2.0)
+
+<table><tr>
+<td><img src="docs/assets/agents-dark.png" alt="Agents: working, needs you, done today, you waited; today as lanes per project with working and waiting stretches and done checks"></td>
+<td><img src="docs/assets/week-dark.png" alt="Your week: agents' hours vs waiting for you per day, median reply, agents at once, cost per task"></td>
+</tr><tr>
+<td><img src="docs/assets/alerts-dark.png" alt="Alerts: a grid of projects and events with banner, sound and phone; quiet hours; Telegram, ntfy, Slack, Discord and webhook channels with Test buttons"></td>
+<td align="center"><img src="docs/assets/popover-dark.png" alt="The popover: what needs you first, then what's working, plan-limit rings and today's tokens" width="320"></td>
+</tr></table>
 
 ### The Agents panel
 What each agent is working on **right now** (its prompt, with a live timer), what **needs you**, and a **history** of finished tasks with how long each took. Today's count and agent time at the top.
@@ -156,6 +170,9 @@ The admin can collect prompt text (off by default) and browse it by day, with th
 | Terminal (CLI) | ✅ | ✅ | ✅ | — |
 | macOS, Windows and Linux | ✅ | ✅ | ✅ | macOS only |
 | Agent status: working / needs you / done | ✅ | — | — | — |
+| Alerts to Telegram, ntfy, Slack, Discord, webhooks | ✅ | — | — | — |
+| Plan-limit rings (5-hour, weekly) | ✅ | ✅ (blocks) | — | — |
+| Signed audit log, approvals, silent-device alerts | ✅ | — | — | — |
 | CPU, memory, network, disk, battery in the menu bar | ✅ | — | — | ✅ |
 | Your data stays in your account | ✅ (your Cloudflare or server) | ✅ (local) | ✅ (local) | ✅ (local) |
 

@@ -103,7 +103,7 @@ The owner reviewed the 2.0 plan (research and sources: `docs/dev/RESEARCH-2.0.md
 
 ### Data palette (validated with the dataviz checks)
 
-Agents working `#2A78D6` / dark `#3987E5`; waiting for you `#EB6834` / dark `#D95926`; done `#1F9D55` / dark `#30C06F` (status, always with a shape). Tools in fixed order: Claude Code blue, Codex orange, OpenCode violet `#8E6CD8`, Kimi teal `#2A9DA8`, other grey. Device chips keep their shapes from the dashboard section above. Plan-limit rings: one neutral ink ring, amber over 75%, red over 90%, always with the percentage in the centre.
+Agents working `#2A78D6` / dark `#3987E5`; waiting for you `#EB6834` / dark `#D95926`; done `#1F9D55` / dark `#28A862` (status, always with a shape). Tools in fixed order: Claude Code blue, Codex orange, OpenCode violet `#8E6CD8`, Kimi teal `#2A9DA8`, other grey. Device chips keep their shapes from the dashboard section above. Plan-limit rings: one neutral ink ring, amber over 75%, red over 90%, always with the percentage in the centre.
 
 ### Screens
 
