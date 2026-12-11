@@ -68,3 +68,17 @@ Owner's choices (2026-10-03), transcribed. Lines marked *(derived)* follow from 
   - Device chips keep their shapes (the motif) so a device is recognised the same way in the app and the dashboard *(derived)*.
 - **Freshness:** every 30 s while the popover is open; the icon text every 5 minutes.
 - **Dial: ENERGY 1 / RHYTHM 1 / MOTION 1** *(derived: a native utility should feel like part of the OS)*.
+
+## Storage tab (1.10)
+
+Owner's request (2026-12-11): "super simple to use", "more charts and infographics", then "complete everything planned". Lines marked *(derived)* follow from it.
+
+- **Opens with one answer and one action** *(derived)*: a disk ring (free space in its centre) beside the focal number "X GB can be freed safely" and one primary button, **Free X GB**. The button shows the caches it will move (all ticked, each can be unticked) before moving anything to the Bin.
+- **Charts, in this order** *(derived)*:
+  1. Disk ring: AI tools, developer caches, everything else used, and free space as the empty track. Hover names a segment and its size in the ring's centre; a legend with sizes sits beside it.
+  2. Free space over the last 30 days: one line with a soft area, the newest value labelled, a crosshair and tooltip on hover. The tracker notes free space once a day.
+  3. Grew since about a week ago: horizontal bars, "+3.0 GB npm cache", from the tracker's scan history.
+  4. Biggest places: the top 8 as horizontal bars on one scale. The full list, with Show in Finder and Move to Bin per item, sits below, folded.
+- **Colour** *(derived, validated with the dataviz palette checks)*: AI tools blue `#2A78D6` / dark `#3987E5`, developer caches orange `#EB6834` / dark `#D95926` (colour-blind separation ΔE 24.7 light, 26.8 dark), everything else grey, free space the track colour. Colour always comes with a name or legend. The trend line is neutral ink, not a group colour. Safe / caution / risky keep their status dots.
+- **Same data in the terminal**: `devicetally storage` draws the same bars and trend with block characters; both read the tracker's history.
+- **Empty states**: before the first scan the ring shows used and free only, with "Scan this computer"; the trend says it starts today; "grew" says it needs a scan from a few days ago.

@@ -1,4 +1,6 @@
-# Builds the DeviceTally tray app (Tauri) for each platform and attaches the installers to the release.
+# Builds the DeviceTally tray app (Tauri) for each platform and attaches the installers to the release:
+# macOS (Apple silicon, Intel), Windows (x64, ARM64), Linux (x64, ARM64; AppImage, .deb, .rpm).
+# Run by hand (workflow_dispatch) to build everything without releasing.
 # Unsigned for now (docs/dev/PLAN-desktop.md D5): macOS needs right-click → Open on first launch.
 name: App
 on:
@@ -18,7 +20,9 @@ jobs:
           - { os: macos-latest, target: aarch64-apple-darwin }
           - { os: macos-latest, target: x86_64-apple-darwin }
           - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: windows-latest, target: aarch64-pc-windows-msvc } # cross-built: Windows on ARM (Surface, Snapdragon laptops)
           - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu } # Raspberry Pi 4/5, ARM servers and laptops
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -67,7 +71,9 @@ jobs:
   # The in-app updater's latest.json, written once after every platform has uploaded.
   updater-json:
     needs: build
-    if: github.ref_type == 'tag'
+    # Also when one build failed: the required platforms are checked by the script, and the newer
+    # optional ones (ARM, .rpm) are left out instead of stopping updates for everyone.
+    if: ${{ !cancelled() && github.ref_type == 'tag' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

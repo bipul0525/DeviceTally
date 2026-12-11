@@ -100,7 +100,7 @@ Upload and download history, a **connectivity grid** with latency and jitter, to
 <td valign="top">
 
 ### Storage
-What AI tools (Ollama models, Hugging Face, Claude Code, Cursor…), developer caches (Xcode, npm, Cargo, Go…) and big folders use, **how much is safe to clean**, a Safe / Caution / Risky label, **Show in Finder** and **Move to Bin** for caches. No permission pop-ups.
+One answer first: a disk ring and **how much can be freed safely**, with one **Free** button that shows the list before moving anything to the Bin. Then charts: free space over 30 days, **what grew this week**, and the biggest places. Below, everything AI tools (Ollama models, Hugging Face, Claude Code, Cursor…), developer caches (Xcode, npm, Cargo, Go…) and big folders use, with a Safe / Caution / Risky label, **Show in Finder** and **Move to Bin**. macOS, Linux and Windows; no permission pop-ups. The same in the terminal: `devicetally storage`.
 
 </td>
 </tr>
@@ -171,8 +171,9 @@ DeviceTally uses tokscale for the other tools and matches ccusage's cost per mod
 |---|---|
 | Mac with Apple Silicon (M1, M2, M3, M4…) | `DeviceTally_…_mac-apple-silicon.dmg` |
 | Mac with Intel | `DeviceTally_…_mac-intel.dmg` |
-| Windows | `DeviceTally_…_windows-setup.exe` |
-| Linux | `DeviceTally_…_amd64.AppImage` (any distribution) or `.deb` (Ubuntu, Debian) |
+| Windows | `DeviceTally_…_windows-setup.exe` (Windows on ARM: `…_windows-arm64-setup.exe`) |
+| Linux, x64 | `DeviceTally_…_amd64.AppImage` (any distribution), `.deb` (Ubuntu, Debian) or `.x86_64.rpm` (Fedora, openSUSE) |
+| Linux, ARM64 (Raspberry Pi 4/5, ARM laptops) | `DeviceTally_…_aarch64.AppImage`, `_arm64.deb` or `.aarch64.rpm` |
 
 Not sure which Mac? Apple menu → **About This Mac**: "Chip Apple M…" means Apple Silicon.
 
@@ -187,7 +188,10 @@ DeviceTally isn't signed with a paid Apple certificate, so macOS otherwise says 
 curl -fsSL https://raw.githubusercontent.com/bipul0525/devicetally/main/scripts/install-app.sh | sh
 ```
 
-**Windows:** run the `windows-setup.exe`. If SmartScreen warns, click **More info → Run anyway**.
+**Windows:** run the `windows-setup.exe`. If SmartScreen warns, click **More info → Run anyway**. Or, in PowerShell (no warning; picks x64 or ARM64):
+```powershell
+irm https://raw.githubusercontent.com/bipul0525/devicetally/main/scripts/install-app.ps1 | iex
+```
 
 ### In the terminal only (no app, no server)
 

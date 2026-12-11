@@ -2,7 +2,8 @@
 # Installs the DeviceTally app from GitHub Releases:
 #   curl -fsSL https://raw.githubusercontent.com/bipul0525/devicetally/main/scripts/install-app.sh | sh
 # Downloading with curl (not a browser) means macOS does not mark the app "damaged" (it isn't signed
-# with a paid Apple certificate). Windows: download the .exe from the Releases page instead.
+# with a paid Apple certificate). Linux: x86_64 or ARM64 (AppImage). Windows, in PowerShell:
+#   irm https://raw.githubusercontent.com/bipul0525/devicetally/main/scripts/install-app.ps1 | iex
 set -eu
 REPO=bipul0525/devicetally
 tag=$(curl -fsSI "https://github.com/$REPO/releases/latest" | tr -d '\r' | sed -n 's#^[Ll]ocation: .*/tag/##p')
@@ -21,11 +22,15 @@ case "$(uname -s)" in
     open "$dest/DeviceTally.app"
     echo "✓ DeviceTally is installed in $dest and open." ;;
   Linux)
-    [ "$(uname -m)" = x86_64 ] || { echo "The Linux app is available for x86_64 only." >&2; exit 1; }
+    case "$(uname -m)" in
+      x86_64 | amd64) appimage=amd64 ;;
+      aarch64 | arm64) appimage=aarch64 ;;
+      *) echo "The Linux app is available for x86_64 and ARM64. For the terminal only: install-cli.sh" >&2; exit 1 ;;
+    esac
     mkdir -p "$HOME/.local/bin"
-    curl -fsSL "$base/DeviceTally_${tag#v}_amd64.AppImage" -o "$HOME/.local/bin/DeviceTally.AppImage"
+    curl -fsSL "$base/DeviceTally_${tag#v}_${appimage}.AppImage" -o "$HOME/.local/bin/DeviceTally.AppImage"
     chmod +x "$HOME/.local/bin/DeviceTally.AppImage"
     (nohup "$HOME/.local/bin/DeviceTally.AppImage" >/dev/null 2>&1 &)
     echo "✓ DeviceTally is installed in ~/.local/bin and open." ;;
-  *) echo "On Windows, download the installer from https://github.com/$REPO/releases/latest" >&2; exit 1 ;;
+  *) echo "On Windows, in PowerShell: irm https://raw.githubusercontent.com/$REPO/main/scripts/install-app.ps1 | iex" >&2; exit 1 ;;
 esac

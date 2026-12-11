@@ -396,18 +396,10 @@ html:has(.dt-card), html:has(.dt-card) body { background: transparent; }
 
 /* Storage */
 .st-hero { background: var(--fill); border-radius: 14px; padding: 16px 18px; margin-bottom: 14px; }
-.st-hero-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
-.st-free { font-size: 30px; font-weight: 700; letter-spacing: -0.5px; line-height: 1.1; }
-.st-free span { font-size: 15px; font-weight: 500; color: var(--muted); }
-.st-bar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: color-mix(in srgb, var(--muted) 18%, transparent); margin-top: 14px; }
-.st-bar i { display: block; height: 100%; transition: width 0.4s ease; }
 .st-legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 9px; font-size: 12px; color: var(--muted); }
 .st-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
 .st-access { display: flex; gap: 14px; align-items: center; justify-content: space-between; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 14px; }
-.st-clean { display: flex; gap: 12px; align-items: center; border-radius: 12px; padding: 12px 14px; margin-bottom: 14px; background: color-mix(in srgb, #30d158 12%, transparent); }
-.st-clean-n { font-size: 20px; font-weight: 700; color: #30d158; white-space: nowrap; }
 .st-h { display: flex; align-items: center; gap: 8px; }
-.st-glyph { width: 22px; height: 22px; border-radius: 6px; color: #fff; display: inline-grid; place-items: center; font-size: 12px; }
 .st-h-size { margin-left: auto; color: var(--muted); font-weight: 500; }
 .st-list { border-radius: 12px; background: var(--fill); padding: 2px 14px; }
 .st-row { display: grid; grid-template-columns: 1fr 110px auto; gap: 14px; align-items: center; padding: 11px 0; border-bottom: 1px solid var(--line); }
@@ -531,3 +523,48 @@ td.muted { color: var(--muted); }
 @keyframes update-slide { 0% { margin-left: 0; } 50% { margin-left: 65%; } 100% { margin-left: 0; } }
 .checking { display: inline-flex; align-items: center; gap: 8px; }
 .spinner { width: 13px; height: 13px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--fg) 25%, transparent); border-top-color: var(--accent); animation: look-spin 0.8s linear infinite; }
+
+/* Storage tab charts (docs/dev/DESIGN.md, "Storage tab"). Group colours were checked for
+   colour-blind separation: AI tools blue, developer caches orange, everything else grey. */
+:root { --c-ai: #2a78d6; --c-dev: #eb6834; --c-other: rgb(0 0 0 / 0.32); --track: rgb(0 0 0 / 0.07); }
+@media (prefers-color-scheme: dark) { :root { --c-ai: #3987e5; --c-dev: #d95926; --c-other: rgb(255 255 255 / 0.34); --track: rgb(255 255 255 / 0.09); } }
+.st-hero-grid { display: grid; grid-template-columns: 128px 1fr; gap: 22px; align-items: center; }
+.ring { position: relative; width: 128px; height: 128px; }
+.ring svg { display: block; }
+.ring circle { cursor: default; }
+.ring-mid { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; pointer-events: none; padding: 0 26px; }
+.ring-mid b { font-size: 17px; font-weight: 700; line-height: 1.15; }
+.ring-mid span { font-size: 11px; color: var(--muted); line-height: 1.2; }
+.st-focal { font-size: 34px; font-weight: 700; letter-spacing: -0.6px; line-height: 1.05; }
+.st-focal-sub { color: var(--muted); margin-top: 2px; }
+.st-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.btn.big { padding: 7px 16px; font-weight: 600; }
+.st-legend .free-key { border: 1.5px solid var(--muted); background: transparent; box-sizing: border-box; }
+.st-legend b { color: var(--fg); font-weight: 600; margin-left: 3px; }
+.st-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-bottom: 14px; }
+.chart-card { background: var(--fill); border-radius: 14px; padding: 14px 16px 12px; margin-bottom: 14px; position: relative; }
+.st-charts .chart-card { margin-bottom: 0; }
+.chart-card h2 { font-size: 13px; margin: 0 0 8px; }
+.chart-sub { font-size: 12px; color: var(--muted); margin: -4px 0 6px; }
+.chart-empty { margin: 4px 0 2px; }
+.trend { position: relative; }
+.trend-svg { display: block; width: 100%; height: 120px; }
+.trend-axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-top: 2px; }
+.trend-axis b { color: var(--fg); }
+.chart-tip { position: absolute; top: 18px; transform: translateX(-50%); background: Canvas; color: CanvasText; border: 1px solid var(--line); border-radius: 6px; padding: 3px 7px; font-size: 11.5px; white-space: nowrap; pointer-events: none; box-shadow: 0 2px 8px rgb(0 0 0 / 0.12); }
+.hbars { display: flex; flex-direction: column; gap: 7px; }
+.hbar { display: grid; grid-template-columns: 64px minmax(60px, 1fr) minmax(0, 1.3fr); gap: 10px; align-items: center; font-size: 12px; }
+.hbar-v { text-align: right; font-weight: 600; }
+.hbar-track { height: 10px; }
+.hbar-track i { display: block; height: 100%; border-radius: 0 4px 4px 0; transition: width 0.4s ease; }
+.hbar-l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.free-all { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface, Canvas); }
+.free-list { display: flex; flex-direction: column; gap: 5px; max-height: 220px; overflow: auto; }
+.free-list label { display: grid; grid-template-columns: auto 64px auto 1fr; gap: 8px; align-items: center; font-size: 12.5px; }
+.free-list .num { text-align: right; font-weight: 600; }
+.free-list .hint { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-all { margin: 4px 0 14px; }
+.st-all > summary { cursor: pointer; font-weight: 600; padding: 8px 2px; }
+.st-dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+@media (prefers-reduced-motion: reduce) { .hbar-track i { transition: none; } }
+@media (max-width: 560px) { .st-hero-grid { grid-template-columns: 1fr; justify-items: center; text-align: center; } .st-actions { justify-content: center; } }

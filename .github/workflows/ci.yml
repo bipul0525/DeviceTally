@@ -23,6 +23,23 @@ jobs:
         run: go vet ./...
       - if: hashFiles('agent/go.mod') != ''
         run: go test ./...
+      # Every terminal command, for real, on each system, in a throwaway home folder.
+      - if: hashFiles('agent/go.mod') != ''
+        name: Terminal commands (smoke test)
+        shell: bash
+        run: |
+          set -euo pipefail
+          dt="$RUNNER_TEMP/dt$(go env GOEXE)"
+          go build -o "$dt" ./cmd/devicetally
+          export HOME="$RUNNER_TEMP/home" USERPROFILE="$RUNNER_TEMP/home" DEVICETALLY_HOME="$RUNNER_TEMP/home/.devicetally" NO_COLOR=1
+          for d in "$HOME/.npm/_cacache" "$HOME/AppData/Local/npm-cache/_cacache"; do mkdir -p "$d"; head -c 2097152 /dev/zero > "$d/blob"; done
+          "$dt" && "$dt" --json && "$dt" help
+          "$dt" usage 7 && "$dt" usage 7 --json > /dev/null && "$dt" usage summary 1 > /dev/null
+          "$dt" agents && "$dt" agents --json
+          "$dt" storage && "$dt" storage --json > /dev/null && "$dt" storage history && "$dt" storage sample
+          if "$dt" clean < /dev/null; then echo "clean must refuse without --yes when nobody can answer"; exit 1; fi
+          "$dt" clean --yes --json | grep -q '"moved":\["' || { echo "clean --yes moved nothing"; exit 1; }
+          "$dt" status --json
 
   worker:
     runs-on: ubuntu-latest

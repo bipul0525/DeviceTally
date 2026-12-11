@@ -208,6 +208,9 @@ func syncCmd() error {
 			}
 			hooks.InstallCodex(codexConfig(), exe)
 			onPath(exe) // `devicetally` in a terminal; also for installs made before it was linked
+			if home, err := os.UserHomeDir(); err == nil {
+				sampleDisk(home) // today's free space, for the Storage trend (once a day)
+			}
 		}
 	}
 	activity.Prune(activity.Dir(state.Dir()), time.Now().UnixMilli())

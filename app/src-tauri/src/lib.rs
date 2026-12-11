@@ -345,6 +345,25 @@ async fn storage_scan() -> Result<Value, String> {
     run_tracker(vec!["storage".into(), "--json".into()]).await
 }
 
+/// Free space over the last 30 days, for the Storage tab's trend (no scan).
+#[tauri::command]
+async fn storage_history() -> Result<Value, String> {
+    run_tracker(vec!["storage".into(), "history".into(), "--json".into()]).await
+}
+
+/// Notes today's free space in the tracker's storage history, once a day: the trend keeps going in
+/// "just this computer" mode too, where no background sync runs.
+async fn storage_sample() {
+    static DAY: Mutex<String> = Mutex::new(String::new());
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    if *DAY.lock().unwrap() == today {
+        return;
+    }
+    if run_tracker(vec!["storage".into(), "sample".into()]).await.is_ok() {
+        *DAY.lock().unwrap() = today;
+    }
+}
+
 /// Opens Privacy & Security → Full Disk Access, where DeviceTally can be turned on once.
 #[tauri::command]
 async fn open_full_disk_access(app: AppHandle) -> Result<(), String> {
@@ -425,7 +444,23 @@ async fn test_alert(app: AppHandle, state: State<'_, AppState>, waiting: bool) -
 /// Folders macOS looks in for alert sounds, the user's own first (same order as notifications use).
 fn sound_dirs() -> Vec<PathBuf> {
     let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
-    vec![home.join("Library/Sounds"), PathBuf::from("/Library/Sounds"), PathBuf::from("/System/Library/Sounds")]
+    if cfg!(target_os = "macos") {
+        vec![home.join("Library/Sounds"), PathBuf::from("/Library/Sounds"), PathBuf::from("/System/Library/Sounds")]
+    } else if cfg!(windows) {
+        vec![PathBuf::from(std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into())).join("Media")]
+    } else {
+        // The freedesktop sound theme (GNOME, KDE, XFCE…), and any the user added.
+        vec![home.join(".local/share/sounds"), PathBuf::from("/usr/share/sounds/freedesktop/stereo"), PathBuf::from("/usr/share/sounds")]
+    }
+}
+
+/// The file for an alert sound by name. A name this system lacks (a Mac sound such as "Glass" on
+/// Windows or Linux) falls back to the system's usual notification sound.
+fn sound_file(name: &str) -> Option<PathBuf> {
+    let files: Vec<PathBuf> = sound_dirs().into_iter().flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten()).map(|e| e.path()).collect();
+    let by = |n: &str| files.iter().find(|p| p.file_stem().is_some_and(|s| s.to_string_lossy().eq_ignore_ascii_case(n))).cloned();
+    let fallback: &[&str] = if cfg!(windows) { &["Windows Notify System Generic", "Windows Notify", "notify", "chimes"] } else if cfg!(target_os = "linux") { &["complete", "message", "bell"] } else { &[] };
+    by(name).or_else(|| fallback.iter().find_map(|n| by(n)))
 }
 
 /// Every alert sound on this Mac: the system's and any the user added to ~/Library/Sounds.
@@ -435,7 +470,7 @@ async fn list_sounds() -> Result<Vec<String>, String> {
     for dir in sound_dirs() {
         for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let p = e.path();
-            if p.extension().is_some_and(|x| ["aiff", "aif", "wav", "caf", "m4a", "mp3"].contains(&x.to_string_lossy().to_lowercase().as_str())) {
+            if p.extension().is_some_and(|x| ["aiff", "aif", "wav", "caf", "m4a", "mp3", "oga", "ogg"].contains(&x.to_string_lossy().to_lowercase().as_str())) {
                 if let Some(n) = p.file_stem().map(|n| n.to_string_lossy().into_owned()) {
                     if !names.contains(&n) {
                         names.push(n);
@@ -593,17 +628,70 @@ fn card_action(app: AppHandle, open: bool) {
     }
 }
 
-/// An alert sound by name (macOS), from the user's or the system's sound folders, without blocking.
+/// An alert sound by name, from the user's or the system's sound folders, without blocking: afplay on
+/// macOS; on Linux the first player there is (PulseAudio's paplay, PipeWire's pw-play, ALSA's aplay);
+/// on Windows .NET's SoundPlayer, with no window.
 fn play_sound(name: &str) {
+    let Some(f) = sound_file(name) else { return };
     #[cfg(target_os = "macos")]
-    {
-        let file = sound_dirs().into_iter().flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten()).map(|e| e.path()).find(|p| p.file_stem().is_some_and(|n| n == name));
-        if let Some(f) = file {
-            let _ = std::process::Command::new("afplay").arg(f).spawn();
+    let _ = std::process::Command::new("afplay").arg(f).spawn();
+    #[cfg(target_os = "linux")]
+    for player in ["paplay", "pw-play", "aplay"] {
+        if std::process::Command::new(player).arg(&f).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().is_ok() {
+            break;
         }
     }
-    #[cfg(not(target_os = "macos"))]
-    let _ = name;
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let script = format!("(New-Object Media.SoundPlayer '{}').PlaySync()", f.to_string_lossy().replace('\'', "''"));
+        let _ = std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &script]).creation_flags(0x0800_0000).spawn();
+    }
+}
+
+/// Windows and Linux: Agent status as a badge on the tray icon (those trays show no drawn items):
+/// an orange ring while working, a red dot when it needs you, a green dot when done. Set only when
+/// the state changes, so it costs nothing in between. Main thread.
+#[cfg(not(target_os = "macos"))]
+fn tray_badge(app: &AppHandle, agent: menubar::Agent) {
+    static LAST: Mutex<Option<menubar::Agent>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap();
+    if *last == Some(agent) {
+        return;
+    }
+    let (Some(tray), Some(base)) = (app.tray_by_id(TRAY_ID), app.default_window_icon()) else { return };
+    let img = match agent {
+        menubar::Agent::Idle => base.clone(),
+        a => tauri::image::Image::new_owned(badge(base.rgba(), base.width(), base.height(), a.rgb(), a != menubar::Agent::Working), base.width(), base.height()),
+    };
+    if tray.set_icon(Some(img)).is_ok() {
+        *last = Some(agent);
+    }
+}
+
+/// An icon (RGBA) with a status badge in its lower right: a dot (filled) or a ring, edged in white so
+/// it reads on light and dark taskbars. The shape says the state without the colour.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn badge(rgba: &[u8], w: u32, h: u32, rgb: [u8; 3], filled: bool) -> Vec<u8> {
+    let mut px = rgba.to_vec();
+    let size = w.min(h) as f32;
+    let r = size * 0.24;
+    let (cx, cy) = (w as f32 - r * 1.25, h as f32 - r * 1.25);
+    for y in 0..h {
+        for x in 0..w {
+            let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
+            let c = if d <= r && (filled || d >= r * 0.5) {
+                [rgb[0], rgb[1], rgb[2]]
+            } else if d <= r * 1.25 {
+                [255, 255, 255]
+            } else {
+                continue;
+            };
+            let i = ((y * w + x) * 4) as usize;
+            px[i..i + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+        }
+    }
+    px
 }
 
 /// Tells the server this computer is up (its config request records "last seen"), so the admin can
@@ -857,7 +945,13 @@ fn draw_menubar(app: &AppHandle) {
     // thread while holding locks the main thread needed: the app froze. Everything that touches the
     // menu bar now runs on the main thread, one update at a time.
     let app2 = app.clone();
-    let _ = app.run_on_main_thread(move || apply_menubar(&app2, &want, drawn, tip));
+    #[cfg(not(target_os = "macos"))]
+    let shown = if cfg.items.iter().any(|i| i == "agent") { agent.0 } else { menubar::Agent::Idle };
+    let _ = app.run_on_main_thread(move || {
+        apply_menubar(&app2, &want, drawn, tip);
+        #[cfg(not(target_os = "macos"))]
+        tray_badge(&app2, shown);
+    });
 }
 
 /// Time between frames while the ring turns or the charger animates: about 4 a second. The ring's
@@ -2102,7 +2196,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
-        .invoke_handler(tauri::generate_handler![status, sign_in, sign_out, summary, add_this_device, connect_with_code, setup_local, api, save_export, create_admin, create_server, update_server, delete_server, bundled_server_version, disconnect_this_computer, servers, switch_server, get_menubar, set_menubar, set_dock, get_dock, set_menubar_live, menubar_preview, menubar_dark, test_build, system_stats, stats_history, current_panel, top_processes, net_details, reset_net_totals, net_processes, public_ip, open_tab, activity, agent_history, test_alert, open_notification_settings, card_action, show_notice, card_update, in_use, update_policy, report_update_error, preview_sound, list_sounds, storage_scan, open_full_disk_access, reveal_path, trash_path, lock_status, lock_computer, unlock_computer, open_dashboard, open_settings, quit])
+        .invoke_handler(tauri::generate_handler![status, sign_in, sign_out, summary, add_this_device, connect_with_code, setup_local, api, save_export, create_admin, create_server, update_server, delete_server, bundled_server_version, disconnect_this_computer, servers, switch_server, get_menubar, set_menubar, set_dock, get_dock, set_menubar_live, menubar_preview, menubar_dark, test_build, system_stats, stats_history, current_panel, top_processes, net_details, reset_net_totals, net_processes, public_ip, open_tab, activity, agent_history, test_alert, open_notification_settings, card_action, show_notice, card_update, in_use, update_policy, report_update_error, preview_sound, list_sounds, storage_scan, storage_history, open_full_disk_access, reveal_path, trash_path, lock_status, lock_computer, unlock_computer, open_dashboard, open_settings, quit])
         .setup(|app| {
             let handle = app.handle().clone();
             let cfg = load_config(&handle);
@@ -2238,6 +2332,7 @@ pub fn run() {
                     refresh_tray(&handle).await;
                     heartbeat(&handle).await;
                     disk_check(&handle);
+                    storage_sample().await;
                     device_check(&handle).await;
                     tokio::time::sleep(Duration::from_secs(300)).await;
                 }
@@ -2271,6 +2366,20 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn tray_badge_draws_a_dot_or_a_ring_in_the_corner() {
+        let (w, h) = (32u32, 32u32);
+        let base = vec![10u8; (w * h * 4) as usize];
+        let at = |px: &[u8], x: u32, y: u32| px[((y * w + x) * 4) as usize..((y * w + x) * 4 + 4) as usize].to_vec();
+        let r = 32.0 * 0.24;
+        let c = (32.0 - r * 1.25) as u32;
+        let dot = super::badge(&base, w, h, [255, 69, 58], true);
+        assert_eq!(at(&dot, c, c), vec![255, 69, 58, 255], "filled: colour in the middle");
+        let ring = super::badge(&base, w, h, [255, 159, 10], false);
+        assert_eq!(at(&ring, c, c), vec![255, 255, 255, 255], "ring: white in the middle");
+        assert_eq!(at(&ring, 0, 0), vec![10, 10, 10, 10], "the rest of the icon is untouched");
+    }
 
     #[test]
     fn device_alerts_cover_blocks_and_recent_events() {

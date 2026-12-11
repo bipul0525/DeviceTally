@@ -101,3 +101,62 @@ func hasFlag(args *[]string, flag string) bool {
 	*args = rest
 	return found
 }
+
+// spark draws values as one line of block heights, ▁ (smallest) to █ (largest); zeros as ▁.
+func spark(values []int64) string {
+	levels := []rune("▁▂▃▄▅▆▇█")
+	var top int64
+	for _, v := range values {
+		if v > top {
+			top = v
+		}
+	}
+	out := make([]rune, len(values))
+	for i, v := range values {
+		k := 0
+		if top > 0 && v > 0 {
+			k = int((v*int64(len(levels)-1) + top - 1) / top) // any use shows above the floor
+		}
+		out[i] = levels[k]
+	}
+	return string(out)
+}
+
+// bar is part of width cells filled, to an eighth of a cell; the rest shows as a light track when
+// track is set (a whole, like a disk), else as spaces, so what follows lines up.
+func bar(part float64, width int, track bool) string {
+	if part < 0 || part != part { // negative or NaN (0/0)
+		part = 0
+	}
+	if part > 1 {
+		part = 1
+	}
+	eighths := int(part*float64(width*8) + 0.5)
+	if part > 0 && eighths == 0 {
+		eighths = 1 // a sliver, so it isn't mistaken for nothing
+	}
+	s := strings.Repeat("█", eighths/8)
+	if r := eighths % 8; r > 0 {
+		s += string([]rune("▏▎▍▌▋▊▉")[r-1])
+	}
+	if n := width - len([]rune(s)); n > 0 {
+		if track {
+			s += dim(strings.Repeat("░", n))
+		} else {
+			s += strings.Repeat(" ", n)
+		}
+	}
+	return s
+}
+
+// groupColor gives each storage group its own colour (the app's: AI tools blue, developer caches
+// orange, the rest grey), so a bar says what it is at a glance; the name always says it too.
+func groupColor(group, s string) string {
+	switch group {
+	case "AI tools":
+		return paint("38;5;33", s)
+	case "Developer caches":
+		return paint("38;5;208", s)
+	}
+	return paint("38;5;245", s)
+}

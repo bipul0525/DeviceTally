@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.10.0
+
+- **Storage at a glance:** a disk ring with your free space, and the one number that matters: how much can be freed safely, with one **Free** button (it shows the caches first; untick any). Then charts: **free space over the last 30 days**, **what grew this week** (DeviceTally compares with a scan from about a week before) and the **biggest places**. The full list is folded below.
+- **Charts in the terminal too:** `devicetally` shows a 7-day sparkline and a disk bar; `devicetally usage` a per-day chart and bars for tools, models and projects; `devicetally storage` bars by group, what grew and the free-space trend.
+- **Windows and Linux:** Agent status shows on the tray icon (an orange ring while working, a red dot when it needs you, a green dot when done); alert sounds play there too, from the system's own sounds.
+- **New builds:** Linux on ARM64 (Raspberry Pi 4/5, ARM laptops and servers), Windows on ARM, and `.rpm` packages for Fedora and openSUSE.
+- **Install the app on Windows with one command** in PowerShell (README → Install).
+
 ## 1.9.0
 
 - **DeviceTally in the terminal:** type `devicetally` for today at a glance: usage, what your agents are doing, disk space and tracking. Also `devicetally usage` (tokens by tool, model and project, with cost when connected to a server), `devicetally agents` (`--watch` keeps it updating), `devicetally storage` and `devicetally clean`, which moves the caches that rebuild themselves to the Trash after showing them and asking. Add `--json` to any of them for scripts.

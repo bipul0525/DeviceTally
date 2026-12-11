@@ -17,6 +17,8 @@ const clear = {
   [`DeviceTally_${version}_x64.dmg`]: `DeviceTally_${version}_mac-intel.dmg`,
   [`DeviceTally_${version}_x64-setup.exe`]: `DeviceTally_${version}_windows-setup.exe`,
   [`DeviceTally_${version}_x64-setup.exe.sig`]: `DeviceTally_${version}_windows-setup.exe.sig`,
+  [`DeviceTally_${version}_arm64-setup.exe`]: `DeviceTally_${version}_windows-arm64-setup.exe`,
+  [`DeviceTally_${version}_arm64-setup.exe.sig`]: `DeviceTally_${version}_windows-arm64-setup.exe.sig`,
 }
 for (const a of list()) if (clear[a.name]) gh('api', '-X', 'PATCH', `repos/${repo}/releases/assets/${a.id}`, '-f', `name=${clear[a.name]}`)
 const assets = list().map((a) => a.name)
@@ -30,10 +32,23 @@ const want = {
   'linux-x86_64-appimage': (n) => n.endsWith('_amd64.AppImage'),
   'linux-x86_64-deb': (n) => n.endsWith('_amd64.deb'),
 }
+// Added in 1.10: ARM builds and .rpm. Optional, so a first build that fails on one of them can't
+// stop updates for everyone else (it's reported, and the release goes on without it).
+const optional = {
+  'windows-aarch64': (n) => n.endsWith('_windows-arm64-setup.exe'),
+  'linux-aarch64': (n) => n.endsWith('_aarch64.AppImage'),
+  'linux-aarch64-appimage': (n) => n.endsWith('_aarch64.AppImage'),
+  'linux-aarch64-deb': (n) => n.endsWith('_arm64.deb'),
+  'linux-x86_64-rpm': (n) => n.endsWith('.x86_64.rpm'),
+  'linux-aarch64-rpm': (n) => n.endsWith('.aarch64.rpm'),
+}
 const platforms = {}
-for (const [platform, match] of Object.entries(want)) {
+for (const [platform, match] of Object.entries({ ...want, ...optional })) {
   const file = assets.find(match)
-  if (!file || !assets.includes(`${file}.sig`)) throw new Error(`${tag}: missing ${platform} package or signature`)
+  if (!file || !assets.includes(`${file}.sig`)) {
+    if (platform in optional) { console.warn(`${tag}: no ${platform} package or signature; left out`); continue }
+    throw new Error(`${tag}: missing ${platform} package or signature`)
+  }
   const signature = execFileSync('curl', ['-fsSL', `https://github.com/${repo}/releases/download/${tag}/${file}.sig`], { encoding: 'utf8' }).trim()
   platforms[platform] = { signature, url: `https://github.com/${repo}/releases/download/${tag}/${file}` }
 }

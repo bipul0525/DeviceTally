@@ -60,6 +60,16 @@ func serverCost(rng string) float64 {
 	return -1
 }
 
+// dailyTokens is an overview's tokens per day, oldest first.
+func dailyTokens(o map[string]any) []int64 {
+	d, _ := o["daily"].([]map[string]any)
+	out := make([]int64, len(d))
+	for i, day := range d {
+		out[i], _ = day["tokens"].(int64)
+	}
+	return out
+}
+
 // todayTokens is the last day of an overview's daily series.
 func todayTokens(o map[string]any) int64 {
 	if d, ok := o["daily"].([]map[string]any); ok && len(d) > 0 {
@@ -93,7 +103,7 @@ func overview(args []string) error {
 	host, _ := os.Hostname()
 	fmt.Printf("%s %s\n\n", bold("DeviceTally"), dim("· "+host))
 	fmt.Printf("  %s  %s tokens\n", pad("Today", 9), tokens(today))
-	fmt.Printf("  %s  %s tokens\n", pad("7 days", 9), tokens(totalTokens(week)))
+	fmt.Printf("  %s  %s tokens  %s\n", pad("7 days", 9), tokens(totalTokens(week)), paint("38;5;33", spark(dailyTokens(week))))
 	lines := agentLines(recent(sessions, time.Now()), time.Now(), 5)
 	if len(lines) == 0 {
 		lines = []string{dim("none working")}
@@ -111,7 +121,7 @@ func overview(args []string) error {
 		if used >= 90 {
 			d = red(d)
 		}
-		fmt.Printf("  %s  %s\n", pad("Disk", 9), d)
+		fmt.Printf("  %s  %s  %s\n", pad("Disk", 9), bar(float64(used)/100, 12, true), d)
 	}
 	fmt.Printf("  %s  %s\n\n", pad("Tracking", 9), track)
 	fmt.Println(dim("  More: devicetally usage · agents · storage · clean · status · help"))
@@ -288,6 +298,22 @@ func usageHuman(o map[string]any, days int) {
 		parts = append(parts, span(time.Duration(a)*time.Second)+" active")
 	}
 	fmt.Println("  " + strings.Join(parts, " · "))
+	if per := dailyTokens(o); len(per) >= 2 && len(per) <= 90 {
+		peak, at := int64(0), 0
+		for i, v := range per {
+			if v > peak {
+				peak, at = v, i
+			}
+		}
+		if peak > 0 {
+			d, _ := o["daily"].([]map[string]any)
+			day, _ := d[at]["day"].(string)
+			if t, err := time.Parse("2006-01-02", day); err == nil {
+				day = t.Format("Jan 2")
+			}
+			fmt.Printf("  %s  %s\n", paint("38;5;33", spark(per)), dim(fmt.Sprintf("per day · busiest %s, %s tokens", day, tokens(peak))))
+		}
+	}
 	by, _ := o["by"].(map[string]any)
 	total := n("tokens")
 	for _, g := range []struct{ key, title string }{{"tool", "Tools"}, {"model", "Models"}, {"project", "Projects"}} {
@@ -304,11 +330,11 @@ func usageHuman(o map[string]any, days int) {
 		}
 		fmt.Printf("\n  %s\n", bold(g.title))
 		for _, it := range items {
-			share := ""
+			share, fill := "", 0.0
 			if total > 0 {
-				share = fmt.Sprintf("%3d%%", it.Tokens*100/total)
+				share, fill = fmt.Sprintf("%3d%%", it.Tokens*100/total), float64(it.Tokens)/float64(total)
 			}
-			fmt.Printf("    %s  %7s  %s\n", pad(label(it, g.key), width), tokens(it.Tokens), dim(share))
+			fmt.Printf("    %s  %7s  %s  %s\n", pad(label(it, g.key), width), tokens(it.Tokens), dim(share), paint("38;5;33", bar(fill, 16, false)))
 		}
 	}
 	// Last, so everything counted here shows at once: the server can take a few seconds.

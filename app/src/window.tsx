@@ -9,6 +9,7 @@ import { listen } from '@tauri-apps/api/event'
 import { OpenLink, Onboarding, SignIn, TOKEN_URL } from './onboarding'
 import { Mark, modelName } from './brands'
 import { AppGroup } from './updates'
+import { StorageTab, gbText } from './storage'
 
 const api = <T,>(path: string, method = 'GET', body?: unknown) => invoke<T>('api', { method, path, body: body ?? null })
 
@@ -1676,132 +1677,6 @@ function LocalGroup({ refresh }: { refresh: () => void }) {
       </div>
       {open && <div class="embedded-signin"><Onboarding done={() => { setOpen(false); refresh() }} /></div>}
     </section>
-  )
-}
-
-// ---------- Storage (this computer, read-only) ----------
-type StorageItem = { group: string; name: string; about: string; risk: '' | 'safe' | 'caution' | 'risky'; path: string; bytes: number; trash: boolean }
-
-/** Move to Bin, with a warning that grows with the risk: a click for safe caches, ticking "I
- *  understand" for caution, and typing the name for risky ones. */
-function TrashConfirm({ item, done, cancel }: { item: StorageItem; done: () => void; cancel: () => void }) {
-  const [ok, setOk] = useState(false)
-  const [typed, setTyped] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState('')
-  const ready = item.risk === 'safe' || (ok && (item.risk !== 'risky' || typed.trim() === item.name))
-  const go = async () => {
-    setBusy(true); setErr('')
-    try { await invoke('trash_path', { path: item.path }); done() } catch (x) { setErr(String(x)); setBusy(false) }
-  }
-  return (
-    <div class="trash-confirm" role="alertdialog" aria-label={`Move ${item.name} to the Bin`}>
-      <p style={{ margin: 0 }}><b>Move "{item.name}" ({gbText(item.bytes)}) to the Bin?</b> You can put it back from the Bin until you empty it; the space is freed only then.
-        {' '}DeviceTally can't undo this and isn't responsible for anything you remove, so make sure nothing you need is inside. {item.risk === 'safe' ? 'This is a cache that rebuilds itself.' : item.about}</p>
-      {item.risk !== 'safe' && <label><input type="checkbox" checked={ok} onChange={(e) => setOk(e.currentTarget.checked)} /> I understand{item.risk === 'risky' ? ' this may hold my own data' : ' this may need a large re-download'}</label>}
-      {item.risk === 'risky' && <input aria-label="Type the name to confirm" placeholder={`Type "${item.name}" to confirm`} value={typed} onInput={(e) => setTyped(e.currentTarget.value)} />}
-      {err && <p class="err" role="alert">{err}</p>}
-      <span><button class="btn danger" disabled={!ready || busy} onClick={go}>{busy ? 'Moving…' : 'Move to Bin'}</button> <button class="btn" onClick={cancel}>Cancel</button></span>
-    </div>
-  )
-}
-const gbText = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`)
-const RISK = { safe: ['Safe', 'Rebuilds or re-downloads by itself'], caution: ['Caution', 'Large re-download, or may hold things you made'], risky: ['Risky', 'May hold your own data'] } as const
-let lastScan: { at: number; items: StorageItem[]; full: boolean } | null = null // kept while the window is open
-
-const GROUP_LOOK: Record<string, [string, string]> = { 'AI tools': ['#bf5af2', '✦'], 'Developer caches': ['#0a84ff', '⌘'], 'Biggest folders': ['#8e8e93', '▤'] }
-
-function StorageTab() {
-  const [scan, setScan] = useState(lastScan)
-  const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState('')
-  const [disk, setDisk] = useState<{ free: number; total: number } | null>(null)
-  const [copied, setCopied] = useState('')
-  const [trashing, setTrashing] = useState('')
-  const [moved, setMoved] = useState('')
-  useEffect(() => { invoke<{ disk_free: number; disk_total: number }>('system_stats').then((s) => setDisk({ free: s.disk_free, total: s.disk_total }), () => {}) }, [])
-  const run = async () => {
-    setBusy(true); setErr('')
-    try {
-      const r = await invoke<{ full_access: boolean; items: StorageItem[] }>('storage_scan')
-      lastScan = { at: Date.now(), items: r.items, full: r.full_access }; setScan(lastScan)
-    } catch (x) { setErr(String(x)) } finally { setBusy(false) }
-  }
-  const used = disk && disk.total ? (disk.total - disk.free) / disk.total : 0
-  const groups = ['AI tools', 'Developer caches', 'Biggest folders']
-  const sum = (g: string) => (scan?.items ?? []).filter((i) => i.group === g).reduce((a, r) => a + r.bytes, 0)
-  const cleanable = (scan?.items ?? []).filter((i) => i.trash && i.risk === 'safe')
-  const biggest = Math.max(1, ...(scan?.items ?? []).map((i) => i.bytes))
-  const seg = (bytes: number) => disk && disk.total ? `${(bytes / disk.total) * 100}%` : '0%'
-  const other = disk ? Math.max(0, disk.total - disk.free - sum('AI tools') - sum('Developer caches')) : 0
-  return (
-    <div class="page">
-      {disk && (
-        <section class="st-hero">
-          <div class="st-hero-top">
-            <div><div class="st-free num">{gbText(disk.free)} <span>free</span></div>
-              <div class="hint" style={{ margin: 0 }}>of {gbText(disk.total)} · {Math.round(used * 100)}% used</div></div>
-            <button class="btn primary" disabled={busy} onClick={run}>{busy ? 'Scanning…' : scan ? 'Scan again' : 'Scan this computer'}</button>
-          </div>
-          <div class="st-bar" aria-hidden="true">
-            {scan && <><i style={{ width: seg(sum('AI tools')), background: GROUP_LOOK['AI tools'][0] }} /><i style={{ width: seg(sum('Developer caches')), background: GROUP_LOOK['Developer caches'][0] }} /></>}
-            <i style={{ width: seg(scan ? other : disk.total - disk.free), background: used >= 0.9 ? '#ff453a' : used >= 0.8 ? '#ff9f0a' : 'var(--muted)', opacity: 0.55 }} />
-          </div>
-          {scan && <div class="st-legend">
-            <span><i style={{ background: GROUP_LOOK['AI tools'][0] }} />AI tools {gbText(sum('AI tools'))}</span>
-            <span><i style={{ background: GROUP_LOOK['Developer caches'][0] }} />Developer caches {gbText(sum('Developer caches'))}</span>
-            <span><i style={{ background: 'var(--muted)' }} />Everything else</span>
-          </div>}
-          {busy && <div class="hint" style={{ margin: '8px 0 0' }}>Up to a minute on a full disk.</div>}
-          {!scan && !busy && <div class="hint" style={{ margin: '8px 0 0' }}>Finds what AI models, developer caches and big folders take up, and what's safe to clean.</div>}
-        </section>
-      )}
-      {scan && !scan.full && (
-        <div class="st-access">
-          <div><b>Scan everything, with no pop-ups</b><div class="hint" style={{ margin: 0 }}>Without Full Disk Access, DeviceTally skips folders macOS would ask about (Desktop, Documents, Downloads, other apps' data). Allow it once in System Settings, then scan again.</div></div>
-          <button class="btn" onClick={() => invoke('open_full_disk_access')}>Open Full Disk Access</button>
-        </div>
-      )}
-      {err && <p class="err" role="alert">{err}</p>}
-      {moved && <div class="banner" role="status"><span>✓ "{moved}" is in the Bin. Empty the Bin to free the space (or put it back from there).</span><button class="btn" onClick={() => setMoved('')}>OK</button></div>}
-      {scan && cleanable.length > 0 && (
-        <div class="st-clean"><span class="st-clean-n num">{gbText(cleanable.reduce((a, r) => a + r.bytes, 0))}</span>
-          <span>safe to clean in {cleanable.length} {cleanable.length === 1 ? 'cache' : 'caches'}: they rebuild themselves when needed. Look for <span class="risk safe">Safe</span> below.</span></div>
-      )}
-      {scan && groups.map((g) => {
-        const rows = scan.items.filter((i) => i.group === g)
-        if (!rows.length) return null
-        const [col, glyph] = GROUP_LOOK[g]
-        return (
-          <section class="section" key={g}>
-            <h2 class="st-h"><span class="st-glyph" style={{ background: col }}>{glyph}</span>{g}<span class="st-h-size num">{gbText(rows.reduce((a, r) => a + r.bytes, 0))}</span></h2>
-            {g === 'Biggest folders' && <p class="hint" style={{ margin: '-4px 0 8px' }}>Folders over 1 GB; they can include the items above.</p>}
-            <div class="st-list">
-              {rows.map((r) => (
-                <Fragment key={r.path}><div class="st-row">
-                  <div class="st-main">
-                    <div class="st-name"><b>{r.name}</b>{r.risk && <span class={`risk ${r.risk}`} title={RISK[r.risk][1]}>{RISK[r.risk][0]}</span>}</div>
-                    {r.about && <div class="hint" style={{ margin: 0 }}>{r.about}</div>}
-                    <button class="path" title="Copy the path" onClick={() => navigator.clipboard.writeText(r.path).then(() => setCopied(r.path))}>{r.path}{copied === r.path ? '  ✓ copied' : ''}</button>
-                  </div>
-                  <div class="st-size"><b class="num">{gbText(r.bytes)}</b><div class="st-mini"><i style={{ width: `${(r.bytes / biggest) * 100}%`, background: col }} /></div></div>
-                  <span class="storage-actions">
-                    <button class="btn" onClick={() => invoke('reveal_path', { path: r.path })}>{IS_MAC ? 'Show in Finder' : 'Show in folder'}</button>
-                    {r.trash && <button class="btn" onClick={() => setTrashing(r.path)}>Move to Bin</button>}
-                  </span>
-                </div>
-                {trashing === r.path && <TrashConfirm item={r} cancel={() => setTrashing('')} done={() => {
-                  setTrashing(''); setMoved(r.name)
-                  if (scan) { lastScan = { ...scan, items: scan.items.filter((x) => x.path !== r.path) }; setScan(lastScan) }
-                }} />}
-                </Fragment>
-              ))}
-            </div>
-          </section>
-        )
-      })}
-      {scan && <p class="hint">Move to Bin is offered for caches only, never for your documents, app data or the Claude Code transcripts DeviceTally reads. Things go to the Bin first, so you can put them back. "Safe" items rebuild themselves; check "Risky" ones carefully.</p>}
-    </div>
   )
 }
 
