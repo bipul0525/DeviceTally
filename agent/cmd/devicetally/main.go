@@ -41,6 +41,8 @@ const usage = `devicetally: Claude Code usage tracking for your own DeviceTally 
   devicetally pause | resume              Stop / restart tracking on this device
   devicetally local                       Use DeviceTally on this computer only (no server)
   devicetally usage [days]                This computer's usage as JSON (local mode)
+  devicetally storage [--json]            What takes space: AI tools, developer caches, biggest folders
+  devicetally storage trash <path>        Move one listed cache to the Trash
   devicetally update [--rollback]         Install the latest release (checksum-verified), or undo the last update
   devicetally uninstall                   Remove the hooks and this device's local data
   devicetally version
@@ -69,6 +71,8 @@ func main() {
 		err = localTools()
 	case "usage":
 		err = usageCmd(os.Args[2:])
+	case "storage":
+		err = storageCmd(os.Args[2:])
 	case "status":
 		err = status()
 	case "pause", "resume":

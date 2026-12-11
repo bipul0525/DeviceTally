@@ -298,6 +298,8 @@ Then, in the app: **Sign in as admin** â†’ tick **First time on this server** â†
 devicetally status            connection, last sync, other tools
 devicetally sync              upload now
 devicetally pause | resume    stop / restart tracking on this computer
+devicetally storage           what takes space (AI tools, developer caches, biggest folders) and how much can be freed
+devicetally storage trash <path>  move one listed cache to the Trash (Recycle Bin on Windows)
 devicetally update            install the latest tracker (checksum-verified)
 devicetally update --rollback undo the last update
 devicetally uninstall         remove the hooks (restoring Claude's settings) and local data

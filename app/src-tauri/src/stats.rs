@@ -136,7 +136,7 @@ impl Sampler {
             cpu: self.sys.global_cpu_usage(),
             mem_used: self.sys.used_memory(),
             mem_total: self.sys.total_memory(),
-            disk_free: root.map(|d| d.available_space()).unwrap_or(0),
+            disk_free: free_as_finder_counts().or(root.map(|d| d.available_space())).unwrap_or(0),
             disk_total: root.map(|d| d.total_space()).unwrap_or(0),
             net_down: down as f64 / secs,
             net_up: up as f64 / secs,
@@ -192,6 +192,35 @@ pub fn bytes(b: u64) -> String {
     if b >= 1e12 { format!("{:.1}T", b / 1e12) } else if b >= 1e9 { format!("{}G", (b / 1e9).round() as u64) } else { format!("{}M", (b / 1e6).round() as u64) }
 }
 
+/// Free space as Finder and System Settings count it on macOS: it includes space macOS frees by
+/// itself when needed (purgeable: caches, local Time Machine snapshots). The plain figure left that
+/// out (18.8 GB free where Finder said 26.7 GB), so "Disk 90% full" could come too early. Asked at
+/// most every 30 s. None elsewhere (the plain figure is right there).
+fn free_as_finder_counts() -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_foundation::{NSNumber, NSString, NSURL, NSURLVolumeAvailableCapacityForImportantUsageKey};
+        use std::sync::Mutex;
+        static LAST: Mutex<Option<(Instant, u64)>> = Mutex::new(None);
+        let mut last = LAST.lock().unwrap();
+        if let Some((at, b)) = *last {
+            if at.elapsed().as_secs() < 30 {
+                return Some(b);
+            }
+        }
+        let url = NSURL::fileURLWithPath(&NSString::from_str("/"));
+        let mut value = None;
+        // SAFETY: a plain resource-value read; the key is a static from Foundation.
+        unsafe { url.getResourceValue_forKey_error(&mut value, NSURLVolumeAvailableCapacityForImportantUsageKey) }.ok()?;
+        let b = value?.downcast::<NSNumber>().ok()?.longLongValue();
+        let b = u64::try_from(b).ok().filter(|b| *b > 0)?;
+        *last = Some((Instant::now(), b));
+        Some(b)
+    }
+    #[cfg(not(target_os = "macos"))]
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -214,5 +243,13 @@ mod tests {
         assert!(x.cpu >= 0.0 && x.cpu <= 100.0 + 1e-3);
         assert!(x.disk_total > 0, "system disk found");
     }
-}
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn free_space_counts_what_macos_frees_itself() {
+        let finder = super::free_as_finder_counts().expect("macOS reports it");
+        let disks = sysinfo::Disks::new_with_refreshed_list();
+        let plain = disks.iter().find(|d| d.mount_point() == std::path::Path::new("/")).map(|d| d.available_space()).unwrap();
+        assert!(finder + (1 << 30) >= plain, "Finder's figure {finder} includes purgeable space, not less than {plain}");
+    }
+}

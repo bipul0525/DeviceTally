@@ -338,16 +338,11 @@ fn device_alerts(devices: &Value, now: i64) -> Vec<(String, String, String)> {
     out
 }
 
-/// Storage on this computer (read-only), for the Storage tab.
+/// Storage on this computer (read-only), for the Storage tab: the bundled tracker scans (the same
+/// scan as `devicetally storage`, on macOS, Linux and Windows).
 #[tauri::command]
 async fn storage_scan() -> Result<Value, String> {
-    let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
-    tokio::task::spawn_blocking(move || {
-        let full = storage::full_access(&home);
-        serde_json::json!({ "full_access": full, "items": storage::scan(&home, full) })
-    })
-    .await
-    .map_err(|e| e.to_string())
+    run_tracker(vec!["storage".into(), "--json".into()]).await
 }
 
 /// Opens Privacy & Security → Full Disk Access, where DeviceTally can be turned on once.
@@ -360,27 +355,21 @@ async fn open_full_disk_access(app: AppHandle) -> Result<(), String> {
     app.opener().open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles", None::<&str>).map_err(|e| e.to_string())
 }
 
-/// Moves a cache folder to the Bin (recoverable until the Bin is emptied). Only what
-/// storage::may_trash allows; the UI asks for confirmation first.
+/// Moves a cache folder to the Bin (recoverable until the Bin is emptied): the tracker checks it's
+/// one DeviceTally may move. On macOS the app then moves it with macOS's own call, so Finder's Put
+/// Back works; elsewhere the tracker moves it (Recycle Bin on Windows, the desktop's Trash on Linux).
+/// The UI asks first.
 #[tauri::command]
 async fn trash_path(path: String) -> Result<(), String> {
-    let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
-    let p = PathBuf::from(&path);
-    if !storage::may_trash(&home, &p) || !p.exists() {
-        return Err("This folder can't be moved to the Bin from DeviceTally. Use Show in Finder.".into());
-    }
     #[cfg(target_os = "macos")]
     {
+        run_tracker(vec!["storage".into(), "trash".into(), "--check".into(), "--json".into(), path.clone()]).await?;
         use objc2_foundation::{NSFileManager, NSString, NSURL};
         let url = NSURL::fileURLWithPath(&NSString::from_str(&path));
         NSFileManager::defaultManager().trashItemAtURL_resultingItemURL_error(&url, None).map_err(|e| e.localizedDescription().to_string())
     }
     #[cfg(not(target_os = "macos"))]
-    {
-        // Linux: the desktop's Trash (gio, part of GLib on GNOME, KDE, XFCE…), so it can be restored.
-        let ok = std::process::Command::new("gio").args(["trash", "--"]).arg(&p).status().map(|s| s.success()).unwrap_or(false);
-        if ok { Ok(()) } else { Err("Couldn't move it to the Trash here. Use Show in Finder and delete it from your file manager.".into()) }
-    }
+    run_tracker(vec!["storage".into(), "trash".into(), "--json".into(), path]).await.map(|_| ())
 }
 
 /// Shows a file or folder in Finder (Explorer on Windows). Only paths inside the home folder.
@@ -1121,7 +1110,14 @@ async fn run_tracker(args: Vec<String>) -> Result<Value, String> {
     .map_err(|e| e.to_string())?
     .map_err(|e| e.to_string())?;
     if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        // "devicetally: needs an administrator…" reads as "Needs an administrator…" in the app.
+        let msg = String::from_utf8_lossy(&out.stderr);
+        let msg = msg.trim().trim_start_matches("devicetally: ");
+        if msg.is_empty() {
+            return Err(format!("DeviceTally's tracker stopped without saying why ({}).", out.status));
+        }
+        let mut c = msg.chars();
+        return Err(c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default());
     }
     serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())
 }

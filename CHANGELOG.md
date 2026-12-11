@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8.0
+
+- **Storage works on Windows:** the tab found nothing there (it measured folders with a Mac/Linux command) and moving to the Bin failed. It now finds AI tools' data, developer caches and the biggest folders in each system's own places (AppData on Windows), and moves to the Recycle Bin. On Linux, the Trash records where things came from, so your file manager can restore them.
+- **Storage from the terminal:** `devicetally storage` lists what takes space and how much can be freed safely; `devicetally storage trash <path>` moves one listed cache to the Trash. The app's Storage tab uses the same scan.
+- **Storage scans are about twice as fast.**
+- **Free space matches Finder on Mac:** it now counts space macOS frees by itself when needed, so the Disk item and the "Disk 90% full" alert no longer come too early (one Mac showed 18.8 GB free where Finder said 26.7 GB).
+- Also listed: iOS Simulator caches, Logs and NuGet packages.
+
 ## 1.7.1
 
 - **Fixed: Agent status stuck on "working" after you stop Claude Code.** Stopping a turn (Esc, the stop button, or declining a permission in the VS Code extension) runs no hook, so the ring kept turning for up to 3 hours. DeviceTally now sees the stop in the session's transcript, and closing a session mid-task clears it too.
