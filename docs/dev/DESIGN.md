@@ -136,3 +136,42 @@ All files live in the tracker's state folder (`~/.devicetally`, `%LOCALAPPDATA%\
 - `GET /api/v1/audit` (device key): this computer's own entries, for About me. `GET /api/audit?device=ID` (owner): entries with `verified` and `broken_at`.
 - `POST /api/v1/requests` (device key) `{"action", "minutes", "reason"}` → `{"id"}`; `GET /api/v1/requests/:id` → `{"status": "pending|approved|denied|expired", "token"}`. `GET /api/requests` and `POST /api/requests/:id {"approve": bool}` (owner). A token is `base64url(JSON {id, device, action, minutes, exp}) + "." + base64url(Ed25519 signature)`, made with the server's key; `GET /api/v1/config` returns `server_pubkey`, pinned by the tracker at first sight.
 - **Silence is an alert:** a 15-minute cron marks a device *silent* when neither the tracker nor the app checked in for `checkin_alert_minutes` (global setting, default 60), with the reason when known (`server_blocked`, `paused`, hooks removed), and sends one admin alert per episode to the admin channels in the global settings (`admin_channels`: the same shapes as `channels.json`: Telegram, ntfy, Slack, Discord, webhook). `GET /api/devices` adds `silent_since` and `checkins` (24 hourly booleans for the strip).
+
+## DeviceTally 2.1 (11 Dec 2026)
+
+The owner reviewed 2.0: "the UI is not up to the mark"; open as a full page in its own desktop space; infographics everywhere, not only Storage; muted, tinted colours "more macOS like" instead of saturated ones; a new logo; done and idle in the menu bar "are not correctly representing" (the working animations are good); the Alerts screen looked broken; show what agents are doing and loading (MD files, skills). The owner asked for research first and then the whole thing built and published without further approval. Research and sources: `docs/dev/RESEARCH-2.1.md`. This section replaces the 2.0 palette and the screens list where they differ.
+
+### Look
+
+- **Surfaces:** window `#F5F5F7` / dark `#1C1C1E`; cards `#FFFFFF` / `#2C2C2E` with a 1 px hairline (`rgb(0 0 0 / .09)`, dark `rgb(255 255 255 / .10)`), no shadow, never nested; radius 12 for cards, 7 for controls, 3 for bar ends. Page padding 24, card padding 16, gaps 12 to 16.
+- **Sidebar:** the system's own material on macOS (the window is transparent there), Mica on Windows, a solid tint on Linux; window buttons over it; one icon column in one colour; dimmer than the content.
+- **Type:** system font, 13 px base; 26 for the one focal number of a screen, 20 for card numbers, 11 for labels; weights 400, 500, 600; tabular numerals. No all-caps, no emoji, no gradients in the content.
+- **Colour:** neutrals plus the system accent for the one primary action. Data colours are muted and each means one thing everywhere: working / primary series blue `#4072C5` (dark `#4F8BD6`), waiting for you amber `#BE811B` (`#B98618`), done green `#29A077` (`#3AAC83`), a second series violet `#683987` (`#9A7FD1`), problems red `#A03F40` (`#C34F51`), everything else grey. Text is always ink; a dot or shape beside it carries the colour. Status chips: the role colour at 12% (dark 18%) with ink text.
+- **Charts:** every card opens with its takeaway as a short headline (a number and a few words), then the chart. Small charts bare; large ones at most four hairline gridlines. One colour per chart unless the series are the point; 2 px gaps between stacked segments; hover gives exact values.
+
+### Window
+
+Opens as a full page: full screen in its own Space on macOS, maximized on Windows and Linux; leaving full screen is remembered. While it is open DeviceTally has a Dock icon (macOS gives full-screen Spaces only to regular apps).
+
+Sidebar: Agents, Your week, Usage, Sessions, Context, Alerts, System, Storage, Devices (admin); at the foot Menu bar, About me, Settings. Every screen leads with an infographic:
+
+- **Agents:** four numbers; a card per running agent with what it is doing now (the tool and its target), tool mix as one segmented bar, files changed, context use as a meter, subagents, skills used; today's lanes; finished tasks folded.
+- **Your week, Usage, Storage:** as in 2.0 and 1.10, in the new look; Usage's daily chart uses one muted colour per computer.
+- **Sessions:** sessions per day as bars above the list; each row has a bar for its share of tokens.
+- **Context** (new): "Before you type, about N tokens": one stacked bar by kind (memory files, rules, skill and subagent listings), then per scope (You, each recent project) the memory files as bars by size, skills, subagents, commands, MCP servers and hooks. Shown on this computer only.
+- **Alerts:** a 24-hour bar with quiet hours shaded and this week's alerts by kind; the project grid as one row of toggles per event, opened per project; channels as rows with a state dot and Test.
+- **System** (new in the window): CPU, memory, disk and battery as rings, network as a mirrored area chart, the last minutes as sparklines, top processes as bars.
+- **Devices:** a card per computer: check-in strip, disk ring, 30-day share bar, state chip.
+- **About me, Settings:** what is recorded as a two-column picture (recorded / never); modules with DeviceTally's own live memory and CPU.
+
+### Menu bar agent status
+
+- **Idle:** the DeviceTally mark (the tally gate), template-tinted. The hollow ring is gone: it read as "loading" or "empty".
+- **Working:** the animations stay (ring, pulse, dots) and are on by default again. They are played by Core Animation in the system's render server (a layer over the item with the frames as a discrete keyframe animation), so they cost no CPU in DeviceTally and no redraw timers; Reduce Motion gives a still frame.
+- **Needs you:** a filled disc with a knocked-out `!`, with the count beside it when more than one.
+- **Done, not yet looked at:** a bold check mark (default), or a check in a filled disc, or a check in a ring. Burst, dot and spark are removed (the sparkle family is Claude's own *working* glyph) and become the check. Once the popover is opened, done goes back to idle.
+- A turn that ends while background subagents still run stays "working".
+
+### Logo
+
+A tally gate: four upright pills and one slash, the slash in the accent blue, with a small gap where the slash crosses the bars. Light plate (`#FBFBFC` to `#E9EAEE`), graphite bars `#26282D`, slash `#4072C5`; 1024 canvas, 824 body, radius 185. The same gate, black and clear, is the menu-bar mark and the idle state. No word "Tally" set alone beside it.
