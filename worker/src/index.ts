@@ -8,6 +8,8 @@ import { ingest } from './ingest'
 import { appScript, download, installScript, latestTag, releaseAvailable, tokscaleDownload } from './install'
 import { TOOLS, toolsIngest } from './tools'
 import { nightly } from './nightly'
+import { checkin, watch } from './alerts'
+import { deviceTrust, ownerTrust, serverPublicKey } from './trust'
 import { AGENT_MIN_SUPPORTED, SERVER_VERSION } from './version'
 
 const ENROLL_TTL_MS = 15 * 60_000
@@ -96,7 +98,7 @@ agent.use(async (c, next) => {
   if (v && older(v, AGENT_MIN_SUPPORTED)) return c.json({ error: 'update_required', min_supported: AGENT_MIN_SUPPORTED }, 426)
   await next()
 })
-agent.get('/config', async (c) => {
+agent.get('/config', checkin, async (c) => {
   const db = c.env.DB
   await db.prepare('UPDATE devices SET last_seen = ?, agent_version = coalesce(?, agent_version) WHERE id = ?')
     .bind(Date.now(), c.req.header('x-devicetally-agent') ?? null, c.get('deviceId')).run()
@@ -113,6 +115,7 @@ agent.get('/config', async (c) => {
     // Agents update from this server's /dl/ (edge-cached), not from GitHub directly.
     agent_latest: c.env.RELEASE_REPO ? (await latestTag(c.env.RELEASE_REPO))?.replace(/^v/, '') ?? null : null,
     agent_min_supported: AGENT_MIN_SUPPORTED,
+    server_pubkey: await serverPublicKey(db),
   })
 })
 // A joined computer can't disconnect itself (that would defeat tracking); it asks, and the admin decides.
@@ -126,8 +129,8 @@ agent.delete('/disconnect-request', async (c) => {
   await c.env.DB.prepare('UPDATE devices SET disconnect_requested_at = NULL WHERE id = ?').bind(c.get('deviceId')).run()
   return c.json({ ok: true })
 })
-agent.post('/health', reportHealth)
-agent.post('/ingest', ingest)
+agent.post('/health', checkin, reportHealth)
+agent.post('/ingest', checkin, ingest)
 agent.post('/tools', toolsIngest)
 // The tray app on a connected machine: that device's own usage only, with its device key (no admin login).
 // The app's main window on a connected machine: that device only, and no prompt text anywhere.
@@ -135,6 +138,7 @@ agent.get('/overview', (c) => overview(c as never))
 agent.get('/sessions', (c) => sessions(c as never))
 agent.get('/sessions/:id', (c) => sessionDetail(c as never))
 agent.get('/summary', async (c) => c.json(await summarize(c.env.DB, c.req.query('range'), c.get('deviceId'))))
+agent.route('/', deviceTrust)
 app.route('/api/v1', agent)
 
 // --- Dashboard API (owner session) ---
@@ -160,9 +164,23 @@ owner.post('/devices/enroll', async (c) => {
   return c.json({ code, expires_at })
 })
 owner.get('/devices', async (c) => {
-  const rows = (await c.env.DB.prepare('SELECT id, name, os, arch, agent_version, created_at, last_seen, revoked_at, disconnect_requested_at, health, health_at FROM devices ORDER BY created_at').all()).results as Record<string, unknown>[]
-  const trends = await diskTrends(c.env.DB)
-  return c.json(rows.map((r) => ({ ...r, health: r.health ? JSON.parse(r.health as string) : null, disk_full_in_days: trends.get(r.id as string) ?? null })))
+  const db = c.env.DB
+  const hour = Math.floor(Date.now() / 3600_000)
+  const [devices, hours] = await db.batch([
+    db.prepare('SELECT id, name, os, arch, agent_version, created_at, last_seen, revoked_at, disconnect_requested_at, health, health_at, silent_since, silent_alerted_at FROM devices ORDER BY created_at'),
+    db.prepare('SELECT device_id, hour FROM checkins WHERE hour > ?').bind(hour - 24),
+  ])
+  const seen = new Set((hours.results as { device_id: string; hour: number }[]).map((h) => `${h.device_id}:${h.hour}`))
+  const trends = await diskTrends(db)
+  return c.json((devices.results as Record<string, unknown>[]).map(({ silent_alerted_at, ...r }) => ({
+    ...r,
+    health: r.health ? JSON.parse(r.health as string) : null,
+    disk_full_in_days: trends.get(r.id as string) ?? null,
+    // silent_since counts only while the episode is open (a check-in ends it, see alerts.ts).
+    silent_since: silent_alerted_at ? r.silent_since : null,
+    // The last 24 hours, oldest first: did the computer check in during each one?
+    checkins: Array.from({ length: 24 }, (_, i) => seen.has(`${r.id}:${hour - 23 + i}`)),
+  })))
 })
 owner.patch('/devices/:id', async (c) => {
   const { name, revoked, decline_disconnect } = await c.req.json<{ name?: string; revoked?: boolean; decline_disconnect?: boolean }>()
@@ -191,10 +209,12 @@ owner.put('/settings/:scope/:scopeId?', async (c) => {
     .bind(scope, c.req.param('scopeId') ?? '', JSON.stringify(body)).run()
   return c.json({ ok: true })
 })
+owner.route('/', ownerTrust)
 owner.route('/', dashboard)
 app.route('/api', owner)
 
 export default {
   fetch: app.fetch,
-  scheduled: (_e: ScheduledController, env: Env['Bindings'], ctx: ExecutionContext) => ctx.waitUntil(nightly(env.DB)),
+  // Every 15 minutes: silent computers; once a night (17 3 * * *): upkeep.
+  scheduled: (e: ScheduledController, env: Env['Bindings'], ctx: ExecutionContext) => ctx.waitUntil(e.cron === '*/15 * * * *' ? watch(env.DB) : nightly(env.DB)),
 } satisfies ExportedHandler<Env['Bindings']>

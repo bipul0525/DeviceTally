@@ -11,6 +11,7 @@ export async function nightly(db: D1Database, now = Date.now()) {
     db.prepare('DELETE FROM auth_sessions WHERE expires_at < ?').bind(now),
     db.prepare('DELETE FROM enroll_codes WHERE expires_at < ?').bind(now - DAY_MS),
     db.prepare('DELETE FROM rate_limits WHERE window_start < ?').bind(now - DAY_MS),
+    db.prepare('DELETE FROM checkins WHERE hour < ?').bind(Math.floor((now - 7 * DAY_MS) / 3600_000)),
   ]
   if (keepPromptDays) stmts.push(db.prepare('DELETE FROM prompts WHERE ts < ?').bind(now - keepPromptDays * DAY_MS))
   await db.batch(stmts)

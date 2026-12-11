@@ -8,6 +8,6 @@
   ],
   // GitHub "owner/repo" whose releases agents install and update from.
   "vars": { "RELEASE_REPO": "bipul0525/devicetally" },
-  "triggers": { "crons": ["17 3 * * *"] },
+  "triggers": { "crons": ["17 3 * * *", "*/15 * * * *"] },
   "observability": { "enabled": true }
 }

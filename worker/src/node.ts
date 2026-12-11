@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import worker from './index'
 import { randomToken } from './crypto'
 import { nightly } from './nightly'
+import { watch } from './alerts'
 import { SqliteD1 } from './sqlite'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -53,3 +54,5 @@ function scheduleNightly() {
   setTimeout(() => nightly(env.DB).catch((e) => console.error(e)).finally(scheduleNightly), next.getTime() - Date.now())
 }
 scheduleNightly()
+// Silent computers every 15 minutes, like the Worker's other cron.
+setInterval(() => watch(env.DB).catch((e) => console.error(e)), 15 * 60_000)
