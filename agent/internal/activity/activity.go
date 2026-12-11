@@ -20,7 +20,11 @@ type Hook struct {
 	Kind       string `json:"notification_type"` // Notification: permission_prompt, idle_prompt, … ("" before Claude Code 2.1)
 	Prompt     string `json:"prompt"`
 	Transcript string `json:"transcript_path"`
-	Tool       string `json:"-"` // "" = Claude Code
+	// Stop: what still runs in the background when the turn ends (type: shell, subagent, monitor, …).
+	Background []struct {
+		Type string `json:"type"`
+	} `json:"background_tasks"`
+	Tool string `json:"-"` // "" = Claude Code
 }
 
 // Status is one session's file: <dir>/<session>.json.
@@ -55,10 +59,21 @@ func Record(dir string, h Hook, now int64) {
 	switch h.Event {
 	case "UserPromptSubmit":
 		next.State = "working"
-		next.Started = now
-		next.Prompt = short(h.Prompt)
+		// Claude Code also runs this hook for messages it generates (a subagent reporting back, a
+		// background task's notification): the task goes on, with the prompt and start it had.
+		if text, typed := Typed(h.Prompt); typed || strings.TrimSpace(h.Prompt) == "" || prev.Started == 0 {
+			next.Started = now
+			next.Prompt = short(text, 80)
+		}
 	case "Stop":
 		next.State = "done"
+		// The turn ended, but agents it started still run and will wake it when they report back:
+		// not done yet. A background shell or monitor (a dev server) may never end, so it doesn't count.
+		for _, t := range h.Background {
+			if t.Type == "subagent" || t.Type == "workflow" || t.Type == "teammate" {
+				next.State = "working"
+			}
+		}
 	case "PermissionRequest":
 		// Runs for every permission prompt, also in the VS Code extension (which sends no Notification).
 		next.State = "waiting"
@@ -83,7 +98,8 @@ func Record(dir string, h Hook, now int64) {
 	}
 	next.Since = now
 	next.Tool = h.Tool
-	if h.Cwd != "" {
+	// The project is where the session started: a later `cd` into a subfolder isn't another project.
+	if h.Cwd != "" && prev.Project == "" {
 		next.Project = filepath.Base(h.Cwd)
 	}
 	if h.Transcript != "" {
@@ -97,11 +113,11 @@ func Record(dir string, h Hook, now int64) {
 	}
 }
 
-// short is the prompt's first line-ish: whitespace collapsed, at most 80 characters.
-func short(p string) string {
-	r := []rune(strings.Join(strings.Fields(p), " "))
-	if len(r) > 80 {
-		return strings.TrimSpace(string(r[:79])) + "…"
+// short is s on one line (whitespace collapsed), cut to n characters with "…".
+func short(s string, n int) string {
+	r := []rune(strings.Join(strings.Fields(s), " "))
+	if len(r) > n {
+		return strings.TrimSpace(string(r[:n-1])) + "…"
 	}
 	return string(r)
 }

@@ -42,7 +42,7 @@ func TestAgentsShowsWhatMattersMostUrgentFirst(t *testing.T) {
 	if len(list) != 3 {
 		t.Fatalf("a working session over 3 h old and a day-old one are left out: %d", len(list))
 	}
-	lines := agentLines(list, now, 5)
+	lines := agentLines(list, now, 5, false)
 	if !strings.Contains(lines[0], "needs you") || !strings.Contains(lines[1], "working") || !strings.Contains(lines[2], "done") {
 		t.Fatalf("waiting, then working, then done:\n%s", strings.Join(lines, "\n"))
 	}
@@ -104,15 +104,54 @@ func TestCleanAsksFirstAndMovesOnlySafeCaches(t *testing.T) {
 	}
 }
 
-func TestPromptKeepsThePersonsOwnWords(t *testing.T) {
-	for in, want := range map[string]string{
-		"<ide_opened_file>The user opened a.go</ide_opened_file> fix the test": " fix the test",
-		`<agent-message from="a1"> [Subagent hand-back] The text…`:             "",
-		"make Map<string, Item> sorted":                                        "make Map<string, Item> sorted",
-		"why is a<b && c>d false":                                              "why is a<b && c>d false",
+// context and agents --detail read this computer only; with nothing there they still answer.
+func TestContextAndAgentDetail(t *testing.T) {
+	home := t.TempDir()
+	for k, v := range map[string]string{"HOME": home, "USERPROFILE": home, "DEVICETALLY_HOME": filepath.Join(home, ".devicetally"), "CLAUDE_CONFIG_DIR": "", "CODEX_HOME": ""} {
+		t.Setenv(k, v)
+	}
+	out, err := capture(t, func() error { return contextCmd([]string{"--json"}) })
+	if err != nil || !strings.HasPrefix(out, `{"scopes":[{"scope":"user","name":"You (every project)"`) || !strings.Contains(out, `"codex":{"dir":"","memory":[],"mcp":[],"prompts":[],"skills":[]}`) {
+		t.Fatalf("empty home: %v %s", err, out)
+	}
+	// A session whose transcript is the fixture, in a project with a CLAUDE.md and a skill.
+	project := filepath.Join(home, "work", "repo")
+	fixture, err := os.ReadFile("../../../fixtures/transcripts/detail.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cwd, _ := json.Marshal(project)
+	transcript := filepath.Join(home, ".claude", "projects", "-work-repo", "s-detail.jsonl")
+	status, _ := json.Marshal(activity.Status{State: "done", Since: time.Now().UnixMilli(), Project: "repo", Prompt: "add the context command", Transcript: transcript})
+	for path, content := range map[string]string{
+		transcript: strings.ReplaceAll(string(fixture), `"/home/dev/work/repo"`, string(cwd)),
+		filepath.Join(home, ".devicetally", "activity", "s-detail.json"):   string(status),
+		filepath.Join(home, ".devicetally", "activity", "codex-1.json"):    `{"state":"done","since":1,"tool":"codex"}`,
+		filepath.Join(project, "CLAUDE.md"):                                strings.Repeat("x", 4000),
+		filepath.Join(project, ".claude", "skills", "release", "SKILL.md"): "---\nname: release\ndescription: Cut a release\n---\n",
 	} {
-		if got := withoutMarkup(in); got != want {
-			t.Errorf("%q: got %q, want %q", in, got, want)
+		os.MkdirAll(filepath.Dir(path), 0o700)
+		os.WriteFile(path, []byte(content), 0o600)
+	}
+	out, err = capture(t, func() error { return agentsCmd([]string{"--detail", "--json"}) })
+	var sessions []struct {
+		ID     string
+		Detail *activity.Detail
+	}
+	if err != nil || json.Unmarshal([]byte(out), &sessions) != nil || len(sessions) != 1 || sessions[0].ID != "s-detail" || sessions[0].Detail == nil || sessions[0].Detail.ToolCalls != 15 {
+		t.Fatalf("agents --detail --json: %v %s", err, out)
+	}
+	out, _ = capture(t, func() error { return agentsCmd([]string{"--detail"}) })
+	if want := "Bash 2 · Edit 2 · TodoWrite 2 · 4 files · skills: dataviz · 2 subagents · MCP: github · todo 2/3 · context about 43.0K"; !strings.Contains(out, want) {
+		t.Fatalf("agents --detail:\n%s\nwant a line: %s", out, want)
+	}
+	if out, _ = capture(t, func() error { return agentsCmd([]string{"--json"}) }); strings.Contains(out, `"detail":`) {
+		t.Fatalf("no detail unless asked: %s", out)
+	}
+	out, err = capture(t, func() error { return contextCmd(nil) })
+	for _, want := range []string{"You (every project)", "repo  about 1.0K tokens in every session", "CLAUDE.md", "about 1.0K tokens", "release", "Cut a release"} {
+		if err != nil || !strings.Contains(out, want) {
+			t.Fatalf("context: %v, no %q in:\n%s", err, want, out)
 		}
 	}
 }

@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -104,7 +103,7 @@ func overview(args []string) error {
 	fmt.Printf("%s %s\n\n", bold("DeviceTally"), dim("· "+host))
 	fmt.Printf("  %s  %s tokens\n", pad("Today", 9), tokens(today))
 	fmt.Printf("  %s  %s tokens  %s\n", pad("7 days", 9), tokens(totalTokens(week)), paint("38;5;33", spark(dailyTokens(week))))
-	lines := agentLines(recent(sessions, time.Now()), time.Now(), 5)
+	lines := agentLines(recent(sessions, time.Now()), time.Now(), 5, false)
 	if len(lines) == 0 {
 		lines = []string{dim("none working")}
 	}
@@ -162,8 +161,9 @@ func recent(list []activity.Session, now time.Time) []activity.Session {
 	return out
 }
 
-// agentLines: one line per session, most urgent first, at most max.
-func agentLines(list []activity.Session, now time.Time, max int) []string {
+// agentLines: one line per session, most urgent first, at most max; with detail, a second line
+// under each Claude Code session saying what it did in its current task.
+func agentLines(list []activity.Session, now time.Time, max int, detail bool) []string {
 	rank := map[string]int{"waiting": 0, "working": 1, "done": 2}
 	ordered := append([]activity.Session(nil), list...)
 	for i := 1; i < len(ordered); i++ { // stable: newest first within a state
@@ -196,33 +196,59 @@ func agentLines(list []activity.Session, now time.Time, max int) []string {
 		}
 		prompt := ""
 		if s.Prompt != "" {
-			if p := short(withoutMarkup(s.Prompt), 44); p != "" {
-				prompt = "  " + dim("“"+p+"”")
+			if p, _ := activity.Typed(s.Prompt); p != "" { // older files hold markup and generated messages
+				prompt = "  " + dim("“"+short(p, 44)+"”")
 			}
 		}
 		out = append(out, fmt.Sprintf("%s  %s  %s%s", mark, pad(place(s), width), when, prompt))
+		if detail && s.Transcript != "" {
+			if l := detailLine(activity.ReadDetail(s.Transcript)); l != "" {
+				out = append(out, "             "+dim(l))
+			}
+		}
 	}
 	return out
 }
 
-// leadingTag is editor or agent markup opening a prompt: <ide_opened_file>, <agent-message from="…">.
-var leadingTag = regexp.MustCompile(`^\s*<([A-Za-z][\w-]*)[^>]*>`)
-
-// withoutMarkup drops the markup elements a prompt starts with (and what's inside them), keeping the
-// person's own words; angle brackets later on ("Map<string, Item>") stay.
-func withoutMarkup(p string) string {
-	for {
-		m := leadingTag.FindStringSubmatchIndex(p)
-		if m == nil {
-			return p
+// detailLine is a task in one line: "Bash 41 · Edit 12 · Read 9 · 3 files · skills: dataviz · 2 subagents · todo 3/6".
+func detailLine(d *activity.Detail) string {
+	var parts []string
+	for i, t := range d.Tools {
+		if i == 3 {
+			break
 		}
-		name := p[m[2]:m[3]]
-		if end := strings.Index(p, "</"+name+">"); end >= 0 {
-			p = p[end+len(name)+3:]
-		} else {
-			return "" // cut off inside the markup: nothing of the person's own
-		}
+		parts = append(parts, fmt.Sprintf("%s %d", t.Name, t.Count))
 	}
+	if n := len(d.Files); n > 0 {
+		parts = append(parts, plural(n, "file"))
+	}
+	if len(d.Skills) > 0 {
+		parts = append(parts, "skills: "+strings.Join(d.Skills, ", "))
+	}
+	agents := 0
+	for _, a := range d.Subagents {
+		agents += a.Count
+	}
+	if agents > 0 {
+		parts = append(parts, plural(agents, "subagent"))
+	}
+	if len(d.MCP) > 0 {
+		parts = append(parts, "MCP: "+d.MCP[0].Server)
+	}
+	if t := d.Todos; t != nil {
+		parts = append(parts, fmt.Sprintf("todo %d/%d", t.Done, t.Done+t.Doing+t.Todo))
+	}
+	if d.ContextTokens > 0 {
+		parts = append(parts, "context about "+tokens(d.ContextTokens))
+	}
+	return strings.Join(parts, " · ")
+}
+
+func plural(n int, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+	return fmt.Sprintf("%d %ss", n, word)
 }
 
 func max2(a, b int) int {
@@ -243,26 +269,37 @@ func place(s activity.Session) string {
 	return "Claude Code"
 }
 
-// agentsCmd: what Claude Code and Codex are doing now; --watch redraws every 2 seconds.
+// agentsCmd: what Claude Code and Codex are doing now; --watch redraws every 2 seconds; --detail adds
+// what each Claude Code session did in its current task, from its transcript.
 func agentsCmd(args []string) error {
 	asJSON := hasFlag(&args, "--json")
 	watch := hasFlag(&args, "--watch") || hasFlag(&args, "-w")
+	detail := hasFlag(&args, "--detail")
 	dir := activity.Dir(state.Dir())
 	for {
 		now := time.Now()
 		list := recent(activity.List(dir), now)
 		if asJSON {
-			if list == nil {
-				list = []activity.Session{}
+			type session struct {
+				activity.Session
+				Detail *activity.Detail `json:"detail,omitempty"`
 			}
-			if err := printJSON(list); err != nil || !watch {
+			out := []session{}
+			for _, s := range list {
+				d := (*activity.Detail)(nil)
+				if detail && s.Transcript != "" {
+					d = activity.ReadDetail(s.Transcript)
+				}
+				out = append(out, session{s, d})
+			}
+			if err := printJSON(out); err != nil || !watch {
 				return err
 			}
 		} else {
 			if watch && color {
 				fmt.Print("\x1b[H\x1b[2J") // clear the screen
 			}
-			lines := agentLines(list, now, 50)
+			lines := agentLines(list, now, 50, detail)
 			if len(lines) == 0 {
 				fmt.Println("No agent is working, waiting or recently done.")
 			}

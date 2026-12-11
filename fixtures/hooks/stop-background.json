@@ -1,0 +1,14 @@
+{
+  "session_id": "s-hooks",
+  "transcript_path": "/home/dev/.claude/projects/-home-dev-work-repo/s-hooks.jsonl",
+  "cwd": "/home/dev/work/repo",
+  "permission_mode": "default",
+  "hook_event_name": "Stop",
+  "stop_hook_active": false,
+  "last_assistant_message": "Two agents are looking into it. I'll report when they finish.",
+  "background_tasks": [
+    {"id": "a1b2c3", "type": "subagent", "status": "running", "description": "Find the hook code", "agent_type": "Explore"},
+    {"id": "b7", "type": "shell", "status": "running", "description": "dev server", "command": "npm run dev"}
+  ],
+  "session_crons": []
+}

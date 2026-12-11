@@ -77,6 +77,11 @@ type State struct {
 	// Whether this computer's settings need the admin's approval to pause or uninstall, as last
 	// seen from the server (used when it can't be reached).
 	RequireApproval bool `json:"require_approval,omitempty"`
+	// The Claude account signed in here and what the server said about it at the last sync
+	// ("approved", "pending", "ignored"): usage of an account that isn't approved is not uploaded.
+	AccountUUID   string `json:"account_uuid,omitempty"`
+	AccountEmail  string `json:"account_email,omitempty"`
+	AccountStatus string `json:"account_status,omitempty"`
 	// When an approved pause ends (ms; 0: until resumed).
 	PausedUntil int64 `json:"paused_until,omitempty"`
 }

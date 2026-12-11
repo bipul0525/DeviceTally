@@ -122,3 +122,90 @@ func TestListLeavesOutStoppedTurns(t *testing.T) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
 }
+
+// hookFixture is a hook's input as Claude Code sends it, from fixtures/hooks.
+func hookFixture(t *testing.T, name string) Hook {
+	t.Helper()
+	b, err := os.ReadFile("../../../fixtures/hooks/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var h Hook
+	if err := json.Unmarshal(b, &h); err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+// Claude Code runs UserPromptSubmit for messages it generates too (a subagent reporting back, a
+// background task's notification): those continue the task, they aren't the person's prompt.
+func TestGeneratedMessagesAreNotThePrompt(t *testing.T) {
+	dir := t.TempDir()
+	Record(dir, Hook{Event: "UserPromptSubmit", SessionID: "s-hooks", Prompt: "<ide_opened_file>The user opened the file /home/dev/work/repo/internal/a/very/long/path/to/a/file/named/login_test.go in the IDE.</ide_opened_file> fix the login test"}, 1000)
+	if s := read(t, dir, "s-hooks"); s.Prompt != "fix the login test" {
+		t.Fatalf("editor markup is left out before the cut, got %q", s.Prompt)
+	}
+	Record(dir, Hook{Event: "Stop", SessionID: "s-hooks"}, 2000)
+	Record(dir, hookFixture(t, "prompt-handback.json"), 3000)
+	if s := read(t, dir, "s-hooks"); s.State != "working" || s.Since != 3000 || s.Started != 1000 || s.Prompt != "fix the login test" {
+		t.Fatalf("a hand-back continues the task (working, same prompt and start), got %+v", s)
+	}
+	Record(dir, Hook{Event: "UserPromptSubmit", SessionID: "s-hooks", Prompt: "<task-notification>\n<task-id>b1</task-id>\n</task-notification>"}, 3500)
+	if s := read(t, dir, "s-hooks"); s.Started != 1000 || s.Prompt != "fix the login test" {
+		t.Fatalf("a task notification continues the task, got %+v", s)
+	}
+	Record(dir, Hook{Event: "UserPromptSubmit", SessionID: "s-hooks", Prompt: "<command-name>/review</command-name>\n<command-message>review</command-message>\n<command-args>agent/</command-args>"}, 4000)
+	if s := read(t, dir, "s-hooks"); s.Started != 4000 || s.Prompt != "/review agent/" {
+		t.Fatalf("a slash command shows as typed, got %+v", s)
+	}
+	// Nothing before it to keep: the generated message starts the clock, with no prompt.
+	Record(dir, hookFixture(t, "prompt-handback.json"), 5000)
+	Record(dir, Hook{Event: "UserPromptSubmit", SessionID: "fresh", Prompt: "<task-notification>\n<task-id>b1</task-id>\n</task-notification>"}, 5000)
+	if s := read(t, dir, "fresh"); s.State != "working" || s.Started != 5000 || s.Prompt != "" {
+		t.Fatalf("got %+v", s)
+	}
+}
+
+func TestTypedTellsThePersonsPromptFromGeneratedOnes(t *testing.T) {
+	b, err := os.ReadFile("../../../fixtures/prompts.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Prompt, Text string
+		Typed        bool
+	}
+	if err := json.Unmarshal(b, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cases {
+		if text, typed := Typed(c.Prompt); text != c.Text || typed != c.Typed {
+			t.Errorf("%q: got %q %v, want %q %v", c.Prompt, text, typed, c.Text, c.Typed)
+		}
+	}
+}
+
+// A turn that ends while its background subagents still run isn't done: Claude Code is woken when
+// they report back. A background shell (a dev server) may never end, so it doesn't count.
+func TestStopWithAgentsStillRunningKeepsWorking(t *testing.T) {
+	dir := t.TempDir()
+	Record(dir, Hook{Event: "UserPromptSubmit", SessionID: "s-hooks", Prompt: "find the hook code"}, 1000)
+	Record(dir, hookFixture(t, "stop-background.json"), 2000)
+	if s := read(t, dir, "s-hooks"); s.State != "working" || s.Started != 1000 || s.Prompt != "find the hook code" || s.Project != "repo" {
+		t.Fatalf("subagents still running → working, got %+v", s)
+	}
+	Record(dir, hookFixture(t, "prompt-handback.json"), 3000)
+	Record(dir, hookFixture(t, "stop-shell.json"), 4000)
+	if s := read(t, dir, "s-hooks"); s.State != "done" || s.Since != 4000 || s.Started != 1000 {
+		t.Fatalf("only a background shell left → done, got %+v", s)
+	}
+}
+
+func TestProjectStaysWhereTheSessionStarted(t *testing.T) {
+	dir := t.TempDir()
+	Record(dir, Hook{Event: "UserPromptSubmit", SessionID: "s1", Cwd: "/work/shop", Prompt: "build"}, 1000)
+	Record(dir, Hook{Event: "Stop", SessionID: "s1", Cwd: "/work/shop/app"}, 2000) // after a `cd app`
+	if got := read(t, dir, "s1").Project; got != "shop" {
+		t.Fatalf("project = %q, want shop (a cd into a subfolder is not another project)", got)
+	}
+}

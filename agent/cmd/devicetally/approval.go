@@ -101,6 +101,19 @@ func noteConfig(st *state.State, cfg *syncer.Config) {
 	if st.ServerPubkey == "" {
 		st.ServerPubkey = cfg.ServerPubkey
 	}
+	// Which Claude account is signed in, and whether the admin approved it (else nothing of it is sent).
+	st.AccountUUID, st.AccountEmail, st.AccountStatus = "", "", ""
+	for _, d := range state.ClaudeDirs() {
+		if a := syncer.CurrentAccount(d); a != nil {
+			st.AccountUUID, st.AccountEmail, st.AccountStatus = a.UUID, a.Email, "pending"
+			for _, known := range cfg.Accounts {
+				if known.UUID == a.UUID {
+					st.AccountStatus = known.Status
+				}
+			}
+			break
+		}
+	}
 }
 
 // approvalNeeded says whether this computer must ask its admin first. When the server can't be

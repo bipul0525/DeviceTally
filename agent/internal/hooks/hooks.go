@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -191,6 +192,39 @@ func InstallApprove(path, exe string) (bool, error) {
 		"hooks": []any{map[string]any{"type": "command", "command": ApproveCommand(exe), "timeout": 130}},
 	})
 	return true, Save(path, s, original)
+}
+
+// EventCount is how many hook commands run for one event, and how many of them are DeviceTally's.
+type EventCount struct {
+	Event string `json:"event"`
+	Count int    `json:"count"`
+	Ours  int    `json:"ours"`
+}
+
+// Counts adds up the hook commands in settings files (as Load reads them), by event name.
+func Counts(settings ...map[string]any) []EventCount {
+	at := map[string]int{}
+	out := []EventCount{}
+	for _, s := range settings {
+		for ev, groups := range asMap(s["hooks"]) {
+			for _, g := range asList(groups) {
+				for _, h := range asList(asMap(g)["hooks"]) {
+					i, seen := at[ev]
+					if !seen {
+						i = len(out)
+						at[ev] = i
+						out = append(out, EventCount{Event: ev})
+					}
+					out[i].Count++
+					if ours(h) || oursApprove(h) {
+						out[i].Ours++
+					}
+				}
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Event < out[j].Event })
+	return out
 }
 
 func asMap(v any) map[string]any { m, _ := v.(map[string]any); return m }

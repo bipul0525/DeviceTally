@@ -38,6 +38,9 @@ const usage = `DeviceTally: AI coding usage, agent status and storage on this co
   devicetally                         Today at a glance: usage, agents, disk, tracking
   devicetally usage [days]            Tokens by tool, model and project (default: 30 days)
   devicetally agents [--watch]        What Claude Code and Codex are doing now
+  devicetally agents --detail         ... and what each did in its current task: tools, files, skills
+  devicetally context                 What your agents load before you type: instructions, skills,
+                                      subagents, MCP servers, hooks (read here, never uploaded)
   devicetally storage                 What takes space, and how much can be freed safely
   devicetally storage trash <path>    Move one listed cache to the Trash
   devicetally clean [--yes]           Move the caches that rebuild themselves to the Trash (asks first)
@@ -63,7 +66,7 @@ Plan limits, alerts and the audit log
   devicetally audit [--verify]        What was paused, removed or changed here, with its chain check
   devicetally audit add --actor user|admin|app|tracker --action WORD [--detail JSON]
 
-Add --json to usage, agents, storage, clean, status, audit or devicetally alone for output scripts can read.
+Add --json to usage, agents, context, storage, clean, status, audit or devicetally alone for output scripts can read.
 `
 
 func main() {
@@ -111,6 +114,8 @@ func main() {
 		err = storageCmd(os.Args[2:])
 	case "agents":
 		err = agentsCmd(os.Args[2:])
+	case "context":
+		err = contextCmd(os.Args[2:])
 	case "clean":
 		err = cleanCmd(os.Args[2:])
 	case "status":
@@ -216,6 +221,12 @@ func syncCmd() error {
 		return nil
 	}
 	defer lock.Unlock()
+	// A sync that hangs (one sat for minutes on a dead connection, holding the lock) gives up, so
+	// the next one can run.
+	time.AfterFunc(4*time.Minute, func() {
+		lock.Unlock()
+		os.Exit(1)
+	})
 	// Keep the hooks current (adds ones introduced by an update, e.g. Notification); no-op otherwise.
 	// Locked (hooks in Claude Code's system-wide settings): the user-level copies would run twice.
 	locked := hooks.ManagedHasOurs(hooks.ManagedPath())
@@ -644,6 +655,7 @@ func status(asJSON bool) error {
 			"mode": mode, "server": st.Server, "device": st.DeviceID, "version": Version, "paused": st.Paused,
 			"last_sync": st.LastSync, "last_error": st.LastError, "failing_since": st.FailingSince, "fail_reason": st.FailReason,
 			"hooks": h.Hooks, "check_in": schedule.Installed(), "app_running": appRunning(), "tools_tracked": st.ToolsTracked,
+			"account": map[string]string{"uuid": st.AccountUUID, "email": st.AccountEmail, "status": st.AccountStatus},
 		})
 	}
 	if local.On() {
@@ -661,6 +673,9 @@ func status(asJSON bool) error {
 		}
 	}
 	fmt.Printf("Server:     %s\nDevice:     %s\nAgent:      %s\nTracking:   %s\n", st.Server, st.DeviceID, Version, map[bool]string{true: "paused", false: "on"}[st.Paused])
+	if st.AccountStatus != "" && st.AccountStatus != "approved" {
+		fmt.Printf("Account:    %s is %s on the server: its usage is NOT uploaded until your admin approves it (Devices → Accounts)\n", st.AccountEmail, st.AccountStatus)
+	}
 	if st.LastSync.IsZero() {
 		fmt.Println("Last sync:  never")
 	} else {

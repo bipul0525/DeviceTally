@@ -1,0 +1,13 @@
+{
+  "session_id": "s-hooks",
+  "transcript_path": "/home/dev/.claude/projects/-home-dev-work-repo/s-hooks.jsonl",
+  "cwd": "/home/dev/work/repo",
+  "permission_mode": "default",
+  "hook_event_name": "Stop",
+  "stop_hook_active": false,
+  "last_assistant_message": "The agents are done: 3 files changed. The dev server is still running.",
+  "background_tasks": [
+    {"id": "b7", "type": "shell", "status": "running", "description": "dev server", "command": "npm run dev"}
+  ],
+  "session_crons": []
+}

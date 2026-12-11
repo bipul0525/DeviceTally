@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"devicetally/agent/internal/activity"
 	"devicetally/agent/internal/alert"
 	"devicetally/agent/internal/state"
 )
@@ -85,8 +86,8 @@ func alertText(m alert.Message) string {
 		head = "! Plan limit almost used"
 	}
 	lines := []string{head}
-	if p := short(withoutMarkup(m.Prompt), 120); p != "" {
-		lines = append(lines, p)
+	if p, _ := activity.Typed(m.Prompt); p != "" {
+		lines = append(lines, short(p, 120))
 	}
 	return strings.Join(append(lines, m.Computer), "\n")
 }

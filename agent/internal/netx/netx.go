@@ -238,6 +238,9 @@ func Reason(err error) string {
 		if strings.Contains(msg, "no such host") {
 			return "neither this computer's DNS nor 1.1.1.1 found the server, while the internet works (DNS and 1.1.1.1 blocked)"
 		}
+		if strings.Contains(msg, "timeout") || strings.Contains(msg, "deadline exceeded") {
+			return "the server didn't answer in time, while the internet works (a slow connection, or a firewall blocking DeviceTally)"
+		}
 		return "the server didn't answer, while the internet works (a firewall blocking DeviceTally)"
 	case strings.Contains(msg, "db_limit"):
 		return "the server was over its daily database limit"
