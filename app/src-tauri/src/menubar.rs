@@ -1002,6 +1002,7 @@ pub const RING_STILL: u8 = 18;
 /// (only the alpha matters for a template image).
 #[cfg(target_os = "macos")]
 pub fn render(cfg: &MenuBar, units: &[Unit], fg: [u8; 3]) -> Option<(Vec<u8>, u32, u32)> {
+    AGENT_AT.with(|c| c.set(None)); // set again only if this render draws (or leaves room for) the mark
     // 18 pt high normally; 22 pt (the menu bar's full height) once anything is drawn large, so big
     // sizes really are big instead of being squeezed.
     let k0 = cfg.scale();

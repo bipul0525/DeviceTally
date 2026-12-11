@@ -9,7 +9,7 @@ const gb = (b: number) => `${(b / 1e9).toFixed(b >= 100e9 ? 0 : 1)} GB`
 const rate = (b: number) => (b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB/s` : b >= 1e3 ? `${Math.round(b / 1e3)} KB/s` : `${Math.round(b)} B/s`)
 const uptime = (s: number) => (s >= 86400 ? `${Math.floor(s / 86400)} d ${Math.floor((s % 86400) / 3600)} h` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`)
 
-export function SystemTab() {
+export function SystemTab({ storage }: { storage: boolean }) {
   const { s, h, p } = useLive('cpu')
   const [mem, setMem] = useState<Proc[]>([])
   useEffect(() => {
@@ -53,7 +53,7 @@ export function SystemTab() {
             <Stat value={gb(s.disk_total - s.disk_free)} label="Used" />
             <Stat value={gb(s.disk_total)} label="Total" />
           </div>
-          <button class="btn" style={{ justifySelf: 'start' }} onClick={() => window.dispatchEvent(new CustomEvent('dt:tab', { detail: 'storage' }))}>What's using space</button>
+          {storage && <button class="btn" style={{ justifySelf: 'start' }} onClick={() => window.dispatchEvent(new CustomEvent('dt:tab', { detail: 'storage' }))}>What's using space</button>}
         </Card>
       </div>
     </div>

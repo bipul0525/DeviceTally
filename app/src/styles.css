@@ -223,8 +223,8 @@ tr:has(.request) { background: color-mix(in srgb, var(--c-wait) 10%, transparent
 .warn-banner { border-color: var(--c-bad); margin-bottom: 8px; }
 
 .sdot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 0; flex: none; }
-.sdot.working { background: var(--c-wait); }
-.sdot.waiting { background: var(--c-bad); }
+.sdot.working { background: var(--c-work); }
+.sdot.waiting { background: var(--c-wait); }
 .sdot.done { background: var(--c-done); }
 
 .prompt-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
@@ -431,7 +431,7 @@ html:has(.dt-card), html:has(.dt-card) body { background: transparent; }
 .ag-sum span { font-size: 11px; color: var(--muted); }
 .ag-card, .ag-row { display: flex; gap: 10px; align-items: flex-start; padding: 9px 10px; border-radius: 10px; }
 .ag-card { background: var(--fill); margin-bottom: 6px; }
-.ag-card.waiting { background: color-mix(in srgb, var(--c-bad) 14%, transparent); }
+.ag-card.waiting { background: color-mix(in srgb, var(--c-wait) 14%, transparent); }
 .ag-body { flex: 1; min-width: 0; }
 .ag-top { display: flex; align-items: center; gap: 6px; }
 .ag-top b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -440,8 +440,8 @@ html:has(.dt-card), html:has(.dt-card) body { background: transparent; }
 .ag-prompt.muted, .ag-took { color: var(--muted); }
 .ag-took { font-size: 11px; margin-top: 2px; }
 .ag-ind { flex: none; width: 16px; height: 16px; margin-top: 1px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 800; color: #fff; }
-.ag-ind.working { background: conic-gradient(var(--c-wait), transparent 75%); -webkit-mask: radial-gradient(circle, transparent 4.5px, #000 5px); animation: look-spin 1.2s linear infinite; }
-.ag-ind.waiting { background: var(--c-bad); animation: ag-beat 1.6s ease-in-out infinite; }
+.ag-ind.working { background: conic-gradient(var(--c-work), transparent 75%); -webkit-mask: radial-gradient(circle, transparent 4.5px, #000 5px); animation: look-spin 1.2s linear infinite; }
+.ag-ind.waiting { background: var(--c-wait); }
 .ag-check { flex: none; width: 16px; height: 16px; margin-top: 1px; border-radius: 50%; background: var(--c-done); color: #fff; display: grid; place-items: center; font-size: 10px; font-weight: 800; }
 .ag-row + .ag-row { border-top: 1px solid var(--line); border-radius: 0; }
 @keyframes ag-beat { 50% { transform: scale(1.15); } }
@@ -773,7 +773,8 @@ table.list td { border-bottom-color: var(--hair); }
 .chart-card { margin-bottom: 0; }
 .mb-card .group { background: var(--card); }
 .top-drag { position: fixed; top: 0; left: 0; right: 0; height: 20px; z-index: 5; }
-.shell .top-drag { left: 212px; }
+.shell > main { position: relative; }
+.shell .top-drag { position: absolute; left: 0; right: 0; height: 22px; }
 html[data-os='mac'] .main { padding-top: 26px; }
 /* Menu bar tab in the 2.1 look: no capitals, neutral tiles, the same switches as everywhere. */
 .mb-split { height: 100vh; grid-template-columns: 220px 1fr; }
@@ -789,3 +790,5 @@ input.toggle, .mb-main .field input[type='checkbox'] { background: rgb(120 120 1
 .chart-tip { background: var(--card); color: var(--fg); border-color: var(--hair); }
 .ob-input, .trash-confirm input:not([type]) { background: var(--card); border-color: var(--hair); }
 .group:empty { display: none; }
+.btn.danger:hover { background: color-mix(in srgb, var(--c-bad) 86%, black); color: #fff; }
+.btn.danger { background: var(--c-bad); border-color: var(--c-bad); }

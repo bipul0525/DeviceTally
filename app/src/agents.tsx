@@ -94,7 +94,7 @@ function AgentCard({ l, d, now }: { l: Live; d?: Detail; now: number }) {
         {l.state === 'waiting' ? <Chip color="var(--c-wait)">Needs you · {span(now - l.since)}</Chip> : <span class="stat-label num">{span(now - (l.started || l.since))}</span>}
       </div>
       {(d?.title || l.prompt) && <div class="prompt clip" title={l.prompt}>{d?.title || l.prompt}</div>}
-      {d?.last && l.state === 'working' && <div class="doing" title="What it is doing now"><span class="mono clip"><b>{d.last.tool}</b>{d.last.what && `  ${d.last.what}`}</span></div>}
+      {d?.last?.tool && l.state === 'working' && <div class="doing" title="What it is doing now"><span class="mono clip"><b>{d.last.tool}</b>{d.last.what && `  ${d.last.what}`}</span></div>}
       {tools.length > 0 && <Share value={(n) => String(n)} parts={[...top.map((t, i) => ({ label: t.name, value: t.count, color: inkRamp(i) })), ...(rest ? [{ label: 'Other', value: rest, color: inkRamp(4) }] : [])]} />}
       {ctx > 0 && (
         <div class="hbar-row" title="How full the model's context window is">

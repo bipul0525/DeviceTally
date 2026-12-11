@@ -39,7 +39,8 @@ export function ContextTab() {
     { label: 'Skill list', value: listing(skills), color: ramp(3) },
     { label: 'Subagents and commands', value: listing(agents) + listing(commands), color: ramp(4) },
   ]
-  const total = parts.reduce((n, p) => n + p.value, 0)
+  // The tracker's own estimate (it leaves out rules that load on demand and what isn't imported).
+  const total = scopes.reduce((n, sc) => n + sc.startup_tokens, 0) || parts.reduce((n, p) => n + p.value, 0)
   const hooks = new Map<string, { count: number; ours: number }>()
   for (const s of scopes) for (const h of s.hooks) { const x = hooks.get(h.event) ?? { count: 0, ours: 0 }; hooks.set(h.event, { count: x.count + h.count, ours: x.ours + h.ours }) }
   const hookCount = [...hooks.values()].reduce((n, h) => n + h.count, 0)

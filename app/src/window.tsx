@@ -376,6 +376,7 @@ function OverviewTab({ admin }: { admin: boolean }) {
                   <Share parts={[...d.by.model.slice(0, 4).map((x, i) => ({ label: modelName(x.key), value: x.tokens, color: ramp(i) })), ...(d.by.model.length > 4 ? [{ label: 'Other', value: d.by.model.slice(4).reduce((n, x) => n + x.tokens, 0), color: ramp(4) }] : [])]} />
                   <PlanLimits bare />
                 </Card>}
+                {d.by.model.length === 0 && <div class="s6"><PlanLimits /></div>}
                 <Card span={4} label="By tool" take={d.by.tool[0] ? d.labels.tools[d.by.tool[0].key] ?? d.by.tool[0].key : undefined}>
                   <HBars items={d.by.tool.map((x) => ({ key: x.key, label: <><Mark of={x.key} />{d.labels.tools[x.key] ?? x.key}</>, value: x.tokens, text: fmt(x.tokens) }))} />
                 </Card>
@@ -387,8 +388,8 @@ function OverviewTab({ admin }: { admin: boolean }) {
                     <HBars items={d.by.device.map((x) => ({ key: x.key, label: <><Chip i={devIndex(x.key)} /> {d.labels.devices.find((v) => v.id === x.key)?.name ?? 'Unknown'}</>, value: x.tokens, text: fmt(x.tokens) }))} />
                   </Card>
                 ) : (
-                  <Card span={4} label="Replies" take={`${fmt(t.turns)} replies to ${fmt(t.prompts)} prompts`}>
-                    <div class="strip-stats"><Stat value={t.prompts ? (t.turns / t.prompts).toFixed(1) : '–'} label="Replies per prompt" /><Stat value={t.turns ? fmt(Math.round(t.tokens / t.turns)) : '–'} label="Tokens per reply" /></div>
+                  <Card span={4} label="Replies" take={t.prompts ? `${fmt(t.turns)} replies to ${fmt(t.prompts)} prompts` : `${fmt(t.turns)} replies`}>
+                    <div class="strip-stats">{t.prompts > 0 && <Stat value={(t.turns / t.prompts).toFixed(1)} label="Replies per prompt" />}<Stat value={t.turns ? fmt(Math.round(t.tokens / t.turns)) : '–'} label="Tokens per reply" /></div>
                   </Card>
                 )}
               </div>
@@ -1469,7 +1470,7 @@ function ItemPane({ k, cfg, save, live }: { k: string; cfg: MenuBarCfg; save: (c
           <div class="field"><SizeControl id={`sz-${k}`} value={Math.round((st.scale || 1) * 100)} live={(v) => live(with_({ scale: v / 100 }))} save={(v) => save(with_({ scale: v / 100 }))} /></div>
         </MbCard>
         <MbCard title="Colour">
-          {k === 'agent' && <div class="field"><label for="ringc">State colours<div class="hint" style={{ margin: 0 }}>Orange working, red needs you, green done. Off: the menu bar's own colour; the shapes still differ.</div></label>
+          {k === 'agent' && <div class="field"><label for="ringc">State colours<div class="hint" style={{ margin: 0 }}>Blue working, amber needs you, green done. Off: the menu bar's own colour; the shapes still differ.</div></label>
             <input id="ringc" type="checkbox" checked={cfg.ring_color} onChange={(e) => save({ ...cfg, ring_color: e.currentTarget.checked })} /></div>}
           {(k !== 'agent' || st.label === 'text' || st.label === 'icon') && <div class="field"><span>{k === 'agent' ? 'Word' : insideBattery ? 'Battery' : 'Number'}</span><ColorPick label="Number colour" value={st.color} onChange={(v) => save(with_({ color: v }))} /></div>}
           {k !== 'net' && k !== 'agent' && !insideBattery && <div class="field"><span>{k === 'clock' ? 'Icon' : 'Label'}</span><ColorPick label="Label colour" value={st.label_color} onChange={(v) => save(with_({ label_color: v }))} /></div>}
@@ -1911,7 +1912,7 @@ export function MainWindow() {
         {current === 'overview' && <OverviewTab admin={admin} />}
         {current === 'context' && <ContextTab />}
         {current === 'alerts' && <AlertsTab />}
-        {current === 'system' && <SystemTab />}
+        {current === 'system' && <SystemTab storage={mods.storage} />}
         {current === 'sessions' && <SessionsTab admin={admin} />}
         {current === 'devices' && <DevicesTab server={st.server} />}
         {current === 'storage' && <StorageTab />}

@@ -24,7 +24,7 @@ export const Logo = ({ size = 20 }: { size?: number }) => (
 
 const hm = (t: number) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 /** "14 min", "2 h 5 min". */
-export const span = (ms: number) => (ms >= 3600_000 ? `${Math.floor(ms / 3600_000)} h ${Math.round((ms % 3600_000) / 60_000)} min` : `${Math.max(1, Math.round(ms / 60_000))} min`)
+export const span = (ms: number) => { const m = Math.max(1, Math.round(ms / 60_000)); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min` }
 /** A count for people: 1,234 · 12.4K · 1.62M. */
 export const short = (n: number) => (n < 10_000 ? Math.round(n).toLocaleString('en') : new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: n < 1e6 ? 1 : 2 }).format(n))
 
@@ -96,8 +96,10 @@ export function Lanes({ lanes, from, to }: { lanes: Lane[]; from: number; to: nu
   const W = 1000, rowH = 26
   const x = (t: number) => ((Math.max(from, Math.min(to, t)) - from) / (to - from)) * W
   const step = 3600_000 * Math.max(1, Math.ceil((to - from) / 3600_000 / 8))
+  // On local clock hours (time zones like +05:30 are not on epoch hours).
   const ticks: number[] = []
-  for (let t = Math.ceil(from / step) * step; t <= to - step / 4; t += step) ticks.push(t)
+  const first = new Date(from); first.setMinutes(0, 0, 0)
+  for (let t = first.getTime(); t <= to - step / 4; t += step) if (t >= from) ticks.push(t)
   return (
     <div class="lanes">
       {lanes.map((l) => (

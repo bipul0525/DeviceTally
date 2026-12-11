@@ -362,7 +362,7 @@ async fn tracking_status() -> Result<Value, String> {
 async fn self_usage() -> Result<(u64, f32), String> {
     #[cfg(unix)]
     {
-        let out = std::process::Command::new("ps").args(["-o", "rss=,%cpu=", "-p", &std::process::id().to_string()]).output().map_err(|e| e.to_string())?;
+        let out = std::process::Command::new("ps").args(["-o", "rss=", "-o", "%cpu=", "-p", &std::process::id().to_string()]).output().map_err(|e| e.to_string())?;
         let t = String::from_utf8_lossy(&out.stdout);
         let mut f = t.split_whitespace();
         let rss: u64 = f.next().and_then(|x| x.parse().ok()).ok_or("no reading")?;
@@ -1142,7 +1142,8 @@ fn draw_menubar(app: &AppHandle) {
     let fresh = state.last_sample.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_millis(1800));
     let mut values = menubar::Values {
         agent,
-        tick: if cfg.agent_animate { ((now_ms() as u64 / menubar::RING_MS) % menubar::RING_STEPS as u64) as u8 } else { menubar::RING_STILL },
+        // The image only ever holds a still mark: the moving one is a layer (ring_layer).
+        tick: menubar::RING_STILL,
         tokens: state.tokens_today.lock().unwrap().clone(),
         limit: limit_text(&state),
         stats: if needs_stats && fresh {
@@ -1246,7 +1247,8 @@ fn draw_menubar(app: &AppHandle) {
             let base_at = base_at.filter(|_| moving)?;
             let own = cfg.ring_color.then(|| agent.0.rgb());
             let fg = if dark_mode() { [255, 255, 255] } else { [0, 0, 0] };
-            let key = format!("{}|{:?}|{:?}|{}|{}", cfg.agent_motion, own, fg, cfg.scale(), colored);
+            let style = cfg.styles.get("agent");
+            let key = format!("{}|{:?}|{:?}|{}|{}|{:?}|{}|{}", cfg.agent_motion, own, fg, cfg.scale(), colored, style, cfg.value_color, cfg.label_color);
             let mut have = state.ring_key.lock().unwrap();
             if let Some((k, at, size)) = have.as_ref().filter(|h| h.0 == key) {
                 return Some(Ring { key: k.clone(), frames: None, at: (base_at.0 - at.0, base_at.1 - at.1), size: *size });
@@ -1277,8 +1279,9 @@ fn draw_menubar(app: &AppHandle) {
             let fg = if colored && dark_mode() { [255, 255, 255] } else { [0, 0, 0] };
             let tip = if units.is_empty() { "DeviceTally".to_string() } else { format!("DeviceTally: {}", menubar::text(&units)) };
             let (img, hidden) = menubar::render_fit(&cfg, &units, fg);
-            // The mark's place is known only when every item fit (the agent item is never cut first).
-            let at = (hidden == 0 || cfg.items.first().is_some_and(|i| i == "agent")).then(menubar::agent_at).flatten().filter(|_| cfg.items.iter().any(|i| i == "agent"));
+            // None when the agent item was cut for width (render clears it first).
+            let _ = hidden;
+            let at = menubar::agent_at();
             vec![(String::new(), img.map(|(rgba, w, h)| Drawn { rgba, w, h, colored, tip, ring: ring(at, colored) }))]
         }
     };
@@ -1458,6 +1461,12 @@ fn ring_layer(t: &tauri::tray::TrayIcon, ring: Option<Ring>, img: (u32, u32)) ->
             unsafe {
                 let mtm = objc2_foundation::MainThreadMarker::new_unchecked();
                 let Some(button) = item.button(mtm) else { return true };
+                {
+                    // The menu bar's look, so the layer's colour follows a light/dark change mid-task.
+                    use objc2_app_kit::NSAppearanceCustomization;
+                    let dark = button.effectiveAppearance().name().to_string().contains("Dark");
+                    BAR_LOOK.store(if dark { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
+                }
                 let root: Option<Retained<AnyObject>> = msg_send![&*button, layer];
                 let old: Option<Retained<AnyObject>> = root.as_ref().and_then(|root| {
                     let subs: Option<Retained<NSArray<AnyObject>>> = msg_send![&**root, sublayers];
@@ -1479,10 +1488,11 @@ fn ring_layer(t: &tauri::tray::TrayIcon, ring: Option<Ring>, img: (u32, u32)) ->
                 let b: NSRect = msg_send![&*button, bounds];
                 let (iw, ih) = (img.0 as f64 / 2.0, img.1 as f64 / 2.0);
                 let (w, h) = (ring.size.0 as f64 / 2.0, ring.size.1 as f64 / 2.0);
-                let x = ((b.size.width - iw) / 2.0 + ring.at.0 as f64 / 2.0).round();
+                let half = |v: f64| (v * 2.0).round() / 2.0; // whole pixels at 2x
+                let x = half((b.size.width - iw) / 2.0 + ring.at.0 as f64 / 2.0);
                 let top = (b.size.height - ih) / 2.0 + ring.at.1 as f64 / 2.0;
                 let flipped: bool = msg_send![&*root, isGeometryFlipped];
-                let frame = NSRect::new(NSPoint::new(x, if flipped { top } else { b.size.height - top - h }.round()), NSSize::new(w, h));
+                let frame = NSRect::new(NSPoint::new(x, half(if flipped { top } else { b.size.height - top - h })), NSSize::new(w, h));
                 let name = NSString::from_str(&format!("dt-ring:{}", ring.key));
                 let _: () = msg_send![class!(CATransaction), begin];
                 let _: () = msg_send![class!(CATransaction), setDisableActions: true];
@@ -1624,11 +1634,10 @@ async fn set_dock(app: AppHandle, state: State<'_, AppState>, show: bool) -> Res
     {
         let a = app.clone();
         let _ = app.run_on_main_thread(move || {
-            let _ = a.set_activation_policy(if show { tauri::ActivationPolicy::Regular } else { tauri::ActivationPolicy::Accessory });
-            // Hiding the Dock icon deactivates the app; keep its window in front.
-            if let Some(w) = a.get_webview_window("main") {
-                let _ = w.set_focus();
-            }
+            // While the main window is open DeviceTally stays a regular app (its full-screen Space
+            // needs that); the Dock icon goes when the window closes.
+            let open = a.get_webview_window("main").is_some();
+            let _ = a.set_activation_policy(if show || open { tauri::ActivationPolicy::Regular } else { tauri::ActivationPolicy::Accessory });
         });
     }
     Ok(())
@@ -2452,7 +2461,11 @@ fn show_main(app: &AppHandle, tab: &str) -> tauri::Result<()> {
     // Full screen or not, as you left it.
     let (a, w2) = (app.clone(), w.clone());
     w.on_window_event(move |e| match e {
-        WindowEvent::Resized(_) => {
+        WindowEvent::Resized(size) => {
+            // Minimizing isn't leaving full page (Windows reports it as a resize to nothing).
+            if w2.is_minimized().unwrap_or(false) || size.width == 0 || size.height == 0 {
+                return;
+            }
             let now = if cfg!(target_os = "macos") { w2.is_fullscreen().unwrap_or(false) } else { w2.is_maximized().unwrap_or(false) };
             let st = a.state::<AppState>();
             let mut c = st.config.lock().unwrap();
@@ -2931,7 +2944,17 @@ pub fn run() {
             // Clicking DeviceTally in the Dock (or opening it again from Finder) opens its window.
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = e {
-                let _ = show_main(app, "agents");
+                // The Dock icon is the way back to the window's own Space: as it was left, not on Agents.
+                match app.get_webview_window("main") {
+                    Some(w) => {
+                        let _ = w.unminimize();
+                        let _ = w.show();
+                        let _ = w.set_focus();
+                    }
+                    None => {
+                        let _ = show_main(app, "agents");
+                    }
+                }
             }
             #[cfg(not(target_os = "macos"))]
             let _ = app;
