@@ -39,10 +39,10 @@ pub struct MenuBar {
     pub combined: bool,
     /// Agent status ring in state colours (orange, red, green) instead of the menu bar's colour.
     pub ring_color: bool,
-    /// Agent status while working: "ring" (comet), "pulse" or "dots"; when done: "burst", "dot", "spark".
+    /// Agent status while working: "ring" (comet), "pulse" or "dots"; when done: "check", "badge", "ring".
     pub agent_motion: String,
-    /// The working ring turns (macOS, on mains power). Off by default since 1.11: a still ring costs
-    /// nothing, a turning one redraws the menu bar 4 times a second.
+    /// The working mark moves (macOS). Played by the system's render server (see ring_layer in
+    /// lib.rs), so it costs DeviceTally nothing; off gives a still mark.
     pub agent_animate: bool,
     pub agent_done: String,
     /// Drawn as its own menu-bar item (set by the app, not saved).
@@ -175,7 +175,7 @@ impl Default for MenuBar {
         MenuBar {
             // First launch: three items, normal size and spacing, the menu bar's own colour.
             items: vec!["agent".into(), "net".into(), "temp".into()], layout: "row".into(), size: "small".into(), spacing: "normal".into(), labels: true, net_stack: true, scale: 1.2, gap: 0.0,
-            gap_pt: None, weight: "regular".into(), font: "system".into(), label_color: String::new(), value_color: String::new(), styles: BTreeMap::new(), clock: Clock::default(), max_width: 0.0, status_dot: false, alerts: Alerts::default(), combined: false, ring_color: false, solo: false, agent_motion: "ring".into(), agent_animate: false, agent_done: "burst".into(),
+            gap_pt: None, weight: "regular".into(), font: "system".into(), label_color: String::new(), value_color: String::new(), styles: BTreeMap::new(), clock: Clock::default(), max_width: 0.0, status_dot: false, alerts: Alerts::default(), combined: false, ring_color: false, solo: false, agent_motion: "ring".into(), agent_animate: true, agent_done: "check".into(),
         }
     }
 }
@@ -210,7 +210,8 @@ pub enum Agent {
 
 impl Agent {
     pub fn rgb(self) -> [u8; 3] {
-        match self { Agent::Waiting => [0xff, 0x45, 0x3a], Agent::Working => [0xff, 0x9f, 0x0a], Agent::Done => [0x30, 0xd1, 0x58], Agent::Idle => [0x8e, 0x8e, 0x93] }
+        // The app's role colours (docs/dev/DESIGN.md, 2.1): working blue, needs you amber, done green.
+        match self { Agent::Waiting => [0xd9, 0x9a, 0x1e], Agent::Working => [0x4f, 0x8b, 0xd6], Agent::Done => [0x3a, 0xac, 0x83], Agent::Idle => [0x8e, 0x8e, 0x93] }
     }
     fn word(self) -> &'static str {
         match self { Agent::Waiting => "Needs you", Agent::Working => "Working", Agent::Done => "Done", Agent::Idle => "Idle" }
@@ -753,8 +754,27 @@ impl Canvas<'_> {
         let t = (d * 0.17).max(2.2);
         let bx = (cx - r - 1.0, cy - r - 1.0, cx + r + 1.0, cy + r + 1.0);
         let dist = move |px: f32, py: f32| ((px - cx).powi(2) + (py - cy).powi(2)).sqrt();
+        AGENT_AT.with(|c| c.set(Some((bx.0, bx.1))));
+        // A line with round ends, as a distance.
+        let seg = |px: f32, py: f32, (x1, y1): (f32, f32), (x2, y2): (f32, f32)| {
+            let (dx, dy) = (x2 - x1, y2 - y1);
+            let k = (((px - x1) * dx + (py - y1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+            ((px - x1 - k * dx).powi(2) + (py - y1 - k * dy).powi(2)).sqrt()
+        };
+        let p = |fx: f32, fy: f32| (cx - r + d * fx, cy - r + d * fy);
         match a {
-            Agent::Idle => self.fill_alpha(bx, col, if mono { 0.55 } else { 1.0 }, |px, py| (dist(px, py) - (r - t / 2.0)).abs() <= t / 2.0),
+            // Idle: the DeviceTally mark, a tally gate (four bars and a slash, with a gap where
+            // the slash crosses). A hollow ring read as "loading" or "empty".
+            Agent::Idle => {
+                let w = (d * 0.1).max(1.8);
+                let bars = [0.19f32, 0.4, 0.6, 0.81];
+                let (s1, s2) = (p(0.04, 0.72), p(0.96, 0.28));
+                self.fill(bx, col, |px, py| {
+                    let slash = seg(px, py, s1, s2);
+                    slash <= w / 2.0 || (slash > w * 1.05 && bars.iter().any(|fx| seg(px, py, p(*fx, 0.16), p(*fx, 0.84)) <= w / 2.0))
+                });
+            }
+            Agent::Working if look.hidden => {}
             Agent::Working => {
                 let tau = std::f32::consts::TAU;
                 let f = phase as f32 / RING_STEPS as f32; // 0..1 through one cycle
@@ -776,8 +796,7 @@ impl Canvas<'_> {
                             self.fill_alpha(bx, col, 0.4 + 0.6 * k, |px, py| ((px - dx).powi(2) + (py - dy).powi(2)).sqrt() <= rr);
                         }
                     }
-                    // A comet: a bright head with a tail that fades, turning round a faint ring. The
-                    // fading tail reads as smooth motion even at 12 frames a second.
+                    // A comet: a bright head with a tail that fades, turning round a faint ring.
                     _ => {
                         self.fill_alpha(bx, col, 0.22, |px, py| (dist(px, py) - (r - t / 2.0)).abs() <= t / 2.0);
                         let head = f * tau;
@@ -789,36 +808,18 @@ impl Canvas<'_> {
                     }
                 }
             }
-            // Done: "burst" (a dot with eight rays), "dot" (a solid dot) or "spark" (a four-pointed sparkle).
-            Agent::Done => {
-                match look.done {
-                    1 => {
-                        // No ring around it, so it never looks like the "pulse" working animation.
-                        self.fill(bx, col, |px, py| dist(px, py) <= r * 0.62);
-                    }
-                    2 => {
-                        // An astroid: |x|^½ + |y|^½ ≤ 1, pointed like a sparkle.
-                        self.fill(bx, col, |px, py| ((px - cx).abs() / r).sqrt() + ((py - cy).abs() / r).sqrt() <= 1.0);
-                    }
-                    _ => {
-                        // A burst: a centre dot and eight short rays, rounded at both ends.
-                        let seg = |px: f32, py: f32, (x1, y1): (f32, f32), (x2, y2): (f32, f32)| {
-                            let (dx, dy) = (x2 - x1, y2 - y1);
-                            let k = (((px - x1) * dx + (py - y1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
-                            ((px - x1 - k * dx).powi(2) + (py - y1 - k * dy).powi(2)).sqrt()
-                        };
-                        let w = (d * 0.11).max(1.5);
-                        let rays: Vec<((f32, f32), (f32, f32))> = (0..8)
-                            .map(|i| {
-                                let a = i as f32 * std::f32::consts::FRAC_PI_4;
-                                ((cx + a.cos() * r * 0.55, cy + a.sin() * r * 0.55), (cx + a.cos() * (r - w / 2.0), cy + a.sin() * (r - w / 2.0)))
-                            })
-                            .collect();
-                        self.fill(bx, col, |px, py| dist(px, py) <= r * 0.24 || rays.iter().any(|(p1, p2)| seg(px, py, *p1, *p2) <= w / 2.0));
-                    }
-                }
+            // Done, not yet looked at: a bold check (its own silhouette, unlike the "needs you"
+            // disc), or a check in a thin ring. The badge (check in a filled disc) is drawn below.
+            Agent::Done if look.done != 1 => {
+                let ringed = look.done == 2;
+                let w = d * if ringed { 0.12 } else { 0.16 };
+                let k = if ringed { 0.72 } else { 1.0 }; // the check, smaller inside the ring
+                let q = |fx: f32, fy: f32| p(0.5 + (fx - 0.5) * k, 0.5 + (fy - 0.5) * k);
+                let (c1, c2, c3) = (q(0.14, 0.55), q(0.39, 0.8), q(0.88, 0.22));
+                let rt = (d * 0.09).max(1.5);
+                self.fill(bx, col, |px, py| seg(px, py, c1, c2) <= w / 2.0 || seg(px, py, c2, c3) <= w / 2.0 || (ringed && (dist(px, py) - (r - rt / 2.0)).abs() <= rt / 2.0));
             }
-            Agent::Waiting => {
+            Agent::Waiting | Agent::Done => {
                 let plain = false;
                 self.fill(bx, col, |px, py| dist(px, py) <= r);
                 // White mark: "!" or ✓, antialiased by supersampling.
@@ -938,14 +939,55 @@ pub const FONTS: [&str; 12] = ["system", "rounded", "mono", "newyork", "helvetic
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AgentLook {
     pub motion: u8, // 0 ring, 1 pulse, 2 dots
-    pub done: u8,   // 0 burst, 1 dot, 2 spark
+    pub done: u8,   // 0 check, 1 badge (check in a filled disc), 2 check in a ring
+    /// The working mark is left out (its room is kept): a layer over the item animates it.
+    pub hidden: bool,
 }
 impl AgentLook {
     pub fn of(cfg: &MenuBar) -> Self {
         let motion = match cfg.agent_motion.as_str() { "pulse" => 1, "dots" => 2, _ => 0 };
-        let done = match cfg.agent_done.as_str() { "dot" => 1, "spark" => 2, _ => 0 }; // "burst", and older choices
-        AgentLook { motion, done }
+        // "check", and the removed burst, dot and spark (the sparkle family is Claude's own
+        // working glyph, so they misread as "still going").
+        let done = match cfg.agent_done.as_str() { "badge" => 1, "ring" => 2, _ => 0 };
+        AgentLook { motion, done, hidden: false }
     }
+}
+
+thread_local! {
+    /// Where the last render put the agent mark (top-left of its box, px): the animated layer goes there.
+    static AGENT_AT: std::cell::Cell<Option<(f32, f32)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Leaves the working mark out of these units (its room stays): a layer animates it instead.
+pub fn hide_agent(units: &mut [Unit]) {
+    for u in units {
+        if let Some(Icon::AgentRing(a, p, own, look)) = u.icon {
+            u.icon = Some(Icon::AgentRing(a, p, own, AgentLook { hidden: true, ..look }));
+        }
+    }
+}
+
+/// The frames of the working animation, one per step, each with where its mark sits (px): the
+/// agent item alone, without its word.
+#[cfg(target_os = "macos")]
+pub fn agent_frames(cfg: &MenuBar, v: &Values, fg: [u8; 3]) -> Vec<(Vec<u8>, u32, u32, (f32, f32))> {
+    let one = MenuBar { items: vec!["agent".into()], solo: true, ..cfg.clone() };
+    (0..RING_STEPS)
+        .filter_map(|tick| {
+            let v = Values { agent: v.agent, tick, tokens: None, limit: None, stats: Default::default(), now: v.now, battery_anim: 0 };
+            let mut u = units(&one, &v);
+            for x in &mut u {
+                x.value.clear();
+            }
+            let (rgba, w, h) = render(&one, &u, fg)?;
+            Some((rgba, w, h, agent_at()?))
+        })
+        .collect()
+}
+
+/// Where the last `render` on this thread drew (or left room for) the agent mark.
+pub fn agent_at() -> Option<(f32, f32)> {
+    AGENT_AT.with(|c| c.get())
 }
 
 /// Steps in one turn of the working ring (one step per redraw, see RING_MS).
@@ -1081,6 +1123,31 @@ mod tests {
             battery_anim: 0,
             now: chrono::NaiveDate::from_ymd_opt(2026, 10, 4).unwrap().and_hms_opt(14, 5, 0).unwrap(),
         }
+    }
+
+    #[test]
+    fn removed_done_looks_become_the_check() {
+        let look = |d: &str| AgentLook::of(&MenuBar { agent_done: d.into(), ..Default::default() }).done;
+        assert_eq!((look("check"), look("badge"), look("ring")), (0, 1, 2));
+        assert_eq!((look("burst"), look("spark"), look("dot")), (0, 0, 0), "the sparkle family read as still working");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_animated_mark_keeps_its_room_in_the_image() {
+        let cfg = MenuBar { items: vec!["agent".into()], ..Default::default() };
+        let mut v = values();
+        v.agent = (Agent::Working, 1);
+        let shown = render(&cfg, &units(&cfg, &v), [0, 0, 0]).unwrap();
+        let at = agent_at();
+        let mut u = units(&cfg, &v);
+        hide_agent(&mut u);
+        let hidden = render(&cfg, &u, [0, 0, 0]).unwrap();
+        assert_eq!((shown.1, shown.2, at), (hidden.1, hidden.2, agent_at()), "same size, same place");
+        assert!(hidden.0.chunks(4).all(|p| p[3] == 0), "nothing drawn where the layer goes");
+        let frames = agent_frames(&cfg, &v, [0, 0, 0]);
+        assert_eq!(frames.len(), RING_STEPS as usize);
+        assert!(frames.windows(2).all(|w| (w[0].1, w[0].2, w[0].3) == (w[1].1, w[1].2, w[1].3)) && frames[0].0 != frames[6].0, "frames differ, in one place");
     }
 
     #[test]
@@ -1416,7 +1483,7 @@ mod look_preview {
         let mut v = tests::values();
         let mut rows: Vec<(Vec<u8>, u32, u32)> = vec![];
         let mut sheets: Vec<Vec<(Vec<u8>, u32, u32)>> = vec![];
-        for (motion, done) in [("ring", "burst"), ("pulse", "dot"), ("dots", "spark")] {
+        for (motion, done) in [("ring", "check"), ("pulse", "badge"), ("dots", "ring")] {
             let cfg = MenuBar { items: vec!["agent".into()], agent_motion: motion.into(), agent_done: done.into(), scale: 1.2, ..Default::default() };
             let mut frames = vec![];
             for (a, t) in [(Agent::Working, 0), (Agent::Working, 4), (Agent::Working, 8), (Agent::Working, 12), (Agent::Working, 16), (Agent::Waiting, 0), (Agent::Done, 0), (Agent::Idle, 0)] {

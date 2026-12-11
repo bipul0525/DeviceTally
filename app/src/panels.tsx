@@ -10,8 +10,8 @@ export type Stats = {
   battery: number | null; charging: boolean; cpu_temp: number | null; uptime: number
   net_iface: string; local_ip: string; battery_health: number | null; battery_cycles: number | null; battery_watts: number | null; battery_minutes: number | null
 }
-type Point = { t: number; cpu: number; down: number; up: number; mem: number; temp: number | null }
-type Proc = { name: string; cpu: number; mem: number }
+export type Point = { t: number; cpu: number; down: number; up: number; mem: number; temp: number | null }
+export type Proc = { name: string; cpu: number; mem: number }
 type Session = { state: 'working' | 'waiting' | 'done'; since: number; project: string; tool: string; started: number; prompt: string }
 type Finished = { at: number; took: number; project: string; tool: string; prompt: string }
 
@@ -23,7 +23,7 @@ const ago = (ts: number) => { const m = (Date.now() - ts) / 60000; return m < 1 
 const mins = (m: number) => (m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`)
 
 /** Live stats, history and (optionally) top processes, refreshed every 2 s while visible. */
-function useLive(procs?: 'cpu' | 'mem') {
+export function useLive(procs?: 'cpu' | 'mem') {
   const [s, setS] = useState<Stats | null>(null)
   const [h, setH] = useState<Point[]>([])
   const [p, setP] = useState<Proc[]>([])

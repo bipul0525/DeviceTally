@@ -13,7 +13,9 @@ import { StorageTab, gbText } from './storage'
 import { AgentsTab, WeekTab, type Live } from './agents'
 import { AlertsTab } from './alerts'
 import { AboutMe, AuditLog, Requests, TrustSettings } from './trust'
-import { Heat, Ring as LimitRing, Share, Stat, Strip } from './ui'
+import { Card, Chip as StatusChip, HBars, Heat, INK_BAR, Logo, Meter, ramp, Ring as LimitRing, SERIES, Share, Stat, Strip, VBars, short } from './ui'
+import { ContextTab } from './context'
+import { SystemTab } from './system'
 
 const api = <T,>(path: string, method = 'GET', body?: unknown) => invoke<T>('api', { method, path, body: body ?? null })
 
@@ -149,7 +151,7 @@ type Overview = {
   labels: { devices: { id: string; name: string }[]; projects: { key: string; display_name: string | null }[]; tools: Record<string, string>; tools_seen: string[] }
 }
 
-const PALETTE = ['#0a84ff', '#30d158', '#ff9f0a', '#bf5af2', '#ff375f', '#64d2ff', '#ffd60a', '#ac8e68']
+const PALETTE = SERIES
 
 /** Tokens per day: one bar per day, split by device (colours), with a scale and dates. */
 function DailyChart({ days, series }: { days: { day: string; tokens: number }[]; series: { name: string; daily: Map<string, number> }[] | null }) {
@@ -165,7 +167,7 @@ function DailyChart({ days, series }: { days: { day: string; tokens: number }[];
     <div class="chart">
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Tokens per day">
         <g class="grid">
-          {[0, 0.5, 1].map((f) => <g key={f}><line x1={L} x2={W} y1={y(max * f)} y2={y(max * f)} /><text x={L - 8} y={y(max * f) + 3} text-anchor="end">{fmt(Math.round(max * f))}</text></g>)}
+          {[0, 1 / 3, 2 / 3, 1].map((f) => <g key={f}><line x1={L} x2={W} y1={y(max * f)} y2={y(max * f)} /><text x={L - 8} y={y(max * f) + 3} text-anchor="end">{fmt(Math.round(max * f))}</text></g>)}
         </g>
         {days.map((d, i) => {
           const x = L + i * step + (step - bw) / 2
@@ -176,14 +178,14 @@ function DailyChart({ days, series }: { days: { day: string; tokens: number }[];
               {parts.map((p) => {
                 const top = y(acc + p.v), h = y(acc) - top
                 acc += p.v
-                return <rect key={p.k} x={x} y={top} width={bw} height={Math.max(0, h)} rx={Math.min(2, bw / 4)} fill={PALETTE[p.k % PALETTE.length]}><title>{`${label(d.day)}${p.name ? ` · ${p.name}` : ''}: ${fmt(p.v)} tokens`}</title></rect>
+                return <rect key={p.k} x={x} y={top} width={bw} height={Math.max(0, h)} rx={Math.min(2, bw / 4)} fill={PALETTE[Math.min(p.k, PALETTE.length - 1)]}><title>{`${label(d.day)}${p.name ? ` · ${p.name}` : ''}: ${fmt(p.v)} tokens`}</title></rect>
               })}
               {i % every === 0 && <text x={x + bw / 2} y={H - 6} text-anchor="middle">{label(d.day)}</text>}
             </g>
           )
         })}
       </svg>
-      {stacks && <div class="legend">{series!.map((s, k) => <span key={s.name}><i style={{ background: PALETTE[k % PALETTE.length] }} />{s.name}</span>)}</div>}
+      {stacks && <div class="legend">{series!.map((s, k) => <span key={s.name}><i class="dot" style={{ background: PALETTE[Math.min(k, PALETTE.length - 1)] }} />{s.name}</span>)}</div>}
     </div>
   )
 }
@@ -223,7 +225,7 @@ function DevicesAtGlance({ selected, select }: { selected: string; select: (id: 
     return out
   })
   return (
-    <section class="section"><h2>Devices</h2>
+    <Card label="Computers" take={q.data ? `${q.data.filter((d) => health(d.last_seen ?? d.last_active).state === 'online').length} of ${q.data.length} online` : undefined}>
       <Load q={q}>
         {(rows) => (<>
           {(problems.length > 0 || rows.some(quiet) || rows.some((d) => health(d.last_seen ?? d.last_active).state === 'offline')) && (
@@ -264,7 +266,8 @@ function DevicesAtGlance({ selected, select }: { selected: string; select: (id: 
                   onClick={() => select(selected === d.id ? '' : d.id)} onKeyDown={(e) => e.key === 'Enter' && select(selected === d.id ? '' : d.id)}>
                   <td><span class="name"><Chip i={d.chip} /> {d.name}</span></td>
                   <td><Health ts={d.last_seen ?? d.last_active} /></td>
-                  <td class="r num" title={`Active ${dur(d.active_week)} in the last 7 days · last active ${ago(d.last_active ?? d.last_seen)}`}>{fmt(span === 'today' ? d.today : span === 'week' ? d.week : d.month)}</td>
+                  <td class="num" title={`Active ${dur(d.active_week)} in the last 7 days · last active ${ago(d.last_active ?? d.last_seen)}`}><div style={{ display: 'grid', gap: 3, justifyItems: 'end' }}>{fmt(span === 'today' ? d.today : span === 'week' ? d.week : d.month)}
+                    <div style={{ width: '100%' }}><Meter parts={[{ value: span === 'today' ? d.today : span === 'week' ? d.week : d.month }]} max={Math.max(1, ...rows.map((x) => (span === 'today' ? x.today : span === 'week' ? x.week : x.month)))} /></div></div></td>
                   <td class="muted">{ago(d.last_prompt)}</td>
                 </tr>
               ))}
@@ -273,17 +276,15 @@ function DevicesAtGlance({ selected, select }: { selected: string; select: (id: 
         )}
       </Load>
       {selected && <p class="hint" style={{ margin: 0 }}>Showing one device below. <button class="link-btn" onClick={() => select('')}>Show all</button></p>}
-    </section>
+    </Card>
   )
 }
 
-// Validated categorical order (docs/dev/DESIGN.md, 2.0 palette): blue, orange, violet.
-const SHARE = ['var(--c-work)', 'var(--c-wait)', '#8e6cd8']
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 function busiest(heat: number[][]) {
   let best = [0, 0, -1]
   heat.forEach((row, d) => row.forEach((v, h) => { if (v > best[2]) best = [d, h, v] }))
-  return best[2] > 0 ? `busiest ${DAYS[best[0]]} ${String(best[1]).padStart(2, '0')}:00` : ''
+  return best[2] > 0 ? `Busiest on ${['Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays', 'Sundays'][best[0]]} around ${String(best[1]).padStart(2, '0')}:00` : ''
 }
 
 type Window = { used: number; resets_at: number }
@@ -291,11 +292,10 @@ type Limits = { at: number; five_hour?: Window; seven_day?: Window }
 const resetIn = (t: number) => { const m = Math.max(0, Math.round((t - Date.now()) / 60000)); return m >= 120 ? `${Math.round(m / 60)} h` : `${m} min` }
 
 /** Plan limits from Claude Code (statusline): two rings and, at today's pace, when 5-hour runs out. */
-export function PlanLimits({ compact }: { compact?: boolean }) {
+export function PlanLimits({ compact, bare }: { compact?: boolean; bare?: boolean }) {
   const [l, setL] = useState<Limits | null | undefined>(undefined)
   useEffect(() => { invoke<Limits | null>('plan_limits').then(setL, () => setL(null)) }, [])
-  if (l === undefined || (compact && !l)) return null
-  if (!l) return <section class="card2"><h2>Plan limits</h2><p class="hint" style={{ margin: 0 }}>Turn on in Alerts → From Claude Code.</p></section>
+  if (!l) return null
   const f = l.five_hour, w = l.seven_day
   // Pace: the share used so far over the time gone in the 5-hour window.
   let hits = ''
@@ -304,14 +304,14 @@ export function PlanLimits({ compact }: { compact?: boolean }) {
     const full = start + (gone * 100) / f.used
     if (full < f.resets_at) hits = new Date(full).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
   }
-  const rings = <div style={{ display: "flex", gap: compact ? 10 : 18, alignItems: "center" }}>
-    <LimitRing value={f && f.resets_at > Date.now() ? f.used / 100 : 0} size={compact ? 48 : 72} label="5 hours" sub={f ? `Resets in ${resetIn(f.resets_at)}` : undefined} />
-    <LimitRing value={w && w.resets_at > Date.now() ? w.used / 100 : 0} size={compact ? 48 : 72} label="Week" sub={w ? `Resets in ${resetIn(w.resets_at)}` : undefined} />
+  const rings = <div style={{ display: 'flex', gap: compact ? 10 : 22, alignItems: 'center' }}>
+    <LimitRing value={f && f.resets_at > Date.now() ? f.used / 100 : 0} size={compact ? 48 : 64} label="5 hours" sub={f ? `Resets in ${resetIn(f.resets_at)}` : undefined} />
+    <LimitRing value={w && w.resets_at > Date.now() ? w.used / 100 : 0} size={compact ? 48 : 64} label="Week" sub={w ? `Resets in ${resetIn(w.resets_at)}` : undefined} />
     {!compact && f && f.resets_at > Date.now() && (hits
-      ? <Stat value={hits} label="hits 100% at this pace" />
-      : <Stat value={resetIn(f.resets_at)} label="until it resets" />)}
+      ? <Stat value={hits} label="Plan limit reached at this pace" />
+      : <Stat value={resetIn(f.resets_at)} label="Until the 5-hour limit resets" />)}
   </div>
-  return compact ? rings : <section class="card2"><h2>Plan limits</h2>{rings}</section>
+  return compact ? rings : bare ? <><div class="sub-head">Plan limits, from Claude Code</div>{rings}</> : <Card label="Plan limits">{rings}</Card>
 }
 
 function OverviewTab({ admin }: { admin: boolean }) {
@@ -332,11 +332,10 @@ function OverviewTab({ admin }: { admin: boolean }) {
     return () => { live = false }
   }, [admin, device, range, tool, devs.map((d) => d.id).join()])
   const devIndex = (id: string) => q.data?.labels.devices.findIndex((d) => d.id === id) ?? 0
+  const rangeName = RANGES.find((r) => r[0] === range)![1].toLowerCase()
   return (
     <div class="page">
-      {admin && <DevicesAtGlance selected={device} select={setDevice} />}
-      <div class="toolbar">
-        <Seg label="Range" value={range} options={RANGES} onChange={setRange} />
+      <div class="page-head" data-tauri-drag-region><h1>Usage</h1>
         {q.data && !(q.data as { local?: boolean }).local && q.data.labels.tools_seen.length > 0 && (
           <select aria-label="Tool" value={tool} onChange={(e) => setTool(e.currentTarget.value)}>
             <option value="">All tools</option>
@@ -349,48 +348,69 @@ function OverviewTab({ admin }: { admin: boolean }) {
             {q.data.labels.devices.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
           </select>
         )}
+        <Seg label="Range" value={range} options={RANGES} onChange={setRange} />
       </div>
+      <AccountNotice admin={admin} />
+      {admin && <DevicesAtGlance selected={device} select={setDevice} />}
       <Load q={q}>
         {(d) => {
           const t = d.totals
           const change = d.previous.tokens ? Math.round(((t.tokens - d.previous.tokens) / d.previous.tokens) * 100) : null
           const fallback = (d as { fallback?: string }).fallback
+          const projectName = (k: string) => d.labels.projects.find((p) => p.key === k)?.display_name ?? k
           return (
             <>
               {fallback && <FallbackNote error={fallback} />}
-              <div class="focal">
-                <div class="big num">{fmt(t.tokens)} <span style={{ fontSize: 13, fontWeight: 400 }}>tokens</span></div>
-                <div class="sub num">
-                  {t.cost > 0 && <span title="What this usage would cost at API prices. Subscriptions are a flat fee.">{usd(t.cost)} API-equivalent</span>}
-                  {change !== null && <span class="trend">{change >= 0 ? '+' : ''}{change}% vs {range === '1' ? 'yesterday' : `previous ${RANGES.find((r) => r[0] === range)![1]}`}</span>}
-                </div>
-              </div>
-              <div class="stats num">
-                <span><b>{fmt(t.sessions)}</b> sessions</span>
-                <span><b>{dur(t.active_seconds)}</b> active</span>
-                <span><b>{fmt(t.turns)}</b> replies</span>
-              </div>
-              <DailyChart days={d.daily} series={series} />
-              <div class="grid2">
-                {d.heat && d.heat.flat().some((v) => v > 0) && <section class="card2"><h2>When you code<span class="spacer" /><span class="hint" style={{ margin: 0 }}>{busiest(d.heat)}</span></h2><Heat grid={d.heat} /></section>}
-                {d.by.model.length > 0 && <section class="card2"><h2>Models</h2>
-                  <Share parts={[...d.by.model.slice(0, 3).map((x, i) => ({ label: modelName(x.key), value: x.tokens, color: SHARE[i] })), ...(d.by.model.length > 3 ? [{ label: 'Other', value: d.by.model.slice(3).reduce((n, x) => n + x.tokens, 0), color: 'var(--c-other)' }] : [])]} /></section>}
-                <PlanLimits />
-              </div>
-              <div class="cols">
-                {<section class="section"><h2>By tool</h2>
-                  <Bars items={d.by.tool.map((x) => ({ key: x.key, label: <><Mark of={x.key} />{d.labels.tools[x.key] ?? x.key}</>, value: x.tokens, text: fmt(x.tokens) }))} /></section>}
-                {admin && d.labels.devices.length > 1 && (
-                  <section class="section"><h2>By device</h2>
-                    <Bars items={d.by.device.map((x) => ({ key: x.key, label: <><Chip i={devIndex(x.key)} />{d.labels.devices.find((v) => v.id === x.key)?.name ?? 'Unknown'}</>, value: x.tokens, text: fmt(x.tokens) }))} /></section>
+              <Card label={range === '1' ? 'Today' : `Last ${rangeName}`} take={<span class="focal-num">{fmt(t.tokens)}<small>tokens</small></span>}
+                right={<div class="strip-stats" style={{ gridAutoColumns: 'auto' }}>
+                  {t.cost > 0 && <Stat value={usd(t.cost)} label="At API prices" title="What this usage would cost at API prices. Subscriptions are a flat fee." />}
+                  {change !== null && <Stat value={`${change >= 0 ? '↑' : '↓'} ${Math.abs(change)}%`} label={range === '1' ? 'vs yesterday' : `vs the ${rangeName} before`} />}
+                  <Stat value={fmt(t.sessions)} label="Sessions" />
+                  <Stat value={dur(t.active_seconds)} label="Active" />
+                </div>}>
+                <DailyChart days={d.daily} series={series} />
+              </Card>
+              <div class="grid">
+                {d.heat && d.heat.flat().some((v) => v > 0) && <Card span={6} label="When you code" take={busiest(d.heat)}><Heat grid={d.heat} /></Card>}
+                {d.by.model.length > 0 && <Card span={6} label="Models" take={`Mostly ${modelName(d.by.model[0].key)}`}>
+                  <Share parts={[...d.by.model.slice(0, 4).map((x, i) => ({ label: modelName(x.key), value: x.tokens, color: ramp(i) })), ...(d.by.model.length > 4 ? [{ label: 'Other', value: d.by.model.slice(4).reduce((n, x) => n + x.tokens, 0), color: ramp(4) }] : [])]} />
+                  <PlanLimits bare />
+                </Card>}
+                <Card span={4} label="By tool" take={d.by.tool[0] ? d.labels.tools[d.by.tool[0].key] ?? d.by.tool[0].key : undefined}>
+                  <HBars items={d.by.tool.map((x) => ({ key: x.key, label: <><Mark of={x.key} />{d.labels.tools[x.key] ?? x.key}</>, value: x.tokens, text: fmt(x.tokens) }))} />
+                </Card>
+                <Card span={4} label="By project" take={d.by.project[0] ? projectName(d.by.project[0].key) : undefined}>
+                  <HBars items={d.by.project.slice(0, 6).map((x) => ({ key: x.key, label: projectName(x.key), value: x.tokens, text: fmt(x.tokens) }))} />
+                </Card>
+                {admin && d.labels.devices.length > 1 ? (
+                  <Card span={4} label="By computer" take={d.labels.devices.find((v) => v.id === d.by.device[0]?.key)?.name}>
+                    <HBars items={d.by.device.map((x) => ({ key: x.key, label: <><Chip i={devIndex(x.key)} /> {d.labels.devices.find((v) => v.id === x.key)?.name ?? 'Unknown'}</>, value: x.tokens, text: fmt(x.tokens) }))} />
+                  </Card>
+                ) : (
+                  <Card span={4} label="Replies" take={`${fmt(t.turns)} replies to ${fmt(t.prompts)} prompts`}>
+                    <div class="strip-stats"><Stat value={t.prompts ? (t.turns / t.prompts).toFixed(1) : '–'} label="Replies per prompt" /><Stat value={t.turns ? fmt(Math.round(t.tokens / t.turns)) : '–'} label="Tokens per reply" /></div>
+                  </Card>
                 )}
-                <section class="section"><h2>By project</h2>
-                  <Bars items={d.by.project.slice(0, 6).map((x) => ({ key: x.key, label: d.labels.projects.find((p) => p.key === x.key)?.display_name ?? x.key, value: x.tokens, text: fmt(x.tokens) }))} /></section>
               </div>
             </>
           )
         }}
       </Load>
+    </div>
+  )
+}
+
+type Tracking = { account?: { uuid: string; email: string; status: string } }
+/** Usage of a Claude account the admin hasn't approved isn't uploaded: say so, with the way out. */
+function AccountNotice({ admin }: { admin: boolean }) {
+  const [a, setA] = useState<Tracking['account'] | null>(null)
+  useEffect(() => { invoke<Tracking>('tracking_status').then((t) => setA(t.account ?? null), () => {}) }, [])
+  if (!a || !a.uuid || a.status === 'approved' || a.status === '') return null
+  const approve = () => api(`/accounts/${a.uuid}`, 'PATCH', { status: 'approved' }).then(() => setA({ ...a, status: 'approved' }))
+  return (
+    <div class="notice" role="status">
+      <span><b>{a.email || 'This Claude account'}</b> {a.status === 'ignored' ? 'is set to not be tracked' : 'is waiting for approval'}: its usage stays on this computer and isn't in these numbers.</span>
+      {admin ? <button class="btn primary" onClick={approve}>Approve and track it</button> : <span class="stat-label">Ask your admin (Devices, Accounts)</span>}
     </div>
   )
 }
@@ -413,25 +433,40 @@ function SessionsTab({ admin }: { admin: boolean }) {
   if (open) return <SessionDetail id={open} admin={admin} back={() => setOpen(null)} project={project} devices={devices} />
   return (
     <div class="page">
-      <div class="toolbar"><Seg label="Range" value={range} options={RANGES} onChange={setRange} /></div>
+      <div class="page-head" data-tauri-drag-region><h1>Sessions</h1><Seg label="Range" value={range} options={RANGES} onChange={setRange} /></div>
       <Load q={q}>
-        {(rows) => !rows.length ? <p class="hint">No Claude Code sessions in this range. Sessions are Claude Code only for now: usage from Codex, OpenCode and other tools shows under {admin ? 'Overview' : 'My usage'}.</p> : (
-          <table class="list">
-            <thead><tr><th>Started</th><th>Project</th>{admin && devices.length > 1 && <th>Device</th>}<th class="r">Active</th><th class="r">Tokens</th></tr></thead>
-            <tbody>
-              {rows.map((s) => (
-                <tr key={s.id} tabIndex={0} onClick={() => setOpen(s.id)} onKeyDown={(e) => e.key === 'Enter' && setOpen(s.id)}>
-                  <td class="num">{when(s.started_at)}</td>
-                  {/* Titles are written from prompt text, so only the admin sees them. */}
-                  <td>{project(s.project_key)}{admin && s.title && <div class="hint" style={{ margin: 0 }}>{s.title}</div>}</td>
-                  {admin && devices.length > 1 && <td><span class="name"><Chip i={devices.findIndex((d) => d.id === s.device_id)} /> {devices.find((d) => d.id === s.device_id)?.name}</span></td>}
-                  <td class="r num">{dur(s.active_seconds)}</td>
-                  <td class="r num">{fmt(s.tokens)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
+        {(rows) => {
+          if (!rows.length) return <Card><div class="empty">No Claude Code sessions in this range.</div></Card>
+          // Sessions per day (the list holds the newest 50), and each one's share of the biggest.
+          const days = new Map<string, number>()
+          for (const r of rows) { const k = new Date(r.started_at).toLocaleDateString([], { month: 'short', day: 'numeric' }); days.set(k, (days.get(k) ?? 0) + 1) }
+          const perDay = [...days].reverse()
+          const top = Math.max(1, ...rows.map((r) => r.tokens))
+          const active = rows.reduce((n, r) => n + r.active_seconds, 0)
+          return (<>
+            <Card label={`The latest ${rows.length} sessions`} take={`${dur(active)} of active time, ${fmt(rows.reduce((n, r) => n + r.tokens, 0))} tokens`}>
+              <VBars values={perDay.map(([, n]) => n)} title={(i) => `${perDay[i][0]}: ${perDay[i][1]} sessions`} />
+              <div class="daybar24-x"><span>{perDay[0]?.[0]}</span><span>{perDay[perDay.length - 1]?.[0]}</span></div>
+            </Card>
+            <Card>
+              <table class="list">
+                <thead><tr><th>Started</th><th>Project</th>{admin && devices.length > 1 && <th>Device</th>}<th class="r">Active</th><th style={{ width: '22%' }}>Tokens</th></tr></thead>
+                <tbody>
+                  {rows.map((s) => (
+                    <tr key={s.id} tabIndex={0} onClick={() => setOpen(s.id)} onKeyDown={(e) => e.key === 'Enter' && setOpen(s.id)}>
+                      <td class="num">{when(s.started_at)}</td>
+                      {/* Titles are written from prompt text, so only the admin sees them. */}
+                      <td>{project(s.project_key)}{admin && s.title && <div class="hint" style={{ margin: 0 }}>{s.title}</div>}</td>
+                      {admin && devices.length > 1 && <td><span class="name"><Chip i={devices.findIndex((d) => d.id === s.device_id)} /> {devices.find((d) => d.id === s.device_id)?.name}</span></td>}
+                      <td class="r num">{dur(s.active_seconds)}</td>
+                      <td class="num"><div style={{ display: 'grid', gap: 3 }}>{fmt(s.tokens)}<Meter parts={[{ value: s.tokens }]} max={top} /></div></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </Card>
+          </>)
+        }}
       </Load>
     </div>
   )
@@ -604,9 +639,9 @@ function DevicesTab({ server }: { server: string }) {
    Code: ${code} (valid 15 minutes)` : ''
   return (
     <div class="page">
+      <div class="page-head" data-tauri-drag-region><h1>Devices</h1><span class="stat-label">{live.length} connected</span>
+        <button class="btn primary" onClick={() => { setAdding(true); setCode(null); setName('') }}>Add a computer</button></div>
       <Requests />
-      <div class="toolbar"><span class="hint" style={{ margin: 0 }}>{live.length} connected{live.some((d) => d.disconnect_requested_at) ? ' · a computer asks to be disconnected' : ''}</span><span class="spacer" />
-        <button class="btn primary" onClick={() => { setAdding(true); setCode(null); setName('') }}>Add device</button></div>
       {adding && (
         <div class="group" style={{ padding: 12 }}>
           {!code ? (
@@ -630,36 +665,55 @@ function DevicesTab({ server }: { server: string }) {
         </div>
       )}
       <Load q={q}>
-        {(list) => (
-          <table class="list">
-            <thead><tr><th>Device</th><th>System</th><th>Status</th><th class="r">30 days</th><th /></tr></thead>
-            <tbody>
-              {list.map((d, i) => (<Fragment key={d.id}>
-                <tr key={d.id} style={d.revoked_at ? { opacity: 0.5 } : undefined} class={d.revoked_at ? '' : 'has-details'}>
-                  <td><span class="name"><Chip i={i} /> {d.name}</span></td>
-                  <td class="hint" style={{ margin: 0 }}>{d.os ? `${OS[d.os] ?? d.os} · ${d.agent_version ?? ''}` : 'Waiting for first sync'}</td>
-                  <td>{d.revoked_at ? 'Disconnected' : <><Health ts={d.last_seen} appAt={d.health?.app_at} />{d.checkins && <div title="Check-ins, last 24 hours"><Strip cells={d.checkins} /></div>}{d.silent_since && <span class="pill bad">silent since {ago(d.silent_since)}</span>}</>}
-                    {!d.revoked_at && d.disconnect_requested_at && <div class="request">Asks to be disconnected · {ago(d.disconnect_requested_at)}
-                      <span><button class="btn primary" onClick={revoke(d)}>Approve</button> <button class="btn" onClick={() => decline(d)}>Decline</button></span></div>}</td>
-                  <td class="r num">{fmt(usage.data?.by.device.find((x) => x.key === d.id)?.tokens ?? 0)}</td>
-                  <td class="r">{!d.revoked_at && (edit?.id === d.id ? (
-                    edit.mode === 'rename' ? (
-                      <form class="inline-confirm" onSubmit={rename(d, edit.name)}>
-                        <input aria-label="New name" value={edit.name} onInput={(e) => setEdit({ ...edit, name: e.currentTarget.value })} />
-                        <button class="btn primary" disabled={!edit.name.trim()}>Save</button><button type="button" class="btn" onClick={() => setEdit(null)}>Cancel</button>
-                      </form>
-                    ) : (
-                      <span class="inline-confirm"><span>Stop tracking it now? Past usage stays.</span>
-                        <button class="btn danger" onClick={revoke(d)}>Disconnect</button><button class="btn" onClick={() => setEdit(null)}>Cancel</button></span>
-                    )
-                  ) : <><button class="link-btn" onClick={() => setEdit({ id: d.id, mode: 'rename', name: d.name })}>Rename</button><button class="link-btn" onClick={() => setEdit({ id: d.id, mode: 'disconnect', name: d.name })}>Disconnect</button></>)}</td>
-                </tr>
-                {!d.revoked_at && <tr class="details-row"><td colSpan={5}><DeviceDetails d={d} settings={settings.data ?? []} saved={settings.reload} /></td></tr>}
-              </Fragment>
-              ))}
-            </tbody>
-          </table>
-        )}
+        {(list) => {
+          const tokens = (id: string) => usage.data?.by.device.find((x) => x.key === id)?.tokens ?? 0
+          const top = Math.max(1, ...list.map((d) => tokens(d.id)))
+          return (
+            <div class="grid2">
+              {list.map((d, i) => {
+                const h = d.health
+                const state = d.revoked_at ? 'off' : d.silent_since ? 'silent' : h?.server_blocked ? 'blocked' : h?.paused ? 'paused' : health(d.last_seen).state
+                const chip = { off: ['Disconnected', 'var(--c-other)'], silent: [`Silent since ${ago(d.silent_since ?? 0)}`, 'var(--c-bad)'], blocked: ['Server blocked', 'var(--c-bad)'], paused: ['Paused', 'var(--c-wait)'], online: ['Reporting', 'var(--c-done)'], idle: [`Idle · seen ${ago(d.last_seen)}`, 'var(--c-wait)'], offline: ['Offline', 'var(--c-bad)'] }[state]!
+                const disk = h?.disk_total ? 1 - (h.disk_free ?? 0) / h.disk_total : null
+                return (
+                  <section class="card" key={d.id} style={d.revoked_at ? { opacity: 0.55 } : undefined}>
+                    <div class="card-head">
+                      <div><span class="card-take"><Chip i={i} /> {d.name}</span><span class="card-label">{d.os ? `${OS[d.os] ?? d.os} · tracker ${d.agent_version ?? '?'}` : 'Waiting for its first sync'}{h?.locked ? ' · locked' : ''}</span></div>
+                      <StatusChip color={chip[1]}>{chip[0]}</StatusChip>
+                    </div>
+                    {!d.revoked_at && <>
+                      <div style={{ display: 'flex', gap: 16, alignItems: 'center' }}>
+                        {disk !== null && <LimitRing value={disk} size={54} label="Disk" sub={d.disk_full_in_days != null ? `Full in about ${d.disk_full_in_days} days` : undefined} />}
+                        <div style={{ flex: 1, display: 'grid', gap: 10, minWidth: 0 }}>
+                          <div class="hbar-row"><span class="stat-label">Tokens, 30 days</span><span class="v num">{fmt(tokens(d.id))}</span><Meter parts={[{ value: tokens(d.id) }]} max={top} /></div>
+                          {d.checkins && <div class="hbar-row" title="One cell per hour, oldest first"><span class="stat-label">Check-ins, 24 hours</span><span class="v num">{d.checkins.filter(Boolean).length}/24</span><div style={{ gridColumn: '1 / -1' }}><Strip cells={d.checkins} /></div></div>}
+                        </div>
+                      </div>
+                      {d.disconnect_requested_at && <div class="notice"><span>Asks to be disconnected · {ago(d.disconnect_requested_at)}</span><button class="btn" onClick={() => decline(d)}>Decline</button><button class="btn primary" onClick={revoke(d)}>Approve</button></div>}
+                      {edit?.id === d.id ? (
+                        edit.mode === 'rename' ? (
+                          <form class="inline-confirm" style={{ justifyContent: 'flex-start' }} onSubmit={rename(d, edit.name)}>
+                            <input class="in" style={{ width: 180 }} aria-label="New name" value={edit.name} onInput={(e) => setEdit({ ...edit, name: e.currentTarget.value })} />
+                            <button class="btn primary" disabled={!edit.name.trim()}>Save</button><button type="button" class="btn" onClick={() => setEdit(null)}>Cancel</button>
+                          </form>
+                        ) : (
+                          <span class="inline-confirm" style={{ justifyContent: 'flex-start' }}><span>Stop tracking it now? Past usage stays.</span>
+                            <button class="btn danger" onClick={revoke(d)}>Disconnect</button><button class="btn" onClick={() => setEdit(null)}>Cancel</button></span>
+                        )
+                      ) : null}
+                      <details><summary class="stat-label" style={{ display: 'flex', gap: 10 }}>Details
+                        <span class="spacer" />
+                        <button class="link-btn" onClick={(e) => { e.preventDefault(); setEdit({ id: d.id, mode: 'rename', name: d.name }) }}>Rename</button>
+                        <button class="link-btn" onClick={(e) => { e.preventDefault(); setEdit({ id: d.id, mode: 'disconnect', name: d.name }) }}>Disconnect</button></summary>
+                        <DeviceDetails d={d} settings={settings.data ?? []} saved={settings.reload} />
+                      </details>
+                    </>}
+                  </section>
+                )
+              })}
+            </div>
+          )
+        }}
       </Load>
       <AccountsSection />
       <TrustSettings />
@@ -1330,7 +1384,7 @@ function SizeControl({ id, value, live, save }: { id: string; value: number; liv
   )
 }
 
-const Card = ({ title, children }: { title: string; children: ComponentChildren }) => <section class="mb-card"><h3>{title}</h3><div class="group">{children}</div></section>
+const MbCard = ({ title, children }: { title: string; children: ComponentChildren }) => <section class="mb-card"><h3>{title}</h3><div class="group">{children}</div></section>
 
 /** A slider row: shows the value while dragging, calls `live` on every move and `save` on release. */
 function Slider({ id, label, hint, min, max, step, value, fmt, live, save, reset }: {
@@ -1395,30 +1449,32 @@ function ItemPane({ k, cfg, save, live }: { k: string; cfg: MenuBarCfg; save: (c
         <label class="switch"><span>{on ? 'Shown' : 'Hidden'}</span><input type="checkbox" class="toggle" checked={on} onChange={() => save({ ...cfg, items: on ? cfg.items.filter((x) => x !== k) : [...cfg.items, k] })} /></label>
       </div>
       {on ? <>
-        <Card title="Show as">
+        <MbCard title="Show as">
           <div class="field col"><Tiles label="Label" value={st.label as ItemStyle['label']} options={labelTiles} onChange={(v) => save(with_({ label: v }))} /></div>
           {k !== 'net' && k !== 'agent' && !insideBattery && <div class="field col"><span class="field-label">Layout</span><Tiles label="Layout" value={layout} options={layoutTiles} onChange={(v) => save(with_({ layout: v }))} /></div>}
           {k === 'net' && <div class="field"><label for="mbn">Upload over download<div class="hint" style={{ margin: 0 }}>One narrow column instead of two side by side.</div></label>
             <input id="mbn" type="checkbox" checked={cfg.net_stack} onChange={(e) => save({ ...cfg, net_stack: e.currentTarget.checked })} /></div>}
-        </Card>
-        {k === 'agent' && <Card title="Look">
+        </MbCard>
+        {k === 'agent' && <MbCard title="Look">
           <div class="field col"><span class="field-label">While working</span><Tiles label="While working" value={cfg.agent_motion || 'ring'} onChange={(v) => save({ ...cfg, agent_motion: v })} options={[
             ['ring', <span class="look-demo look-ring" />, 'Ring'], ['pulse', <span class="look-demo look-pulse" />, 'Pulse'], ['dots', <span class="look-demo look-dots"><i /><i /><i /></span>, 'Dots']]} /></div>
-          <div class="field col"><span class="field-label">When done</span><Tiles label="When done" value={['burst', 'dot', 'spark'].includes(cfg.agent_done) ? cfg.agent_done : 'burst'} onChange={(v) => save({ ...cfg, agent_done: v })} options={[
-            ['burst', <span class="look-done-spark">✺</span>, 'Burst'], ['dot', <span class="look-done-dot" />, 'Dot'], ['spark', <span class="look-done-spark">✦</span>, 'Spark']]} /></div>
-          {IS_MAC && <div class="field"><label for="mba" title="A turning ring redraws the menu bar 4 times a second while an agent works; a still one costs nothing">Animate while working</label>
+          <div class="field col"><span class="field-label">When done, until you look</span><Tiles label="When done" value={['check', 'badge', 'ring'].includes(cfg.agent_done) ? cfg.agent_done : 'check'} onChange={(v) => save({ ...cfg, agent_done: v })} options={[
+            ['check', <svg width="16" height="16" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1.6 6.6l3 3L10.6 3" /></svg>, 'Check'],
+            ['badge', <svg width="16" height="16" viewBox="0 0 12 12"><circle cx="6" cy="6" r="6" fill="currentColor" /><path d="M3.2 6.2l1.9 1.9 3.6-4" fill="none" stroke="var(--card)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>, 'Badge'],
+            ['ring', <svg width="16" height="16" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="5.3" stroke-width="1.1" /><path d="M3.6 6.2l1.6 1.6 3.2-3.5" stroke-width="1.4" /></svg>, 'Ring']]} /></div>
+          {IS_MAC && <div class="field"><label for="mba" title="Played by macOS itself, so it costs DeviceTally nothing. Off, or with Reduce Motion: a still mark.">Animate while working</label>
             <input id="mba" type="checkbox" checked={cfg.agent_animate} onChange={(e) => save({ ...cfg, agent_animate: e.currentTarget.checked })} /></div>}
-        </Card>}
-        <Card title="Size">
+        </MbCard>}
+        <MbCard title="Size">
           <div class="field"><SizeControl id={`sz-${k}`} value={Math.round((st.scale || 1) * 100)} live={(v) => live(with_({ scale: v / 100 }))} save={(v) => save(with_({ scale: v / 100 }))} /></div>
-        </Card>
-        <Card title="Colour">
+        </MbCard>
+        <MbCard title="Colour">
           {k === 'agent' && <div class="field"><label for="ringc">State colours<div class="hint" style={{ margin: 0 }}>Orange working, red needs you, green done. Off: the menu bar's own colour; the shapes still differ.</div></label>
             <input id="ringc" type="checkbox" checked={cfg.ring_color} onChange={(e) => save({ ...cfg, ring_color: e.currentTarget.checked })} /></div>}
           {(k !== 'agent' || st.label === 'text' || st.label === 'icon') && <div class="field"><span>{k === 'agent' ? 'Word' : insideBattery ? 'Battery' : 'Number'}</span><ColorPick label="Number colour" value={st.color} onChange={(v) => save(with_({ color: v }))} /></div>}
           {k !== 'net' && k !== 'agent' && !insideBattery && <div class="field"><span>{k === 'clock' ? 'Icon' : 'Label'}</span><ColorPick label="Label colour" value={st.label_color} onChange={(v) => save(with_({ label_color: v }))} /></div>}
-        </Card>
-        {k === 'clock' && st.label !== 'icon' && <Card title="Format">
+        </MbCard>
+        {k === 'clock' && st.label !== 'icon' && <MbCard title="Format">
           <div class="field"><span>Hours</span><Seg label="Hours" value={c.hour12 ? '12' : '24'} options={[['24', '24-hour'], ['12', '12-hour']] as const} onChange={(v) => clock({ hour12: v === '12' })} /></div>
           {c.hour12 && <div class="field"><label for="ck-ampm">Show AM/PM</label><input id="ck-ampm" type="checkbox" checked={c.ampm} onChange={(e) => clock({ ampm: e.currentTarget.checked })} /></div>}
           <div class="field"><label for="ck-wd">Day of the week (Sat)</label><input id="ck-wd" type="checkbox" checked={c.weekday} onChange={(e) => clock({ weekday: e.currentTarget.checked })} /></div>
@@ -1427,7 +1483,7 @@ function ItemPane({ k, cfg, save, live }: { k: string; cfg: MenuBarCfg; save: (c
           <Slider id="ck-sp" label="Space between parts" hint="Tightens a long date and time without changing the other items." min={0} max={3} step={1}
             value={CLOCK_SPACING.indexOf(c.spacing ?? '') < 0 ? 2 : CLOCK_SPACING.indexOf(c.spacing ?? '')} fmt={(v) => ['Tight', 'Thin', 'Normal', 'Wide'][v]}
             live={(v) => live({ ...cfg, clock: { ...c, spacing: CLOCK_SPACING[v] } })} save={(v) => clock({ spacing: CLOCK_SPACING[v] })} />
-        </Card>}
+        </MbCard>}
         {k === 'agent' && <AgentAlerts cfg={cfg} save={save} live={live} />}
         {k === 'disk' && <DiskAlert cfg={cfg} save={save} />}
         <p class="hint">{k === 'agent' ? <>A ring turns while an agent works, ! when it needs you, ✓ when it's done. Click it in the menu bar to see each agent.</>
@@ -1447,20 +1503,20 @@ function GeneralPane({ cfg, save, live }: { cfg: MenuBarCfg; save: (c: MenuBarCf
     <div class="mb-pane">
       <div class="mb-pane-head"><div class="mb-title"><span class="mb-title-icon"><NavIcon k="general" /></span><div><h2>General</h2><span class="hint" style={{ margin: 0 }}>For every item. Each item's own look is under its name.</span></div></div></div>
       <div class="field" style={{ justifyContent: 'flex-end', padding: 0, border: 0 }}>
-        <button class="btn" title="Keeps your items and their order" onClick={() => save({ ...cfg, font: 'system', weight: 'regular', label_color: '', value_color: '', ring_color: false, labels: true, layout: 'row', scale: 0, gap_pt: null, agent_motion: 'ring', agent_done: 'burst', styles: {} })}>Reset to the default look</button>
+        <button class="btn" title="Keeps your items and their order" onClick={() => save({ ...cfg, font: 'system', weight: 'regular', label_color: '', value_color: '', ring_color: false, labels: true, layout: 'row', scale: 0, gap_pt: null, agent_motion: 'ring', agent_animate: true, agent_done: 'check', styles: {} })}>Reset to the default look</button>
       </div>
-      <Card title="Items">
+      <MbCard title="Items">
         <div class="field col"><Tiles label="Items" value={cfg.combined ? 'one' : 'separate'} onChange={(v) => save({ ...cfg, combined: v === 'one' })} options={[
           ['separate', <span class="sep-sample"><i /><i /><i /></span>, 'Separate items · each opens its own panel'],
           ['one', <span class="sep-sample one"><i /></span>, 'One combined item · opens everything'],
         ]} /></div>
         {cfg.combined && <Slider id="mbw" label="Maximum width" hint="Items past it are left out. macOS hides a whole item that doesn't fit next to the notch, so a limit keeps the first items visible." min={80} max={1000} step={10} value={cfg.max_width > 0 ? cfg.max_width : 1000} fmt={(v) => (v >= 1000 ? 'No limit' : `${v} pt`)}
           live={(v) => live({ ...cfg, max_width: v >= 1000 ? 0 : v })} save={(v) => save({ ...cfg, max_width: v >= 1000 ? 0 : v })} />}
-      </Card>
-      <Card title="Text size">
+      </MbCard>
+      <MbCard title="Text size">
         <div class="field"><SizeControl id="mbs" value={Math.round(presetScale(cfg) * 100)} live={(v) => live({ ...cfg, scale: v / 100 })} save={(v) => save({ ...cfg, scale: v / 100 })} /></div>
-      </Card>
-      <Card title="Typeface">
+      </MbCard>
+      <MbCard title="Typeface">
         <div class="field"><span>Weight</span><Seg label="Weight" value={cfg.weight} options={[['regular', 'Regular'], ['medium', 'Medium'], ['bold', 'Bold']] as const} onChange={(v) => save({ ...cfg, weight: v })} /></div>
         <div class="field"><label for="mbf">Font</label>
           <select id="mbf" value={cfg.font} onChange={(e) => save({ ...cfg, font: e.currentTarget.value })}>
@@ -1468,10 +1524,10 @@ function GeneralPane({ cfg, save, live }: { cfg: MenuBarCfg; save: (c: MenuBarCf
           </select></div>
         <div class="field"><label for="mbl">Labels when an item says "Default"<div class="hint" style={{ margin: 0 }}>T, CPU, MEM, arrows; spelled out with Label on top.</div></label>
           <input id="mbl" type="checkbox" checked={cfg.labels} onChange={(e) => save({ ...cfg, labels: e.currentTarget.checked })} /></div>
-      </Card>
-      <Card title="Spacing">
+      </MbCard>
+      <MbCard title="Spacing">
         <Slider id="mbg" label="Between items" hint={cfg.combined ? undefined : "The gap between DeviceTally\u2019s menu-bar items. 0 puts them right next to each other."} min={0} max={12} step={0.5} value={presetGap(cfg)} fmt={(v) => `${v} pt`} live={(v) => live({ ...cfg, gap_pt: v })} save={(v) => save({ ...cfg, gap_pt: v })} />
-      </Card>
+      </MbCard>
     </div>
   )
 }
@@ -1479,20 +1535,20 @@ function GeneralPane({ cfg, save, live }: { cfg: MenuBarCfg; save: (c: MenuBarCf
 /** Agent notifications and sounds (inside Agent status; they work whether or not the ring is shown). */
 function AgentAlerts(_: { cfg: MenuBarCfg; save: (c: MenuBarCfg) => void; live: (c: MenuBarCfg) => void }) {
   return (
-    <Card title="Notifications and sounds">
+    <MbCard title="Notifications and sounds">
       <div class="field"><span>Per project and event, with sounds, quiet hours and your phone</span>
         <button class="btn primary" onClick={() => window.dispatchEvent(new CustomEvent('dt:tab', { detail: 'alerts' }))}>Alerts →</button></div>
-    </Card>
+    </MbCard>
   )
 }
 
 /** Disk alert (inside Disk free). */
 function DiskAlert({ cfg, save }: { cfg: MenuBarCfg; save: (c: MenuBarCfg) => void }) {
   return (
-    <Card title="Alert">
+    <MbCard title="Alert">
       <div class="field"><label for="mbdk">Notify when the disk is filling up<div class="hint" style={{ margin: 0 }}>At 80% and 90% full.</div></label>
         <input id="mbdk" type="checkbox" checked={cfg.alerts.disk_alert} onChange={(e) => save({ ...cfg, alerts: { ...cfg.alerts, disk_alert: e.currentTarget.checked } })} /></div>
-    </Card>
+    </MbCard>
   )
 }
 
@@ -1530,17 +1586,17 @@ function OtherOsPane({ cfg }: { cfg: MenuBarCfg }) {
   }, [cfg])
   return (
     <div class="mb-pane">
-      <Card title={IS_LINUX ? 'In the top bar' : 'In the system tray'}>
+      <MbCard title={IS_LINUX ? 'In the top bar' : 'In the system tray'}>
         <div class="field col"><span class="hint" style={{ margin: 0 }}>{IS_LINUX ? 'Next to the DeviceTally icon:' : 'When you point at the DeviceTally icon:'}</span>
           <div class="os-preview num">{text || 'Only the DeviceTally icon'}</div></div>
         <p class="hint" style={{ margin: 0 }}>Turn items on or off and drag them into order on the left. Colours, fonts, sizes and separate items are macOS-only.</p>
-      </Card>
-      <Card title="Opening DeviceTally">
+      </MbCard>
+      <MbCard title="Opening DeviceTally">
         <p class="hint" style={{ margin: 0 }}>{IS_LINUX
           ? 'Click the DeviceTally icon to open its menu, then Open DeviceTally. (Linux trays open the menu on click.)'
           : 'Click the DeviceTally icon, or right-click it for its menu.'}</p>
         {IS_LINUX && <p class="hint" style={{ margin: 0 }}>Don't see the icon on GNOME (e.g. Debian or Fedora)? Install and turn on the "AppIndicator and KStatusNotifierItem Support" extension. Ubuntu has it on already.</p>}
-      </Card>
+      </MbCard>
     </div>
   )
 }
@@ -1653,6 +1709,7 @@ function SettingsTab({ st, refresh, signIn }: { st: Status; refresh: () => void;
   if (!st.signed_in) {
     return (
       <div class="page">
+        <div class="page-head" data-tauri-drag-region><h1>Settings</h1></div>
         {st.local && !adminSignIn ? null : adminSignIn ? <div class="embedded-signin"><SignIn back={() => setAdminSignIn(false)} done={refresh} /></div> : (
           <section class="section"><h2>Admin</h2>
             <div class="group"><div class="field">
@@ -1670,6 +1727,7 @@ function SettingsTab({ st, refresh, signIn }: { st: Status; refresh: () => void;
   }
   return (
     <div class="page">
+      <div class="page-head" data-tauri-drag-region><h1>Settings</h1></div>
       <ConnectionGroup st={st} refresh={refresh} />
       <ServerGroup />
       {st.this_device_connected && <LockGroup />}
@@ -1688,6 +1746,24 @@ const MODULES: [keyof Modules, string, string][] = [
   ['devices', 'Devices', 'Other computers\' health (admin)'],
 ]
 
+/** DeviceTally's own footprint right now, so "light" is something you can check. */
+function SelfUsage() {
+  const [u, setU] = useState<[number, number] | null>(null)
+  useEffect(() => {
+    const load = () => document.visibilityState === 'visible' && invoke<[number, number]>('self_usage').then(setU, () => {})
+    load()
+    const t = setInterval(load, 4000)
+    return () => clearInterval(t)
+  }, [])
+  if (!u) return null
+  return (
+    <div class="field" title="This window adds its own web view while it is open; with it closed, only the menu bar part runs.">
+      <span>DeviceTally right now<div class="hint" style={{ margin: 0 }}>Memory and CPU of the app itself</div></span>
+      <span class="strip-stats" style={{ gridAutoColumns: 'auto' }}><Stat value={Math.round(u[0] / 1e6)} unit="MB" label="Memory" /><Stat value={u[1].toFixed(1)} unit="%" label="CPU" /></span>
+    </div>
+  )
+}
+
 /** What DeviceTally does on this computer. Agent alerts are always on; off means not loaded. */
 function ModulesGroup() {
   const [m, setM] = useState<Modules | null>(null)
@@ -1698,7 +1774,8 @@ function ModulesGroup() {
   return (
     <section class="section"><h2>What DeviceTally does</h2>
       <div class="group">
-        <div class="field"><span>Agent alerts<div class="hint" style={{ margin: 0 }}>Always on</div></span><span class="val">✓</span></div>
+        <SelfUsage />
+        <div class="field"><span>Agent alerts<div class="hint" style={{ margin: 0 }}>Always on</div></span><span class="val">On</span></div>
         {MODULES.map(([k, label, hint]) => (
           <div class="field" key={k}><label for={`mod-${k}`}>{label}<div class="hint" style={{ margin: 0 }}>{hint}</div></label>
             <input id={`mod-${k}`} type="checkbox" checked={m[k]} onChange={(e) => set({ ...m, [k]: e.currentTarget.checked })} /></div>
@@ -1803,33 +1880,38 @@ export function MainWindow() {
   if (!st || !mods) return <div class="main" />
   const admin = st.signed_in
   const connected = admin || st.this_device_connected || !!st.local
-  if (!connected) return <div class="main"><Onboarding done={refresh} /></div>
+  if (!connected) return <div class="main"><div class="top-drag" data-tauri-drag-region /><Onboarding done={refresh} /></div>
   const tabs: [string, string][] = [
-    ['agents', 'Agents'], ['week', 'Your week'], ['overview', 'Usage'], ['alerts', 'Alerts'],
-    ...(!st.local ? [['sessions', 'Sessions'] as [string, string]] : []),
-    ...(admin ? [['devices', 'Devices'] as [string, string]] : []),
+    ['agents', 'Agents'], ['week', 'Your week'],
+    ...(mods.usage ? [['overview', 'Usage'] as [string, string]] : []),
+    ...(mods.usage && !st.local ? [['sessions', 'Sessions'] as [string, string]] : []),
+    ['context', 'Context'], ['alerts', 'Alerts'],
+    ...(mods.system ? [['system', 'System'] as [string, string]] : []),
     ...(mods.storage ? [['storage', 'Storage'] as [string, string]] : []),
-    ['menubar', 'Menu bar'], ['about', 'About me'], ['settings', 'Settings'],
+    ...(admin ? [['devices', 'Devices'] as [string, string]] : []),
   ]
-  const usageOff = !mods.usage
-  const shown = tabs.filter(([k]) => !(usageOff && (k === 'overview' || k === 'sessions')))
-  const current = shown.some(([k]) => k === tab) ? tab : 'agents'
+  const foot: [string, string][] = [['menubar', IS_MAC ? 'Menu bar' : 'Tray'], ['about', 'About me'], ['settings', 'Settings']]
+  const current = [...tabs, ...foot].some(([k]) => k === tab) ? tab : 'agents'
   return (
     <div class="shell">
       <nav class="side" role="tablist" aria-orientation="vertical">
-        <AppTitle />
-        {shown.slice(0, -3).map(([k, l]) => <SideTab key={k} k={k} l={l} current={current} set={setTab} badge={k === 'agents' ? waiting : 0} />)}
+        {IS_MAC && <div class="side-drag" data-tauri-drag-region />}
+        <div class="side-brand" data-tauri-drag-region><Logo />DeviceTally</div>
+        {tabs.map(([k, l]) => <SideTab key={k} k={k} l={l} current={current} set={setTab} badge={k === 'agents' ? waiting : 0} />)}
         <div class="side-foot">
           {!admin && !st.local && <button onClick={() => { setSignIn(true); setTab('settings') }}><SideIcon k="admin" />Sign in as admin</button>}
-          {shown.slice(-3).map(([k, l]) => <SideTab key={k} k={k} l={l} current={current} set={setTab} />)}
+          {foot.map(([k, l]) => <SideTab key={k} k={k} l={l} current={current} set={setTab} />)}
         </div>
       </nav>
       <main key={`${current}-${admin}`}>
+        <div class="top-drag" data-tauri-drag-region />
         {admin && <ServerBanner />}
         {current === 'agents' && <AgentsTab />}
         {current === 'week' && <WeekTab cost={admin ? null : weekCost} />}
         {current === 'overview' && <OverviewTab admin={admin} />}
+        {current === 'context' && <ContextTab />}
         {current === 'alerts' && <AlertsTab />}
+        {current === 'system' && <SystemTab />}
         {current === 'sessions' && <SessionsTab admin={admin} />}
         {current === 'devices' && <DevicesTab server={st.server} />}
         {current === 'storage' && <StorageTab />}
@@ -1842,17 +1924,19 @@ export function MainWindow() {
 }
 
 const SIDE_ICON: Record<string, ComponentChildren> = {
-  agents: <><circle cx="8" cy="8" r="5.5" /><path d="M8 2.5a5.5 5.5 0 0 1 5.5 5.5" stroke-width="2" /></>,
-  week: <><rect x="2.5" y="3.5" width="11" height="10" rx="1.5" /><path d="M2.5 6.5h11M5.5 2v3M10.5 2v3" /></>,
-  overview: <path d="M3 13V8M6.3 13V4.5M9.7 13V7M13 13V3" />,
-  alerts: <><path d="M4.5 11V7.5a3.5 3.5 0 0 1 7 0V11l1 1.2H3.5z" /><path d="M7 13.5a1.2 1.2 0 0 0 2 0" /></>,
-  sessions: <><path d="M3 4.5h10M3 8h10M3 11.5h6" /></>,
-  devices: <><rect x="2" y="3" width="12" height="8" rx="1.2" /><path d="M5.5 13.5h5" /></>,
+  agents: <><circle cx="8" cy="8" r="5.5" opacity=".4" /><path d="M8 2.5a5.5 5.5 0 0 1 5.5 5.5" /></>,
+  week: <><rect x="2.5" y="3.5" width="11" height="10" rx="2" /><path d="M2.5 6.8h11M5.5 2v2.5M10.5 2v2.5" /></>,
+  overview: <path d="M3 13V8.5M6.3 13V4.5M9.7 13V7M13 13V3" />,
+  context: <><path d="M4 2.5h5.5L12.5 5.5v8H4z" /><path d="M9.5 2.5v3h3M6 8.5h4.5M6 11h3" /></>,
+  alerts: <><path d="M4.5 11V7.5a3.5 3.5 0 0 1 7 0V11l1 1.2H3.5z" /><path d="M7 13.7a1.2 1.2 0 0 0 2 0" /></>,
+  system: <><rect x="4.5" y="4.5" width="7" height="7" rx="1.5" /><path d="M6.5 2.5v2M9.5 2.5v2M6.5 11.5v2M9.5 11.5v2M2.5 6.5h2M2.5 9.5h2M11.5 6.5h2M11.5 9.5h2" /></>,
+  sessions: <path d="M3 4.5h10M3 8h10M3 11.5h6" />,
+  devices: <><rect x="2" y="3" width="12" height="8" rx="1.5" /><path d="M5.5 13.5h5" /></>,
   storage: <><ellipse cx="8" cy="4.5" rx="5" ry="2" /><path d="M3 4.5v7c0 1.1 2.2 2 5 2s5-.9 5-2v-7M3 8c0 1.1 2.2 2 5 2s5-.9 5-2" /></>,
-  menubar: <><rect x="2" y="3" width="12" height="10" rx="1.5" /><path d="M2 6h12" /></>,
+  menubar: <><rect x="2" y="3" width="12" height="10" rx="2" /><path d="M2 6h12" /></>,
   about: <><circle cx="8" cy="5.5" r="2.5" /><path d="M3.5 13.5a4.5 4.5 0 0 1 9 0" /></>,
   settings: <><circle cx="8" cy="8" r="2" /><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M3.6 12.4L5 11M11 5l1.4-1.4" /></>,
-  admin: <><rect x="3.5" y="7" width="9" height="6.5" rx="1.2" /><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" /></>,
+  admin: <><rect x="3.5" y="7" width="9" height="6.5" rx="1.5" /><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" /></>,
 }
 const SideIcon = ({ k }: { k: string }) => <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{SIDE_ICON[k]}</svg>
 function SideTab({ k, l, current, set, badge }: { k: string; l: string; current: string; set: (k: string) => void; badge?: number }) {

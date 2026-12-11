@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FCFCFD"/><stop offset="1" stop-color="#E6E8ED"/></linearGradient>
+    <mask id="gap"><rect width="1024" height="1024" fill="#fff"/><path d="M262 637L762 387" stroke="#000" stroke-width="116" stroke-linecap="round"/></mask>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185.4" fill="url(#plate)"/>
+  <rect x="100.5" y="100.5" width="823" height="823" rx="185" fill="none" stroke="#000" stroke-opacity=".06"/>
+  <g mask="url(#gap)" fill="#26282D">
+    <rect x="322" y="336" width="60" height="352" rx="30"/>
+    <rect x="428" y="336" width="60" height="352" rx="30"/>
+    <rect x="536" y="336" width="60" height="352" rx="30"/>
+    <rect x="642" y="336" width="60" height="352" rx="30"/>
+  </g>
+  <path d="M262 637L762 387" stroke="#4072C5" stroke-width="60" stroke-linecap="round"/>
+</svg>

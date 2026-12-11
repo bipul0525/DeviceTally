@@ -1,18 +1,28 @@
-// Agents (today as lanes) and Your week (agent time vs waiting for you), from the agents' own
-// changes of state on this computer (docs/dev/DESIGN.md, 2.0 → Screens). Personal, never ranked.
+// Agents (now, and today as lanes) and Your week (agent time vs waiting for you), from the agents'
+// own changes of state and transcripts on this computer (docs/dev/DESIGN.md, 2.1). What an agent is
+// doing (its tool, files, skills) is read here and shown here only; it is never uploaded.
 import { invoke } from '@tauri-apps/api/core'
 import { useEffect, useState } from 'preact/hooks'
-import { DayBars, Empty, Lanes, Stat, StateMark, span, STATE_COLOR, type Lane, type Seg } from './ui'
+import { Card, Chip, DayBars, Empty, Lanes, Meter, inkRamp, INK_BAR, Share, Stat, StateMark, short, span, STATE_COLOR, type Lane, type Seg } from './ui'
+import { modelName } from './brands'
 
 export type Live = { id: string; state: 'working' | 'waiting' | 'done'; since: number; started: number; project: string; tool: string; prompt: string }
 type Change = { at: number; id: string; project: string; tool: string; state: string }
 type Finished = { at: number; took: number; project: string; tool: string; prompt: string }
+export type Detail = {
+  model?: string; title?: string; context_tokens?: number; tool_calls?: number; compactions?: number
+  tools?: { name: string; count: number }[]; files?: { path: string; edits: number }[]; skills?: string[]
+  subagents?: { type: string; description: string; count: number }[]; mcp?: { server: string; count: number }[]
+  todos?: { done: number; doing: number; todo: number; current?: string }; last?: { tool: string; what: string; at: number }
+  lines_added?: number; lines_removed?: number; cost_usd?: number; instructions?: string[]
+}
 
 const DAY = 86_400_000
 const startOfDay = (t: number) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime() }
 const toolName = (t: string) => (t === 'codex' ? 'Codex' : 'Claude Code')
 const place = (project: string, tool: string) => project || toolName(tool)
 const median = (v: number[]) => { if (!v.length) return 0; const s = [...v].sort((a, b) => a - b); return s[Math.floor(s.length / 2)] }
+const clock = (t: number) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
 /** Stretches of working and waiting per session, between `from` and `to`, from the changes. */
 export function stretches(changes: Change[], live: Live[], from: number, to: number): (Seg & { id: string; project: string })[] {
@@ -46,7 +56,7 @@ function useAgents(days: number) {
       const t = Date.now()
       setNow(t)
       invoke<Live[]>('activity').then(setLive, () => {})
-      invoke<Change[]>('agent_timeline', { since: startOfDay(t) - days * DAY }) // a day more: stretches still open at the start.then(setChanges, () => {})
+      invoke<Change[]>('agent_timeline', { since: startOfDay(t) - days * DAY }).then(setChanges, () => {}) // a day more: stretches still open at the start
       invoke<Finished[]>('agent_history').then(setDone, () => {})
     }
     load()
@@ -54,6 +64,55 @@ function useAgents(days: number) {
     return () => clearInterval(id)
   }, [days])
   return { live, changes, done, now }
+}
+
+/** What each running agent is doing, from its transcript (every 6 s while any runs and this is shown). */
+function useDetail(active: boolean) {
+  const [d, setD] = useState<Record<string, Detail>>({})
+  useEffect(() => {
+    if (!active) return
+    const load = () => document.visibilityState === 'visible' && invoke<Record<string, Detail>>('agent_detail').then(setD, () => {})
+    load()
+    const id = setInterval(load, 6000)
+    return () => clearInterval(id)
+  }, [active])
+  return d
+}
+
+const WINDOW = (tokens: number) => (tokens > 200_000 ? 1_000_000 : 200_000)
+
+function AgentCard({ l, d, now }: { l: Live; d?: Detail; now: number }) {
+  const tools = d?.tools ?? []
+  const top = tools.slice(0, 4), rest = tools.slice(4).reduce((n, t) => n + t.count, 0)
+  const ctx = d?.context_tokens ?? 0
+  const files = d?.files ?? []
+  return (
+    <section class="card agent-card">
+      <div class="top">
+        <StateMark state={l.state} />
+        <b class="clip">{place(l.project, l.tool)}</b>
+        {l.state === 'waiting' ? <Chip color="var(--c-wait)">Needs you · {span(now - l.since)}</Chip> : <span class="stat-label num">{span(now - (l.started || l.since))}</span>}
+      </div>
+      {(d?.title || l.prompt) && <div class="prompt clip" title={l.prompt}>{d?.title || l.prompt}</div>}
+      {d?.last && l.state === 'working' && <div class="doing" title="What it is doing now"><span class="mono clip"><b>{d.last.tool}</b>{d.last.what && `  ${d.last.what}`}</span></div>}
+      {tools.length > 0 && <Share value={(n) => String(n)} parts={[...top.map((t, i) => ({ label: t.name, value: t.count, color: inkRamp(i) })), ...(rest ? [{ label: 'Other', value: rest, color: inkRamp(4) }] : [])]} />}
+      {ctx > 0 && (
+        <div class="hbar-row" title="How full the model's context window is">
+          <span class="stat-label">Context</span><span class="v num">{short(ctx)} of {short(WINDOW(ctx))}</span>
+          <Meter parts={[{ value: ctx, color: ctx / WINDOW(ctx) > 0.8 ? 'var(--c-wait)' : INK_BAR }]} max={WINDOW(ctx)} />
+        </div>
+      )}
+      <div class="facts">
+        {d?.model && <Chip title={d.model}>{modelName(d.model)}</Chip>}
+        {files.length > 0 && <Chip title={files.map((f) => `${f.path} (${f.edits})`).join('\n')}>{files.length} {files.length === 1 ? 'file' : 'files'}{(d?.lines_added || d?.lines_removed) ? ` · +${d?.lines_added ?? 0} −${d?.lines_removed ?? 0}` : ''}</Chip>}
+        {(d?.subagents?.length ?? 0) > 0 && <Chip color="var(--c-alt)" title={d!.subagents!.map((s) => `${s.type}: ${s.description}`).join('\n')}>{d!.subagents!.reduce((n, s) => n + s.count, 0)} subagents</Chip>}
+        {d?.skills?.map((s) => <Chip key={s} color="var(--c-done)" title="Skill used in this task">{s}</Chip>)}
+        {d?.mcp?.map((m) => <Chip key={m.server} title={`MCP server, ${m.count} calls`}>{m.server}</Chip>)}
+        {d?.todos && <Chip title={d.todos.current}>To-do {d.todos.done}/{d.todos.done + d.todos.doing + d.todos.todo}</Chip>}
+        {(d?.compactions ?? 0) > 0 && <Chip color="var(--c-wait)" title="Times the conversation was compacted to fit">Compacted {d!.compactions}×</Chip>}
+      </div>
+    </section>
+  )
 }
 
 export function AgentsTab() {
@@ -65,47 +124,37 @@ export function AgentsTab() {
   const finished = done.filter((d) => d.at >= today)
   const names = [...new Set([...segs.map((s) => s.project), ...finished.map((f) => place(f.project, f.tool))])]
   const lanes: Lane[] = names.map((name) => ({ name, segs: segs.filter((s) => s.project === name), done: finished.filter((f) => place(f.project, f.tool) === name).map((f) => f.at) }))
-  const waited = segs.filter((s) => s.state === 'waiting').reduce((n, s) => n + s.to - s.from, 0)
+  const sum = (state: string) => segs.filter((s) => s.state === state).reduce((n, s) => n + s.to - s.from, 0)
   const working = live.filter((l) => l.state === 'working' && now - l.since < 3 * 3600_000)
   const waiting = live.filter((l) => l.state === 'waiting' && now - l.since < DAY)
+  const detail = useDetail(working.length + waiting.length > 0)
   const longest = finished.reduce<Finished | null>((m, f) => (!m || f.took > m.took ? f : m), null)
-  const waitsBy = new Map<string, number>()
-  for (const s of segs) if (s.state === 'waiting') waitsBy.set(s.project, (waitsBy.get(s.project) ?? 0) + 1)
-  const mostWaits = [...waitsBy].sort((a, b) => b[1] - a[1])[0]
   return (
     <div class="page">
-      <div class="page-head"><h1>Agents</h1></div>
-      <div class="stat-row">
-        <Stat value={working.length} label="Working" tone={STATE_COLOR.working} />
-        <Stat value={waiting.length} label="Needs you" tone={STATE_COLOR.waiting} />
-        <Stat value={finished.length} label="Done today" tone={STATE_COLOR.done} />
-        <Stat value={waited ? span(waited) : '0'} label="You waited" title="Time agents spent waiting for your answer today" />
-      </div>
-      {(waiting.length > 0 || working.length > 0) && (
-        <section class="card2"><h2>Now</h2>
-          {[...waiting, ...working].map((l) => (
-            <div class="agent-row" key={l.id}><StateMark state={l.state} />
-              <span class="what"><b>{place(l.project, l.tool)}</b>{l.prompt && <small>“{l.prompt}”</small>}</span>
-              <span class="t num">{span(now - (l.state === 'working' && l.started ? l.started : l.since))}</span></div>
-          ))}
-        </section>
-      )}
-      <section class="card2"><h2>Today<span class="spacer" /><span class="legend"><span><i class="dot" style={{ background: STATE_COLOR.working }} />Working</span><span><i class="dot" style={{ background: STATE_COLOR.waiting }} />Waiting for you</span><span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><StateMark state="done" size={9} />Done</span></span></h2>
-        {lanes.length ? <Lanes lanes={lanes} from={from} to={now} /> : <Empty><StateMark state="idle" size={22} />No agent ran today yet.</Empty>}
-      </section>
-      {(longest || mostWaits) && (
-        <div class="grid2">
-          {longest && longest.took > 0 && <section class="card2"><h2>Longest task</h2><Stat value={span(longest.took)} label={place(longest.project, longest.tool)} title={longest.prompt} /></section>}
-          {mostWaits && <section class="card2"><h2>Most waits</h2><Stat value={mostWaits[1]} label={mostWaits[0]} title="Times an agent stopped to ask you, today" /></section>}
+      <div class="page-head" data-tauri-drag-region><h1>Agents</h1></div>
+      <Card>
+        <div class="strip-stats">
+          <Stat value={working.length} label="Working" tone={STATE_COLOR.working} />
+          <Stat value={waiting.length} label="Need you" tone={STATE_COLOR.waiting} />
+          <Stat value={finished.length} label="Done today" tone={STATE_COLOR.done} />
+          <Stat value={sum('waiting') ? span(sum('waiting')) : '0'} label="You kept them waiting" title="Time agents spent waiting for your answer today" />
         </div>
-      )}
+      </Card>
+      {(waiting.length > 0 || working.length > 0) && <div class="grid2">{[...waiting, ...working].map((l) => <AgentCard key={l.id} l={l} d={detail[l.id]} now={now} />)}</div>}
+      <Card label="Today" take={lanes.length ? `${span(sum('working'))} of agent work in ${lanes.length} ${lanes.length === 1 ? 'project' : 'projects'}` : undefined}
+        right={<span class="legend"><span><i class="dot" style={{ background: STATE_COLOR.working }} />Working</span><span><i class="dot" style={{ background: STATE_COLOR.waiting }} />Waiting for you</span><span><StateMark state="done" size={10} />&nbsp;Done</span></span>}>
+        {lanes.length ? <Lanes lanes={lanes} from={from} to={now} /> : <Empty><StateMark state="idle" size={24} />No agent has run today.</Empty>}
+        {longest && longest.took > 0 && <span class="stat-label">Longest task: {place(longest.project, longest.tool)}, {span(longest.took)}</span>}
+      </Card>
       {finished.length > 0 && (
-        <details class="card2"><summary>Finished today · {finished.length}</summary>
-          {finished.map((f, i) => (
-            <div class="agent-row" key={i}><StateMark state="done" />
-              <span class="what"><b>{place(f.project, f.tool)}</b>{f.prompt && <small>“{f.prompt}”</small>}</span>
-              <span class="t num">{new Date(f.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}{f.took > 0 && ` · ${span(f.took)}`}</span></div>
-          ))}
+        <details class="card"><summary>Finished today · {finished.length}</summary>
+          <div class="rows">
+            {finished.map((f, i) => (
+              <div class="agent-row" key={i}><StateMark state="done" />
+                <span class="what"><b>{place(f.project, f.tool)}</b>{f.prompt && <small>{f.prompt}</small>}</span>
+                <span class="t num">{clock(f.at)}{f.took > 0 && ` · ${span(f.took)}`}</span></div>
+            ))}
+          </div>
         </details>
       )}
     </div>
@@ -138,25 +187,39 @@ export function WeekTab({ cost }: { cost: number | null }) {
   })
   const parallel = union(work) ? sum(work) / union(work) : 0
   if (!segs.length && !finished.length) {
-    return <div class="page"><div class="page-head"><h1>Your week</h1></div><Empty><StateMark state="idle" size={22} />Your week fills in as your agents work.</Empty></div>
+    return <div class="page"><div class="page-head" data-tauri-drag-region><h1>Your week</h1></div><Card><Empty><StateMark state="idle" size={24} />Your week fills in as your agents work.</Empty></Card></div>
   }
+  const projects = [...new Set(segs.map((s) => s.project))].map((p) => ({ p, w: sum(work.filter((s) => s.project === p)), q: sum(wait.filter((s) => s.project === p)) })).sort((a, b) => b.w - a.w).slice(0, 8)
+  const tasks = finished.filter((f) => f.took > 0).map((f) => f.took)
   return (
     <div class="page">
-      <div class="page-head"><h1>Your week</h1></div>
-      <div class="stat-row">
-        <Stat value={span(sum(work))} label="Agents worked" tone={STATE_COLOR.working} title="All agents' working time added up" />
-        <Stat value={span(sum(wait))} label="Waiting for you" tone={STATE_COLOR.waiting} />
-        <Stat value={wait.length ? span(median(wait.map((s) => s.to - s.from))) : '–'} label="Median reply" title="How long an agent usually waited for your answer" />
-        <Stat value={parallel ? parallel.toFixed(1) : '–'} label="Agents at once" title="On average, while any agent was working" />
-        <Stat value={finished.length} label="Tasks done" tone={STATE_COLOR.done} />
-        <Stat value={cost != null && finished.length ? `$${(cost / finished.length).toFixed(2)}` : '–'} label="Per task" title="This week's API-equivalent cost on this computer, divided by tasks done" />
+      <div class="page-head" data-tauri-drag-region><h1>Your week</h1></div>
+      <Card>
+        <div class="strip-stats">
+          <Stat value={span(sum(work))} label="Agents worked" tone={STATE_COLOR.working} title="All agents' working time added up" />
+          <Stat value={span(sum(wait))} label="Waiting for you" tone={STATE_COLOR.waiting} />
+          <Stat value={wait.length ? span(median(wait.map((s) => s.to - s.from))) : '–'} label="Your usual reply" title="How long an agent usually waited for your answer (median)" />
+          <Stat value={parallel ? parallel.toFixed(1) : '–'} label="Agents at once" title="On average, while any agent was working" />
+          <Stat value={finished.length} label="Tasks done" tone={STATE_COLOR.done} />
+          <Stat value={cost != null && finished.length ? `$${(cost / finished.length).toFixed(2)}` : tasks.length ? span(median(tasks)) : '–'} label={cost != null && finished.length ? 'Per task' : 'Usual task'} title={cost != null ? 'This week\'s API-equivalent cost on this computer, divided by tasks done' : 'Median task length'} />
+        </div>
+      </Card>
+      <div class="grid">
+        <Card span={7} label="Per day" take={`Agents worked ${span(sum(work))}${sum(wait) ? ` and waited for you ${span(sum(wait))}` : ', never waiting for you'}`}>
+          <DayBars days={days} a={['Agents working', STATE_COLOR.working]} b={['Waiting for you', STATE_COLOR.waiting]} />
+        </Card>
+        <Card span={5} label="By project" take={projects[0] ? `Most work in ${projects[0].p}` : undefined}>
+          <div class="hbars">
+            {projects.map((x) => (
+              <div class="hbar-row" key={x.p} title={`${x.p}: worked ${span(x.w)}${x.q ? `, waited ${span(x.q)}` : ''}`}>
+                <span class="clip">{x.p}</span><span class="v num">{span(x.w)}</span>
+                <Meter parts={[{ value: x.w, color: STATE_COLOR.working }, { value: x.q, color: STATE_COLOR.waiting }]} max={Math.max(1, ...projects.map((y) => y.w + y.q))} />
+              </div>
+            ))}
+          </div>
+        </Card>
       </div>
-      <section class="card2"><h2>Agent hours and waiting for you, per day</h2>
-        <DayBars days={days} a={['Agents working', STATE_COLOR.working]} b={['Waiting for you', STATE_COLOR.waiting]} />
-      </section>
-      {finished.length > 0 && (
-        <section class="card2"><h2>Median task</h2><Stat value={span(median(finished.filter((f) => f.took > 0).map((f) => f.took)) || 0)} label={`${finished.length} tasks this week`} /></section>
-      )}
     </div>
   )
 }
+

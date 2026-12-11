@@ -5,8 +5,8 @@
 <h1 align="center">DeviceTally: Claude Code usage, cost and agent status on every computer</h1>
 
 <p align="center">
-  <a href="https://github.com/bipul0525/devicetally/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/bipul0525/devicetally?label=download&color=0a84ff"></a>
-  <img alt="macOS, Windows, Linux, x64 and ARM64" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-x64%20%2B%20ARM64-30d158">
+  <a href="https://github.com/bipul0525/devicetally/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/bipul0525/devicetally?label=download&color=4072c5"></a>
+  <img alt="macOS, Windows, Linux, x64 and ARM64" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-x64%20%2B%20ARM64-29a077">
   <img alt="Menu bar, tray and terminal (CLI)" src="https://img.shields.io/badge/menu%20bar%20%C2%B7%20tray%20%C2%B7%20CLI-app-8e8e93">
   <img alt="Self-hosted on Cloudflare or Docker" src="https://img.shields.io/badge/self--hosted-Cloudflare%20free%20plan%20%C2%B7%20Docker-f38020">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-lightgrey"></a>
@@ -46,44 +46,28 @@ It runs on your own free Cloudflare Worker, or on any server with Docker, so you
 
 Network, CPU, memory, disk, battery, clock and your coding agents each get **their own menu-bar item**, and each opens **its own panel**, like [Stats](https://github.com/exelban/stats), next to your AI usage, agent status and storage. Prefer one item? Turn on **Combine into one item**.
 
-## Know when your agent is done
+## Know when your agent is done, and what it is doing
 
-Start a task in Claude Code, switch to something else. **Agent status** in your menu bar (the tray icon on Windows and Linux) moves while it works, shows **!** when it needs you (a permission or a question), and **✓** when it's done, with a notification that names the prompt (*"Done: Fix the flaky login test · took 7 min"*) and a sound. It works in the terminal, in VS Code and in other editors. Codex too.
+Start a task in Claude Code, switch to something else. **Agent status** in your menu bar (the tray icon on Windows and Linux) turns while it works, shows **!** when it needs you (a permission or a question), and a **check** when it's done, with a notification that names the prompt (*"Done: Fix the flaky login test · took 7 min"*) and a sound. When nothing runs, it rests as the DeviceTally mark. It works in the terminal, in VS Code and in other editors. Codex too.
 
-<p align="center"><img src="docs/assets/agent-status.gif" alt="The Agent status ring changes from working to needs you to done, with Mac notifications" width="760"></p>
+<p align="center"><img src="docs/assets/agent-states.png" alt="The four agent states in the menu bar: the DeviceTally mark when idle, a turning ring while working, an exclamation mark in a disc when it needs you, a check when done" width="760"></p>
 
-<table>
-<tr>
-<td width="42%" valign="top">
+The working animation is played by macOS itself, so it costs DeviceTally no CPU. Pick a **comet ring**, a **breathing pulse** or **wave dots**; when done, a **check**, a **badge** or a **ring**; in the menu bar's own colour or in muted blue, amber and green.
 
-### Today, your week, and alerts your way (2.0)
+### What each agent is doing, today and this week
 
 <table><tr>
-<td><img src="docs/assets/agents-dark.png" alt="Agents: working, needs you, done today, you waited; today as lanes per project with working and waiting stretches and done checks"></td>
-<td><img src="docs/assets/week-dark.png" alt="Your week: agents' hours vs waiting for you per day, median reply, agents at once, cost per task"></td>
+<td><img src="docs/assets/agents-dark.png" alt="Agents: a card per running agent with the tool it is using now, its tool mix, files changed, context-window use, subagents and skills; today as lanes per project"></td>
+<td><img src="docs/assets/week-dark.png" alt="Your week: agents' hours and waiting for you per day and per project, your usual reply time, agents at once"></td>
 </tr><tr>
-<td><img src="docs/assets/alerts-dark.png" alt="Alerts: a grid of projects and events with banner, sound and phone; quiet hours; Telegram, ntfy, Slack, Discord and webhook channels with Test buttons"></td>
-<td align="center"><img src="docs/assets/popover-dark.png" alt="The popover: what needs you first, then what's working, plan-limit rings and today's tokens" width="320"></td>
+<td><img src="docs/assets/context-dark.png" alt="Context: how many tokens load into every session, memory files by size, skills, subagents, MCP servers and hooks"></td>
+<td><img src="docs/assets/alerts-dark.png" alt="Alerts: quiet hours on a 24-hour bar, where each alert goes per project, timing, sounds, and phone channels"></td>
 </tr></table>
 
-### The Agents panel
-What each agent is working on **right now** (its prompt, with a live timer), what **needs you**, and a **history** of finished tasks with how long each took. Today's count and agent time at the top.
-
-</td>
-<td width="58%" valign="top">
-
-### Pick a look
-While working: a **comet ring**, a **breathing pulse** or **wave dots**. When done: a **burst**, a **dot** or a **spark**. In the menu bar's own colour, or orange / red / green.
-
-</td>
-</tr>
-<tr>
-<td align="center"><img src="docs/assets/panel-agent-dark.png" alt="Agents panel: working now with prompt and timer, needs you, recent finished tasks" width="320"></td>
-<td><img src="docs/assets/agent-looks-dark.png" alt="Agent status look settings: ring, pulse or dots while working; badge, seal or check when done"></td>
-</tr>
-</table>
-
-<p align="center"><img src="docs/assets/menubar-looks.png" alt="Real menu-bar renders of each agent look and the battery charger animation" width="100%"></p>
+- **Agents:** a card for each running agent: the tool it is using right now and on what, its mix of tools, files changed, how full its context window is, subagents and skills used. Below, today as lanes, one per project: working, waiting for you, done.
+- **Context:** what your agents load before you type: CLAUDE.md and rules by size, skills, subagents, commands, MCP servers and hooks, per project, with an estimate of the tokens added to every session. Read and shown on this computer only.
+- **Your week:** agents' hours against the time they waited for you, per day and per project.
+- **Alerts:** per project and event, with quiet hours, and on your phone when you're away.
 
 ## Features
 

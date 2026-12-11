@@ -206,6 +206,7 @@ export function StorageTab() {
   const top = [...items].sort((a, b) => b.bytes - a.bytes).slice(0, 8)
   return (
     <div class="page">
+      <div class="page-head" data-tauri-drag-region><h1>Storage</h1></div>
       <section class="st-hero">
         <div class="st-hero-grid">
           {disk && disk.total > 0 ? <DiskRing total={disk.total} free={disk.free} ai={sum('AI tools')} dev={sum('Developer caches')} /> : <div class="ring" />}

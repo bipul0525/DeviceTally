@@ -4,7 +4,7 @@ import { render } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
 import './styles.css'
 import { AppTitle, ErrorState, FallbackNote, MainWindow, PlanLimits, type Modules } from './window'
-import { Share, StateMark, span } from './ui'
+import { ramp, Share, StateMark, span } from './ui'
 import { UpdateNote } from './updates'
 import { listen } from '@tauri-apps/api/event'
 import { ModulePanel, PANEL_TITLE } from './panels'
@@ -196,7 +196,6 @@ function Popover() {
   }
 
   const change = data && data.previous_tokens ? Math.round(((data.tokens - data.previous_tokens) / data.previous_tokens) * 100) : null
-  const toolColor = ['var(--c-work)', 'var(--c-wait)', '#8e6cd8', '#2a9da8']
 
   return (
     <div class="pop">
@@ -212,7 +211,7 @@ function Popover() {
           </div>
         ))}
       </div>
-      {mods?.usage !== false && data && data.by_tool.length > 1 && <Share parts={data.by_tool.map((t, i) => ({ label: t.label, value: t.tokens, color: toolColor[i] ?? 'var(--c-other)' }))} />}
+      {mods?.usage !== false && data && data.by_tool.length > 1 && <Share parts={data.by_tool.map((t, i) => ({ label: t.label, value: t.tokens, color: ramp(i) }))} />}
       {mods?.usage !== false && <div class="seg" role="group" aria-label="Range">
         {RANGES.map(([k, l]) => <button key={k} aria-pressed={range === k} onClick={() => setRange(k)}>{l}</button>)}
       </div>}
@@ -258,4 +257,6 @@ function NoticeCard() {
 
 const view = new URLSearchParams(location.search).get('view')
 // The update logic lives beside the menu-bar panel (always loaded, whichever panel shows).
+// The stylesheet shapes itself per system (the sidebar is the system's own material on macOS).
+document.documentElement.dataset.os = navigator.userAgent.includes('Mac') ? 'mac' : navigator.userAgent.includes('Windows') ? 'win' : 'linux'
 render(view === 'main' ? <MainWindow /> : view === 'card' ? <NoticeCard /> : <Popover />, document.getElementById('app')!)

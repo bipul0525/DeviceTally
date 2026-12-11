@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.1.0
+
+A calmer look, a full-page window, and a view into what your agents are doing.
+
+- **New look.** Muted colours that each mean one thing (working blue, waiting for you amber, done green), white cards on a quiet grey, a sidebar in the system's own material, hairlines instead of boxes. Every screen opens with its takeaway as a headline, then a chart.
+- **Opens as a full page:** full screen in its own desktop Space on macOS, maximized on Windows and Linux. If you leave full screen, it remembers.
+- **New logo:** a tally gate, four bars and a slash. It is also the menu-bar mark.
+- **Agent status, redrawn.** Idle is now the DeviceTally mark (the hollow ring read as "loading"). Done is a bold check (or a badge, or a ring with a check); burst, dot and spark are gone, because a sparkle is Claude's own "working" sign. The working animations are back on by default and are now played by macOS itself: with an agent working, DeviceTally used 8.8% CPU to turn the ring in 2.0 and about 1% now.
+- **What each agent is doing.** Agents shows a card per running agent: the tool it is using right now and on what, its mix of tools, files changed, how full its context window is, subagents, skills and MCP servers used. Also in the terminal: `devicetally agents --detail`.
+- **Context** (new screen): what your agents load before you type: CLAUDE.md, rules and auto memory by size, skills, subagents, commands, MCP servers, hooks and plugins, per project, with an estimate of the tokens added to every session. In the terminal: `devicetally context`. Read and shown on this computer only; MCP arguments, environment and addresses are never read out.
+- **System** (new screen): CPU, memory, disk and battery as rings, the last minutes as charts, top processes.
+- **Alerts, rebuilt:** quiet hours on a 24-hour bar, one calm grid for where each alert goes, channels that open only when you set them up.
+- **Devices as cards:** check-ins over 24 hours, a disk ring and a 30-day bar per computer.
+- **Fixed: "finished" while agents were still running.** A turn that ends while background subagents work stays "working" until they report back.
+- **Fixed: generated messages shown as your prompt.** A subagent's hand-back or a task notification no longer replaces the prompt in alerts and lists, and no longer restarts the task's timer.
+- **Fixed: usage missing with no explanation.** When the Claude account signed in on a computer isn't approved yet, Usage now says so, with one button for the admin to approve it. (This is why a computer could show 0 tokens.)
+- **Fixed: a stuck sync held up later ones.** A sync that hangs now gives up after 4 minutes; requests wait longer before timing out, and a timeout is no longer reported as "a firewall".
+- A project keeps its name when the agent changes into a subfolder.
+- Server 1.1.1: runs next to its database (Cloudflare Smart Placement), so screens that make several queries answer faster for admins far from it.
+
 ## 2.0.0
 
 A calmer, lighter DeviceTally that shows instead of tells.

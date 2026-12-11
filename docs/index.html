@@ -26,7 +26,7 @@
   "description": "One self-hosted menu-bar app for all your computers: AI coding usage (Claude Code, Codex, OpenCode, Kimi), agent status alerts, a customizable system monitor, storage cleanup and device health.",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "macOS, Windows, Linux",
-  "softwareVersion": "2.0.0",
+  "softwareVersion": "2.1.0",
   "license": "https://opensource.org/licenses/MIT",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
   "url": "https://bipul0525.github.io/devicetally/",
@@ -37,7 +37,7 @@
 }
 </script>
 <style>
-  :root { --bg: #0d1017; --card: #161b26; --line: #263044; --fg: #eef1f7; --muted: #9aa6bd; --accent: #4f8cff; --green: #30d158; }
+  :root { --bg: #0d1017; --card: #161b26; --line: #263044; --fg: #eef1f7; --muted: #9aa6bd; --accent: #4f8bd6; --green: #3aac83; }
   @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { --bg: #f7f8fb; --card: #fff; --line: #e3e7ef; --fg: #121620; --muted: #5b6577; } }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--fg); font: 17px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
@@ -82,8 +82,8 @@
   <figure><img src="assets/panels.png" alt="Agents, Network, CPU and Battery panels" width="1600" height="983" loading="lazy"><figcaption>Agents, Network, CPU and Battery panels, like Stats</figcaption></figure>
 
   <h2>Know when your coding agent is done</h2>
-  <p>The Agent status ring in your menu bar turns orange while Claude Code works, shows a red ! when it needs your permission or answer, and a green ✓ when the task is done, with an optional Mac notification and sound. It works in the terminal, VS Code and other editors, and with Codex.</p>
-  <figure><img src="assets/agent-status.gif" alt="Agent status ring changing from working to needs you to done with Mac notifications" width="900" height="300" loading="lazy"><figcaption>Agent status and notifications</figcaption></figure>
+  <p>Agent status in your menu bar turns while Claude Code works, shows ! when it needs your permission or answer, and a check when the task is done, with a notification and sound. The main window shows what each agent is doing right now (its tool, files, context use, skills) and what it loads before you type (CLAUDE.md, skills, MCP servers). It works in the terminal, VS Code and other editors, and with Codex.</p>
+  <figure><img src="assets/agent-states.png" alt="The four agent states in the menu bar: idle mark, turning ring, needs you, done" width="900" height="220" loading="lazy"><figcaption>Idle, working, needs you, done</figcaption></figure>
 
   <h2>Features</h2>
   <div class="grid">
@@ -104,6 +104,7 @@
   <div class="grid">
     <figure><img src="assets/agents-dark.png" alt="Agents: today as lanes per project, working, waiting for you and done" loading="lazy"><figcaption>Your agents today</figcaption></figure>
     <figure><img src="assets/alerts-dark.png" alt="Alerts per project and event, with Telegram, ntfy, Slack, Discord and webhooks" loading="lazy"><figcaption>Alerts your way, on your phone too</figcaption></figure>
+    <figure><img src="assets/context-dark.png" alt="Context: what agents load before you type, memory files, skills, MCP servers" loading="lazy"><figcaption>What your agents load</figcaption></figure>
     <figure><img src="assets/week-dark.png" alt="Your week: agents' hours vs waiting for you" loading="lazy"><figcaption>Your week with agents</figcaption></figure>
     <figure><img src="assets/overview-dark.png" alt="Usage: Claude Code tokens, heatmap of when you code, models and plan limits" loading="lazy"><figcaption>Usage, heatmap and plan limits</figcaption></figure>
     <figure><img src="assets/menubar-settings-dark.png" alt="Menu bar settings: items, size and typeface" loading="lazy"><figcaption>Design your menu bar</figcaption></figure>

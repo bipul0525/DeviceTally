@@ -41,6 +41,9 @@ struct Config {
     menubar_reset: String,
     #[serde(default)]
     modules: Modules,
+    /// The main window was last full screen (macOS) or maximized; None: never opened, so yes.
+    #[serde(default)]
+    window_full: Option<bool>,
     /// Alerts per project and event, quiet hours, repeats (docs/dev/DESIGN.md, 2.0 → Alerts).
     #[serde(default)]
     alerts: alerting::Studio,
@@ -99,9 +102,6 @@ struct AppState {
     disk_alerted: Mutex<u8>,
     /// Admin: device problems already notified (None until the first check, which only notes them).
     device_alerted: Mutex<Option<std::collections::HashSet<String>>>,
-    // While an agent is working on mains power the ring turns (FRAME_MS); system counters are
-    // still read at most every 2 s.
-    animating: std::sync::atomic::AtomicBool,
     // Agent status from the last full redraw: the ring's frames in between reuse it.
     agent_now: Mutex<(menubar::Agent, u8)>,
     // CPU temperature and when it was read: reading every sensor costs, and it changes slowly.
@@ -118,6 +118,8 @@ struct AppState {
     // Battery: charging at the last redraw, and when it last changed (for the charger animation).
     battery_change: Mutex<(Option<bool>, Option<std::time::Instant>)>,
     battery_moving: std::sync::atomic::AtomicBool,
+    // The look of the working animation now shown (its frames are sent only when this changes).
+    ring_key: Mutex<Option<(String, (f32, f32), (u32, u32))>>,
     // Network panel: connectivity checks, apps using the network, totals reset point, public address.
     connectivity: Mutex<net::Connectivity>,
     net_apps: Mutex<net::Apps>,
@@ -332,6 +334,42 @@ fn deliver(app: &AppHandle, e: &alerting::Event) {
             }
         });
     }
+}
+
+/// What each agent on this computer is doing (tools, files, skills, context), by session id: read
+/// from its transcript by the tracker, shown here only.
+#[tauri::command]
+async fn agent_detail() -> Result<Value, String> {
+    let v = run_tracker(vec!["agents".into(), "--detail".into(), "--json".into()]).await?;
+    let list = v.as_array().cloned().or_else(|| v["sessions"].as_array().cloned()).unwrap_or_default();
+    Ok(Value::Object(list.into_iter().filter_map(|s| Some((s["id"].as_str()?.to_string(), s.get("detail")?.clone()))).filter(|(_, d)| d.is_object()).collect()))
+}
+
+/// What agents load before you type: memory files, skills, subagents, MCP servers, hooks.
+#[tauri::command]
+async fn agent_context() -> Result<Value, String> {
+    run_tracker(vec!["context".into(), "--json".into()]).await
+}
+
+/// The tracker's own status: mode, last sync, and the Claude account with whether it's approved.
+#[tauri::command]
+async fn tracking_status() -> Result<Value, String> {
+    run_tracker(vec!["status".into(), "--json".into()]).await
+}
+
+/// DeviceTally's own memory (bytes) and CPU (%), for Settings.
+#[tauri::command]
+async fn self_usage() -> Result<(u64, f32), String> {
+    #[cfg(unix)]
+    {
+        let out = std::process::Command::new("ps").args(["-o", "rss=,%cpu=", "-p", &std::process::id().to_string()]).output().map_err(|e| e.to_string())?;
+        let t = String::from_utf8_lossy(&out.stdout);
+        let mut f = t.split_whitespace();
+        let rss: u64 = f.next().and_then(|x| x.parse().ok()).ok_or("no reading")?;
+        return Ok((rss * 1024, f.next().and_then(|x| x.parse().ok()).unwrap_or(0.0)));
+    }
+    #[cfg(not(unix))]
+    Err("not available".into())
 }
 
 /// This computer's own signed audit log, with the chain check (About me).
@@ -1136,8 +1174,9 @@ fn draw_menubar(app: &AppHandle) {
     // Only macOS draws the turning ring (Linux and Windows show text). On battery power it moves
     // only with the 2-second redraw: a ring turning several times a second for a long task cost
     // a lot of battery.
-    let on_battery = values.stats.battery.is_some() && !values.stats.charging;
-    state.animating.store(cfg!(target_os = "macos") && cfg.agent_animate && agent.0 == menubar::Agent::Working && !on_battery && cfg.items.iter().any(|i| i == "agent"), std::sync::atomic::Ordering::Relaxed);
+    // The working mark moves as a layer the system animates (no redraws here); Reduce Motion or
+    // the setting off gives a still mark.
+    let moving = cfg!(target_os = "macos") && cfg.agent_animate && agent.0 == menubar::Agent::Working && cfg.items.iter().any(|i| i == "agent") && !reduce_motion();
     // Charger plugged in or unplugged: a short animation on the battery-in-icon item.
     if values.stats.battery.is_some() {
         let mut b = state.battery_change.lock().unwrap();
@@ -1153,10 +1192,10 @@ fn draw_menubar(app: &AppHandle) {
     }
     let battery_moving = values.battery_anim > 0 && cfg.items.iter().any(|i| i == "battery");
     state.battery_moving.store(battery_moving, std::sync::atomic::Ordering::Relaxed);
-    if battery_moving && cfg!(target_os = "macos") {
-        state.animating.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
     let mut units = menubar::units(&cfg, &values);
+    if moving {
+        menubar::hide_agent(&mut units);
+    }
     // Claude Code status dot, first in the item: orange working, red needs you, green done.
     // The older "status dot" setting, until it's replaced by the Agent status item.
     let dot = if cfg.status_dot && !cfg.items.iter().any(|i| i == "agent") { activity::dot(&sessions, now_ms(), *state.activity_seen.lock().unwrap()) } else { None };
@@ -1201,23 +1240,51 @@ fn draw_menubar(app: &AppHandle) {
     let separate = cfg!(target_os = "macos") && !cfg.combined && !cfg.items.is_empty();
     // Images are drawn here; the menu bar itself is changed only on the main thread (below).
     #[cfg(target_os = "macos")]
-    let drawn: Vec<(String, Option<Drawn>)> = if separate {
-        cfg.items
-            .iter()
-            .map(|item| {
-                let one = menubar::MenuBar { items: vec![item.clone()], solo: true, ..cfg.clone() };
-                let u = menubar::units(&one, &values);
-                let colored = one.colored() || u.iter().any(|x| x.color.is_some());
-                let fg = if colored && dark_mode() { [255, 255, 255] } else { [0, 0, 0] };
-                (item.clone(), menubar::render(&one, &u, fg).map(|(rgba, w, h)| Drawn { rgba, w, h, colored, tip: format!("DeviceTally: {}", menubar::text(&u)) }))
-            })
-            .collect()
-    } else {
-        let colored = cfg.colored() || dot.is_some() || units.iter().any(|u| u.color.is_some());
-        let fg = if colored && dark_mode() { [255, 255, 255] } else { [0, 0, 0] };
-        let tip = if units.is_empty() { "DeviceTally".to_string() } else { format!("DeviceTally: {}", menubar::text(&units)) };
-        vec![(String::new(), menubar::render_fit(&cfg, &units, fg).0.map(|(rgba, w, h)| Drawn { rgba, w, h, colored, tip }))]
+    let drawn: Vec<(String, Option<Drawn>)> = {
+        // The animation's frames are drawn once per look (the key); after that only its place is sent.
+        let ring = |base_at: Option<(f32, f32)>, colored: bool| -> Option<Ring> {
+            let base_at = base_at.filter(|_| moving)?;
+            let own = cfg.ring_color.then(|| agent.0.rgb());
+            let fg = if dark_mode() { [255, 255, 255] } else { [0, 0, 0] };
+            let key = format!("{}|{:?}|{:?}|{}|{}", cfg.agent_motion, own, fg, cfg.scale(), colored);
+            let mut have = state.ring_key.lock().unwrap();
+            if let Some((k, at, size)) = have.as_ref().filter(|h| h.0 == key) {
+                return Some(Ring { key: k.clone(), frames: None, at: (base_at.0 - at.0, base_at.1 - at.1), size: *size });
+            }
+            let frames = menubar::agent_frames(&cfg, &values, fg);
+            let (_, w, h, at) = frames.first()?.clone();
+            *have = Some((key.clone(), at, (w, h)));
+            Some(Ring { key, frames: Some(frames.into_iter().map(|(rgba, w, h, _)| (rgba, w, h)).collect()), at: (base_at.0 - at.0, base_at.1 - at.1), size: (w, h) })
+        };
+        if separate {
+            cfg.items
+                .iter()
+                .map(|item| {
+                    let one = menubar::MenuBar { items: vec![item.clone()], solo: true, ..cfg.clone() };
+                    let mut u = menubar::units(&one, &values);
+                    if moving {
+                        menubar::hide_agent(&mut u);
+                    }
+                    let colored = one.colored() || u.iter().any(|x| x.color.is_some());
+                    let fg = if colored && dark_mode() { [255, 255, 255] } else { [0, 0, 0] };
+                    let img = menubar::render(&one, &u, fg);
+                    let at = (item == "agent").then(menubar::agent_at).flatten();
+                    (item.clone(), img.map(|(rgba, w, h)| Drawn { rgba, w, h, colored, tip: format!("DeviceTally: {}", menubar::text(&u)), ring: ring(at, colored) }))
+                })
+                .collect()
+        } else {
+            let colored = cfg.colored() || dot.is_some() || units.iter().any(|u| u.color.is_some());
+            let fg = if colored && dark_mode() { [255, 255, 255] } else { [0, 0, 0] };
+            let tip = if units.is_empty() { "DeviceTally".to_string() } else { format!("DeviceTally: {}", menubar::text(&units)) };
+            let (img, hidden) = menubar::render_fit(&cfg, &units, fg);
+            // The mark's place is known only when every item fit (the agent item is never cut first).
+            let at = (hidden == 0 || cfg.items.first().is_some_and(|i| i == "agent")).then(menubar::agent_at).flatten().filter(|_| cfg.items.iter().any(|i| i == "agent"));
+            vec![(String::new(), img.map(|(rgba, w, h)| Drawn { rgba, w, h, colored, tip, ring: ring(at, colored) }))]
+        }
     };
+    if !moving {
+        *state.ring_key.lock().unwrap() = None;
+    }
     #[cfg(not(target_os = "macos"))]
     let drawn: Vec<(String, Option<Drawn>)> = vec![];
     let want: Vec<String> = if separate { cfg.items.clone() } else { vec![] };
@@ -1270,35 +1337,26 @@ async fn set_modules(app: AppHandle, state: State<'_, AppState>, modules: Module
     Ok(())
 }
 
-/// Time between frames while the ring turns or the charger animates: about 4 a second. The ring's
-/// position follows the clock, so it turns at the same speed, in bigger steps; 12 frames a second
-/// kept the Mac busy for as long as an agent worked.
+/// Time between frames while the charger animation plays (a few seconds after plugging in).
 const FRAME_MS: u64 = 250;
 
-/// Between full redraws while the ring turns: redraws only the Agent status item (separate items on
-/// macOS). Redrawing every item 20 times a second cost ~12% CPU. False when a full redraw is needed.
-fn draw_ring(app: &AppHandle) -> bool {
-    let state = app.state::<AppState>();
-    let cfg = menubar_shown(&state);
-    if !cfg!(target_os = "macos") || cfg.combined || !cfg.items.iter().any(|i| i == "agent") || state.battery_moving.load(std::sync::atomic::Ordering::Relaxed) {
-        return false;
-    }
-    let agent = *state.agent_now.lock().unwrap();
-    if agent.0 != menubar::Agent::Working {
-        return false;
-    }
+/// Whether macOS is set to reduce motion (checked at most every 10 s).
+fn reduce_motion() -> bool {
     #[cfg(target_os = "macos")]
     {
-        let values = menubar::Values { agent, tick: ((now_ms() as u64 / menubar::RING_MS) % menubar::RING_STEPS as u64) as u8, tokens: None, limit: None, stats: Default::default(), now: chrono::Local::now().naive_local(), battery_anim: 0 };
-        let one = menubar::MenuBar { items: vec!["agent".into()], solo: true, ..cfg.clone() };
-        let u = menubar::units(&one, &values);
-        let colored = one.colored() || u.iter().any(|x| x.color.is_some());
-        let fg = if colored && dark_mode() { [255, 255, 255] } else { [0, 0, 0] };
-        let d = menubar::render(&one, &u, fg).map(|(rgba, w, h)| Drawn { rgba, w, h, colored, tip: format!("DeviceTally: {}", menubar::text(&u)) });
-        let (app2, want) = (app.clone(), cfg.items.clone());
-        let _ = app.run_on_main_thread(move || apply_menubar(&app2, &want, vec![("agent".into(), d)], String::new()));
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+        static ON: AtomicBool = AtomicBool::new(false);
+        static CHECKED: AtomicU64 = AtomicU64::new(0);
+        let now = (now_ms() / 1000) as u64;
+        if now.saturating_sub(CHECKED.load(Ordering::Relaxed)) >= 10 {
+            CHECKED.store(now, Ordering::Relaxed);
+            let ws: Option<objc2::rc::Retained<objc2::runtime::AnyObject>> = unsafe { objc2::msg_send![objc2::class!(NSWorkspace), sharedWorkspace] };
+            ON.store(ws.is_some_and(|w| unsafe { objc2::msg_send![&*w, accessibilityDisplayShouldReduceMotion] }), Ordering::Relaxed);
+        }
+        return ON.load(Ordering::Relaxed);
     }
-    true
+    #[cfg(not(target_os = "macos"))]
+    false
 }
 
 /// One menu-bar image, drawn and ready to show.
@@ -1308,6 +1366,17 @@ struct Drawn {
     h: u32,
     colored: bool,
     tip: String,
+    /// The working animation over this image, if it has the agent mark and it should move.
+    ring: Option<Ring>,
+}
+
+/// The working animation as a layer over a menu-bar item: its frames (None: as already shown,
+/// see `key`) and where it goes, in px from the image's top left.
+struct Ring {
+    key: String,
+    frames: Option<Vec<(Vec<u8>, u32, u32)>>,
+    at: (f32, f32),
+    size: (u32, u32),
 }
 
 /// Shows drawn images in the menu bar. Main thread only.
@@ -1351,6 +1420,11 @@ fn apply_menubar(app: &AppHandle, want: &[String], drawn: Vec<(String, Option<Dr
                     fit_height(&t, d.w, d.h, separate);
                     icons.insert(item, (d.rgba, !d.colored));
                 }
+                // The working animation over it (or none). If it couldn't be shown as sent (the
+                // item is new, so it has no frames yet), the next redraw sends the frames again.
+                if !ring_layer(&t, d.ring, (d.w, d.h)) {
+                    *state.ring_key.lock().unwrap() = None;
+                }
             }
             // Nothing to show (e.g. no temperature sensor, no battery): hide that item.
             None if separate => {
@@ -1364,6 +1438,153 @@ fn apply_menubar(app: &AppHandle, want: &[String], drawn: Vec<(String, Option<Dr
                 }
             }
         }
+    }
+}
+
+/// Puts the working animation over a menu-bar item as a layer (or removes it): its frames play
+/// as a discrete keyframe animation in the system's render server, so nothing is redrawn here
+/// while it moves. False when the layer needed frames that weren't sent. Main thread.
+fn ring_layer(t: &tauri::tray::TrayIcon, ring: Option<Ring>, img: (u32, u32)) -> bool {
+    #[cfg(target_os = "macos")]
+    return t
+        .with_inner_tray_icon(move |inner| {
+            use objc2::rc::Retained;
+            use objc2::runtime::AnyObject;
+            use objc2::{class, msg_send};
+            use objc2_foundation::{ns_string, NSArray, NSMutableArray, NSPoint, NSRect, NSSize, NSString};
+            let Some(item) = inner.ns_status_item() else { return true };
+            // SAFETY: called on the main thread (apply_menubar); plain Core Animation calls on the
+            // status item's own button.
+            unsafe {
+                let mtm = objc2_foundation::MainThreadMarker::new_unchecked();
+                let Some(button) = item.button(mtm) else { return true };
+                let root: Option<Retained<AnyObject>> = msg_send![&*button, layer];
+                let old: Option<Retained<AnyObject>> = root.as_ref().and_then(|root| {
+                    let subs: Option<Retained<NSArray<AnyObject>>> = msg_send![&**root, sublayers];
+                    subs?.iter().find(|l| {
+                        let name: Option<Retained<NSString>> = msg_send![&**l, name];
+                        name.is_some_and(|n| n.to_string().starts_with("dt-ring"))
+                    })
+                });
+                let Some(ring) = ring else {
+                    if let Some(l) = old {
+                        let _: () = msg_send![&*l, removeFromSuperlayer];
+                    }
+                    return true;
+                };
+                let _: () = msg_send![&*button, setWantsLayer: true];
+                let root: Option<Retained<AnyObject>> = msg_send![&*button, layer];
+                let Some(root) = root else { return true };
+                // The image sits centred in the button; the layer goes where the mark's room is.
+                let b: NSRect = msg_send![&*button, bounds];
+                let (iw, ih) = (img.0 as f64 / 2.0, img.1 as f64 / 2.0);
+                let (w, h) = (ring.size.0 as f64 / 2.0, ring.size.1 as f64 / 2.0);
+                let x = ((b.size.width - iw) / 2.0 + ring.at.0 as f64 / 2.0).round();
+                let top = (b.size.height - ih) / 2.0 + ring.at.1 as f64 / 2.0;
+                let flipped: bool = msg_send![&*root, isGeometryFlipped];
+                let frame = NSRect::new(NSPoint::new(x, if flipped { top } else { b.size.height - top - h }.round()), NSSize::new(w, h));
+                let name = NSString::from_str(&format!("dt-ring:{}", ring.key));
+                let _: () = msg_send![class!(CATransaction), begin];
+                let _: () = msg_send![class!(CATransaction), setDisableActions: true];
+                let same = old.as_ref().is_some_and(|l| {
+                    let n: Option<Retained<NSString>> = msg_send![&**l, name];
+                    n.is_some_and(|n| *n == *name)
+                });
+                let ok = if same {
+                    let _: () = msg_send![&**old.as_ref().unwrap(), setFrame: frame];
+                    true
+                } else {
+                    if let Some(l) = old {
+                        let _: () = msg_send![&*l, removeFromSuperlayer];
+                    }
+                    match ring.frames {
+                        None => false,
+                        Some(frames) => {
+                            let images = NSMutableArray::<AnyObject>::new();
+                            for (rgba, w, h) in &frames {
+                                if let Some(rep) = bitmap(rgba, *w, *h) {
+                                    let cg: *mut CGImage = msg_send![&*rep, CGImage];
+                                    if !cg.is_null() {
+                                        images.addObject(&*(cg as *const AnyObject));
+                                    }
+                                }
+                            }
+                            let l: Retained<AnyObject> = msg_send![class!(CALayer), layer];
+                            let _: () = msg_send![&*l, setName: &*name];
+                            let _: () = msg_send![&*l, setFrame: frame];
+                            let _: () = msg_send![&*l, setContentsScale: 2.0f64];
+                            if let Some(first) = images.firstObject() {
+                                let _: () = msg_send![&*l, setContents: &*first];
+                            }
+                            let anim: Retained<AnyObject> = msg_send![class!(CAKeyframeAnimation), animationWithKeyPath: ns_string!("contents")];
+                            let _: () = msg_send![&*anim, setValues: &*images];
+                            let _: () = msg_send![&*anim, setCalculationMode: ns_string!("discrete")];
+                            let _: () = msg_send![&*anim, setDuration: (menubar::RING_STEPS as u64 * menubar::RING_MS) as f64 / 1000.0];
+                            let _: () = msg_send![&*anim, setRepeatCount: f32::INFINITY];
+                            let _: () = msg_send![&*anim, setRemovedOnCompletion: false];
+                            let _: () = msg_send![&*l, addAnimation: &*anim, forKey: ns_string!("dt-ring")];
+                            let _: () = msg_send![&*root, addSublayer: &*l];
+                            true
+                        }
+                    }
+                };
+                let _: () = msg_send![class!(CATransaction), commit];
+                // Support check: DEVICETALLY_RING_DUMP=<file.png> saves the item as drawn, with the layer.
+                if let (true, Ok(path)) = (ok, std::env::var("DEVICETALLY_RING_DUMP")) {
+                    let rep: Option<Retained<objc2_app_kit::NSBitmapImageRep>> = msg_send![&*button, bitmapImageRepForCachingDisplayInRect: b];
+                    if let Some(rep) = rep {
+                        let _: () = msg_send![&*button, cacheDisplayInRect: b, toBitmapImageRep: &*rep];
+                        let none: Retained<AnyObject> = msg_send![class!(NSDictionary), dictionary];
+                        let png: Option<Retained<objc2_foundation::NSData>> = msg_send![&*rep, representationUsingType: 4usize, properties: &*none];
+                        if let Some(png) = png {
+                            let _ = std::fs::write(&path, png.to_vec());
+                        }
+                        let view_flipped: bool = msg_send![&*button, isFlipped];
+                        eprintln!("ring dump: bounds {}x{} image {iw}x{ih} layer at {},{} {w}x{h} flipped layer {flipped} view {view_flipped}", b.size.width, b.size.height, frame.origin.x, frame.origin.y);
+                    }
+                }
+                ok
+            }
+        })
+        .unwrap_or(true);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (t, ring, img);
+        true
+    }
+}
+
+/// A CGImage as Objective-C sees it (only ever handled by pointer).
+#[cfg(target_os = "macos")]
+#[repr(C)]
+struct CGImage {
+    _private: [u8; 0],
+}
+#[cfg(target_os = "macos")]
+unsafe impl objc2::encode::RefEncode for CGImage {
+    const ENCODING_REF: objc2::encode::Encoding = objc2::encode::Encoding::Pointer(&objc2::encode::Encoding::Struct("CGImage", &[]));
+}
+
+/// An RGBA image (straight alpha) as a bitmap AppKit can hand out as a CGImage.
+#[cfg(target_os = "macos")]
+fn bitmap(rgba: &[u8], w: u32, h: u32) -> Option<objc2::rc::Retained<objc2_app_kit::NSBitmapImageRep>> {
+    use objc2_app_kit::{NSBitmapImageRep, NSDeviceRGBColorSpace};
+    // SAFETY: a fresh bitmap of exactly w × h × 4 bytes that AppKit allocates; filled below.
+    unsafe {
+        let rep = NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+            objc2::AllocAnyThread::alloc(), std::ptr::null_mut(), w as isize, h as isize, 8, 4, true, false, NSDeviceRGBColorSpace, (w * 4) as isize, 32,
+        )?;
+        let data = rep.bitmapData();
+        if data.is_null() || rgba.len() < (w * h * 4) as usize {
+            return None;
+        }
+        let out = std::slice::from_raw_parts_mut(data, (w * h * 4) as usize);
+        // AppKit's bitmaps are premultiplied.
+        for (o, p) in out.chunks_exact_mut(4).zip(rgba.chunks_exact(4)) {
+            let a = p[3] as u32;
+            o.copy_from_slice(&[(p[0] as u32 * a / 255) as u8, (p[1] as u32 * a / 255) as u8, (p[2] as u32 * a / 255) as u8, p[3]]);
+        }
+        Some(rep)
     }
 }
 
@@ -2191,83 +2412,63 @@ fn show_main_settings(app: &AppHandle) -> tauri::Result<()> {
     show_main(app, "settings")
 }
 
-/// The main window: compact (owner: "not too broad"), opened on a given tab.
+/// The main window, opened on a given tab. A full page (owner, 2.1): on macOS it opens full screen
+/// in its own Space, elsewhere maximized; leaving full screen is remembered. While it is open
+/// DeviceTally is a regular app with a Dock icon (macOS gives only those a full-screen Space).
 fn show_main(app: &AppHandle, tab: &str) -> tauri::Result<()> {
     if let Some(w) = app.get_webview_window("popover") {
         let _ = w.hide();
     }
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.eval(&format!("window.dispatchEvent(new CustomEvent('dt:tab', {{ detail: '{tab}' }}))"));
-        #[cfg(target_os = "macos")]
-        {
-            as_regular_app_if_full_screen(app);
-            follow_desktop(&w);
-        }
+        let _ = w.unminimize();
         w.show()?;
         return w.set_focus();
     }
-    #[cfg(target_os = "macos")]
-    as_regular_app_if_full_screen(app);
-    let w = WebviewWindowBuilder::new(app, "main", WebviewUrl::App(format!("index.html?view=main&tab={tab}").into()))
+    let full = app.state::<AppState>().config.lock().unwrap().window_full.unwrap_or(true);
+    let b = WebviewWindowBuilder::new(app, "main", WebviewUrl::App(format!("index.html?view=main&tab={tab}").into()))
         .title(if test_build() { "DeviceTally (test)" } else { "DeviceTally" })
-        .inner_size(900.0, 640.0)
+        .inner_size(1280.0, 820.0)
         // Tauri's file-drop handler swallows the page's own drag and drop (reordering menu-bar items).
         .disable_drag_drop_handler()
-        .min_inner_size(640.0, 480.0)
-        .center()
-        .build()?;
+        .min_inner_size(900.0, 600.0)
+        .center();
+    // macOS: the sidebar is the system's own material, with the window buttons over it.
     #[cfg(target_os = "macos")]
-    {
-        follow_desktop(&w);
-        // Closed: a menu-bar utility again (no Dock icon), unless the Dock icon is turned on.
-        let a = app.clone();
-        w.on_window_event(move |e| {
-            if matches!(e, tauri::WindowEvent::Destroyed) && !a.state::<AppState>().config.lock().unwrap().show_in_dock {
-                let _ = a.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    let b = {
+        use tauri::utils::config::WindowEffectsConfig;
+        use tauri::window::{Effect, EffectState};
+        b.title_bar_style(tauri::TitleBarStyle::Overlay)
+            .hidden_title(true)
+            .transparent(true)
+            .effects(WindowEffectsConfig { effects: vec![Effect::Sidebar], state: Some(EffectState::FollowsWindowActiveState), radius: None, color: None, ..Default::default() })
+            .fullscreen(full)
+    };
+    #[cfg(not(target_os = "macos"))]
+    let b = b.maximized(full);
+    let w = b.build()?;
+    // Full screen or not, as you left it.
+    let (a, w2) = (app.clone(), w.clone());
+    w.on_window_event(move |e| match e {
+        WindowEvent::Resized(_) => {
+            let now = if cfg!(target_os = "macos") { w2.is_fullscreen().unwrap_or(false) } else { w2.is_maximized().unwrap_or(false) };
+            let st = a.state::<AppState>();
+            let mut c = st.config.lock().unwrap();
+            if c.window_full.unwrap_or(true) != now {
+                c.window_full = Some(now);
+                let _ = save_config(&a, &c);
             }
-        });
-    }
-    Ok(())
-}
-
-/// Whether you're in a full-screen app right now: its menu bar is hidden (the screen's visible
-/// frame reaches the top). Main thread.
-#[cfg(target_os = "macos")]
-fn in_full_screen() -> bool {
-    let mtm = unsafe { objc2_foundation::MainThreadMarker::new_unchecked() };
-    objc2_app_kit::NSScreen::mainScreen(mtm).is_some_and(|s| {
-        let (f, v) = (s.frame(), s.visibleFrame());
-        (f.origin.y + f.size.height) - (v.origin.y + v.size.height) < 1.0
-    })
-}
-
-/// In a full-screen app, DeviceTally opens its window like other apps, on a regular desktop: macOS
-/// only does that for apps with a Dock icon, so it has one while that window is open.
-#[cfg(target_os = "macos")]
-fn as_regular_app_if_full_screen(app: &AppHandle) {
-    if in_full_screen() {
-        let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
-    }
-}
-
-/// macOS: the main window opens on the desktop (Space) you're on, instead of switching you back to
-/// the one where it was opened before.
-#[cfg(target_os = "macos")]
-fn follow_desktop(w: &tauri::WebviewWindow) {
-    let w2 = w.clone();
-    let _ = w.run_on_main_thread(move || {
-        use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
-        let Ok(ptr) = w2.ns_window() else { return };
-        // SAFETY: the live NSWindow of this webview window, used on the main thread.
-        let win = unsafe { &*(ptr as *const NSWindow) };
-        // On a normal desktop: open on the one you're on. In a full-screen app: like other apps, on a
-        // regular desktop (macOS switches there) instead of floating over the full-screen app. A
-        // full-screen space is spotted by its hidden menu bar (the screen's visible frame reaches the
-        // top).
-        let full_screen = in_full_screen();
-        let b = win.collectionBehavior() - NSWindowCollectionBehavior::FullScreenAuxiliary;
-        win.setCollectionBehavior(if full_screen { b - NSWindowCollectionBehavior::MoveToActiveSpace } else { b | NSWindowCollectionBehavior::MoveToActiveSpace });
+        }
+        // Closed: a menu-bar utility again (no Dock icon), unless the Dock icon is turned on.
+        #[cfg(target_os = "macos")]
+        WindowEvent::Destroyed if !a.state::<AppState>().config.lock().unwrap().show_in_dock => {
+            let _ = a.set_activation_policy(tauri::ActivationPolicy::Accessory);
+        }
+        _ => {}
     });
+    Ok(())
 }
 
 // The popover as a macOS panel that can take keyboard focus (a borderless panel can't by default).
@@ -2557,7 +2758,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
-        .invoke_handler(tauri::generate_handler![status, sign_in, sign_out, summary, add_this_device, connect_with_code, setup_local, api, save_export, create_admin, create_server, update_server, delete_server, bundled_server_version, disconnect_this_computer, servers, switch_server, get_menubar, set_menubar, set_dock, get_dock, set_menubar_live, menubar_preview, menubar_dark, test_build, system_stats, stats_history, current_panel, top_processes, net_details, reset_net_totals, net_processes, public_ip, open_tab, activity, agent_history, test_alert, open_notification_settings, card_action, show_notice, card_update, get_auto_update, set_auto_update, update_available, get_modules, set_modules, get_alerts, set_alerts, get_channels, set_channels, test_channel, set_phone_approve, set_limits_feed, limits_feed, plan_limits, recent_projects, agent_timeline, my_audit, request_action, preview_sound, list_sounds, storage_scan, storage_history, open_full_disk_access, reveal_path, trash_path, lock_status, lock_computer, unlock_computer, open_dashboard, open_settings, quit])
+        .invoke_handler(tauri::generate_handler![status, sign_in, sign_out, summary, add_this_device, connect_with_code, setup_local, api, save_export, create_admin, create_server, update_server, delete_server, bundled_server_version, disconnect_this_computer, servers, switch_server, get_menubar, set_menubar, set_dock, get_dock, set_menubar_live, menubar_preview, menubar_dark, test_build, system_stats, stats_history, current_panel, top_processes, net_details, reset_net_totals, net_processes, public_ip, open_tab, activity, agent_history, test_alert, open_notification_settings, card_action, show_notice, card_update, get_auto_update, set_auto_update, update_available, get_modules, set_modules, get_alerts, set_alerts, get_channels, set_channels, test_channel, set_phone_approve, set_limits_feed, limits_feed, plan_limits, recent_projects, agent_timeline, my_audit, request_action, agent_detail, agent_context, self_usage, tracking_status, preview_sound, list_sounds, storage_scan, storage_history, open_full_disk_access, reveal_path, trash_path, lock_status, lock_computer, unlock_computer, open_dashboard, open_settings, quit])
         .setup(|app| {
             let handle = app.handle().clone();
             let cfg = load_config(&handle);
@@ -2576,7 +2777,6 @@ pub fn run() {
                 seen_sessions: Mutex::new(None),
                 disk_alerted: Mutex::new(0),
                 device_alerted: Mutex::new(None),
-                animating: std::sync::atomic::AtomicBool::new(false),
                 agent_now: Mutex::new((menubar::Agent::Idle, 0)),
                 temp: Mutex::new(None),
                 card_id: std::sync::atomic::AtomicI64::new(0),
@@ -2587,6 +2787,7 @@ pub fn run() {
                 updating: Default::default(),
                 battery_change: Mutex::new((None, None)),
                 battery_moving: Default::default(),
+                ring_key: Mutex::new(None),
                 connectivity: Mutex::new(Default::default()),
                 net_apps: Mutex::new(Default::default()),
                 net_base: Mutex::new((0, 0)),
@@ -2702,16 +2903,12 @@ pub fn run() {
                 }
             });
             tauri::async_runtime::spawn(async move {
-                let mut last_full = std::time::Instant::now();
                 let mut last_tick = std::time::Instant::now();
                 loop {
-                    let fast = h2.state::<AppState>().animating.load(std::sync::atomic::Ordering::Relaxed);
+                    let fast = h2.state::<AppState>().battery_moving.load(std::sync::atomic::Ordering::Relaxed);
                     tokio::time::sleep(Duration::from_millis(if fast { FRAME_MS } else { 2000 })).await;
-                    // Everything every 2 s; in between only the turning ring.
-                    if !fast || last_full.elapsed() >= Duration::from_secs(2) || !draw_ring(&h2) {
-                        draw_menubar(&h2);
-                        last_full = std::time::Instant::now();
-                    }
+                    // Every 2 s (faster only while the charger animation plays).
+                    draw_menubar(&h2);
                     if last_tick.elapsed() >= Duration::from_secs(10) {
                         last_tick = std::time::Instant::now();
                         alert_tick(&h2, &activity::read(&agent_dir().join("activity")));
