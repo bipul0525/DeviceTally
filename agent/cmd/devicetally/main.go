@@ -33,28 +33,40 @@ import (
 // Version is set at build time: -ldflags "-X main.Version=1.2.3".
 var Version = "0.1.0"
 
-const usage = `devicetally: Claude Code usage tracking for your own DeviceTally server
+const usage = `DeviceTally: AI coding usage, agent status and storage on this computer
 
-  devicetally enroll <server-url> <code>   Connect this device (code from Devices -> Add device)
-  devicetally status                      Show connection, last sync and paused state
-  devicetally sync                        Upload new usage now
-  devicetally pause | resume              Stop / restart tracking on this device
-  devicetally local                       Use DeviceTally on this computer only (no server)
-  devicetally usage [days]                This computer's usage as JSON (local mode)
-  devicetally storage [--json]            What takes space: AI tools, developer caches, biggest folders
-  devicetally storage trash <path>        Move one listed cache to the Trash
-  devicetally update [--rollback]         Install the latest release (checksum-verified), or undo the last update
-  devicetally uninstall                   Remove the hooks and this device's local data
+  devicetally                         Today at a glance: usage, agents, disk, tracking
+  devicetally usage [days]            Tokens by tool, model and project (default: 30 days)
+  devicetally agents [--watch]        What Claude Code and Codex are doing now
+  devicetally storage                 What takes space, and how much can be freed safely
+  devicetally storage trash <path>    Move one listed cache to the Trash
+  devicetally clean [--yes]           Move the caches that rebuild themselves to the Trash (asks first)
+  devicetally status                  Connection, last sync, hooks
+
+Setting up
+  devicetally local                   Use DeviceTally on this computer only (no server)
+  devicetally enroll <server> <code>  Connect to your DeviceTally server (code from Devices -> Add device)
+  devicetally sync                    Upload new usage now
+  devicetally pause | resume          Stop / restart tracking on this computer
+  devicetally update [--rollback]     Install the latest release (checksum-verified), or undo the last update
+  devicetally uninstall               Remove the hooks and this computer's local data
   devicetally version
+
+Add --json to usage, agents, storage, clean, status or devicetally alone for output scripts can read.
 `
 
 func main() {
-	if len(os.Args) < 2 {
-		fmt.Print(usage)
-		os.Exit(2)
+	if len(os.Args) < 2 || os.Args[1] == "--json" {
+		if err := overview(os.Args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, "devicetally:", err)
+			os.Exit(1)
+		}
+		return
 	}
 	var err error
 	switch os.Args[1] {
+	case "help", "-h", "--help":
+		fmt.Print(usage)
 	case "hook":
 		hook() // never fails visibly: Claude Code must not be affected
 		return
@@ -66,15 +78,19 @@ func main() {
 	case "enroll":
 		err = enroll(os.Args[2:])
 	case "local":
-		err = localSetup()
+		err = localSetup(len(os.Args) > 2 && os.Args[2] == "--keep-connection")
 	case "local-tools":
 		err = localTools()
 	case "usage":
 		err = usageCmd(os.Args[2:])
 	case "storage":
 		err = storageCmd(os.Args[2:])
+	case "agents":
+		err = agentsCmd(os.Args[2:])
+	case "clean":
+		err = cleanCmd(os.Args[2:])
 	case "status":
-		err = status()
+		err = status(len(os.Args) > 2 && os.Args[2] == "--json")
 	case "pause", "resume":
 		err = setPaused(os.Args[1] == "pause")
 	case "uninstall":
@@ -84,7 +100,7 @@ func main() {
 	case "version":
 		fmt.Println(Version)
 	default:
-		fmt.Print(usage)
+		fmt.Fprintf(os.Stderr, "devicetally: no command %q\n\n%s", os.Args[1], usage)
 		os.Exit(2)
 	}
 	if err != nil {
@@ -191,6 +207,7 @@ func syncCmd() error {
 				}
 			}
 			hooks.InstallCodex(codexConfig(), exe)
+			onPath(exe) // `devicetally` in a terminal; also for installs made before it was linked
 		}
 	}
 	activity.Prune(activity.Dir(state.Dir()), time.Now().UnixMilli())
@@ -503,7 +520,7 @@ func enroll(args []string) error {
 			return err
 		}
 	}
-	linkOnPath(exe)
+	onPath(exe)
 	if out.Name == "" {
 		out.Name = "This device"
 	}
@@ -530,46 +547,6 @@ func keyWorks(st *state.State) bool {
 	}
 	res.Body.Close()
 	return res.StatusCode == http.StatusOK
-}
-
-// linkOnPath makes `devicetally` runnable by name: a symlink in the first writable folder already on PATH
-// (macOS/Linux). Returns the link, or "" when there is none (Windows, or no writable PATH folder).
-func linkOnPath(exe string) string {
-	if runtime.GOOS == "windows" {
-		return ""
-	}
-	home, _ := os.UserHomeDir()
-	onPath := map[string]bool{}
-	for _, d := range filepath.SplitList(os.Getenv("PATH")) {
-		onPath[filepath.Clean(d)] = true
-	}
-	// Fixed preference order: never another tool's folder or a temporary per-shell one, never sudo.
-	for _, dir := range []string{filepath.Join(home, ".local", "bin"), filepath.Join(home, "bin"), "/opt/homebrew/bin", "/usr/local/bin"} {
-		if !onPath[dir] {
-			continue
-		}
-		link := filepath.Join(dir, "devicetally")
-		if cur, err := os.Readlink(link); err == nil && cur == exe {
-			return link
-		}
-		if _, err := os.Lstat(link); err == nil {
-			continue // something else is there: leave it alone
-		}
-		if os.Symlink(exe, link) == nil {
-			return link
-		}
-	}
-	return ""
-}
-
-// unlinkFromPath removes links that point at our binary.
-func unlinkFromPath(exe string) {
-	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
-		link := filepath.Join(dir, "devicetally")
-		if cur, err := os.Readlink(link); err == nil && cur == exe {
-			os.Remove(link)
-		}
-	}
 }
 
 // install copies the running binary into the agent folder, so hooks keep working if the download moves.
@@ -610,10 +587,19 @@ func ask(q string) bool {
 	return l == "" || l == "y" || l == "yes"
 }
 
-func status() error {
+func status(asJSON bool) error {
 	st, err := state.Load()
 	if err != nil {
 		return err
+	}
+	if asJSON {
+		h := health.Read(state.Dir())
+		mode, _ := tracking()
+		return printJSON(map[string]any{
+			"mode": mode, "server": st.Server, "device": st.DeviceID, "version": Version, "paused": st.Paused,
+			"last_sync": st.LastSync, "last_error": st.LastError, "failing_since": st.FailingSince, "fail_reason": st.FailReason,
+			"hooks": h.Hooks, "check_in": schedule.Installed(), "app_running": appRunning(), "tools_tracked": st.ToolsTracked,
+		})
 	}
 	if local.On() {
 		fmt.Println("Mode:       just this computer (no server; nothing is uploaded)")
@@ -696,7 +682,7 @@ func uninstall() error {
 	if changed, _ := hooks.UninstallCodex(codexConfig()); changed {
 		fmt.Println("Agent status removed from", codexConfig())
 	}
-	unlinkFromPath(installedPath())
+	offPath(installedPath())
 	schedule.Remove()
 	if err := os.RemoveAll(state.Dir()); err != nil {
 		return err

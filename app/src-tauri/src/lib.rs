@@ -1466,7 +1466,7 @@ async fn api(state: State<'_, AppState>, method: String, path: String, body: Opt
         // computers exists only on the server.)
         Err(e) if !admin && method == "GET" && (path == "/overview" || path.starts_with("/overview?")) && server_down(&e) && state.agent.lock().unwrap().is_some() => {
             let days = path.split(['?', '&']).find_map(|p| p.strip_prefix("days=")).and_then(|d| d.parse::<u32>().ok()).unwrap_or(30);
-            let mut v = run_tracker(vec!["usage".into(), days.clamp(1, 3660).to_string()]).await.map_err(|_| e.clone())?;
+            let mut v = run_tracker(vec!["usage".into(), days.clamp(1, 3660).to_string(), "--json".into()]).await.map_err(|_| e.clone())?;
             v["fallback"] = e.into();
             Ok(v)
         }
@@ -1495,7 +1495,7 @@ async fn api_remote(state: &AppState, method: String, path: String, body: Option
             // Just this computer: the overview is counted here; nothing else exists without a server.
             if local_mode(&state) && method == "GET" && (path == "/overview" || path.starts_with("/overview?")) {
                 let days = path.split(['?', '&']).find_map(|p| p.strip_prefix("days=")).and_then(|d| d.parse::<u32>().ok()).unwrap_or(30);
-                return run_tracker(vec!["usage".into(), days.clamp(1, 3660).to_string()]).await;
+                return run_tracker(vec!["usage".into(), days.clamp(1, 3660).to_string(), "--json".into()]).await;
             }
             return Err(if local_mode(&state) { "local".into() } else { "not_set_up".into() });
         };

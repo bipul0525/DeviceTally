@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"time"
 
 	"devicetally/agent/internal/hooks"
 	"devicetally/agent/internal/local"
@@ -18,10 +17,19 @@ import (
 
 // localSetup is "Just this computer": installs the tracker and Claude Code's hooks (for agent
 // status) with no server. Usage is counted on this computer; nothing is uploaded.
-func localSetup() error {
+//
+// keep (--keep-connection, from the one-line installs): on a computer joined to a server, only update
+// the tracker and put it on PATH, keeping the connection. Without it, `local` switches to this
+// computer only, as the app's "Just this computer" does.
+func localSetup(keep bool) error {
 	exe, err := install()
 	if err != nil {
 		return err
+	}
+	if st, err := state.Load(); keep && err == nil && st.DeviceKey != "" && !local.On() {
+		onPath(exe)
+		fmt.Printf("✓ DeviceTally is already set up here, connected to %s. Type devicetally in a new terminal.\n", st.Server)
+		return nil
 	}
 	if err := os.WriteFile(local.Marker(), []byte("DeviceTally runs without a server on this computer.\n"), 0o600); err != nil {
 		return err
@@ -32,10 +40,14 @@ func localSetup() error {
 		}
 	}
 	hooks.InstallCodex(codexConfig(), exe)
-	linkOnPath(exe)
 	schedule.Remove()             // was joined: its 5-minute check-in has nothing to do now
 	spawn.Detached("local-tools") // other AI tools' history, in the background
 	fmt.Println("✓ DeviceTally is set up on this computer. Monitoring is on.")
+	if where := onPath(exe); where != "" {
+		fmt.Println("  Type devicetally in a new terminal to see today at a glance.")
+	} else {
+		fmt.Println("  Run it as " + exe + " (no folder on your PATH could hold a link).")
+	}
 	return nil
 }
 
@@ -75,31 +87,30 @@ func localTools() error {
 	return os.Rename(tmp, toolsCache())
 }
 
-// usageCmd prints this computer's usage as JSON: `usage <days>` (the server's /overview) or
-// `usage summary <1|7|30>` (its /summary). Other tools come from the last background refresh,
-// started again when it's over 15 minutes old.
+// usageCmd prints this computer's usage over the last days (default 30) for people, or as JSON with
+// --json (the server's /overview). `usage summary <1|7|30>` is always JSON (the server's /summary):
+// the app reads both. Other tools come from the last background refresh.
 func usageCmd(args []string) error {
+	asJSON := hasFlag(&args, "--json")
 	summary := len(args) > 0 && args[0] == "summary"
 	if summary {
 		args = args[1:]
 	}
 	days := 30
 	if len(args) > 0 {
-		if n, err := strconv.Atoi(args[0]); err == nil && n >= 1 && n <= 3660 {
-			days = n
+		n, err := strconv.Atoi(args[0])
+		if err != nil || n < 1 || n > 3660 {
+			return fmt.Errorf("usage: devicetally usage [days] [--json] (days from 1 to 3660)")
 		}
+		days = n
 	}
-	other := local.ToolDays{}
-	if b, err := os.ReadFile(toolsCache()); err == nil {
-		json.Unmarshal(b, &other)
+	o := localUsage(days)
+	switch {
+	case summary:
+		return printJSON(local.Summary(o))
+	case asJSON:
+		return printJSON(o)
 	}
-	if info, err := os.Stat(toolsCache()); err != nil || time.Since(info.ModTime()) > 15*time.Minute {
-		spawn.Detached("local-tools")
-	}
-	o := local.Overview(state.ClaudeDirs(), other, days, time.Now())
-	var v any = o
-	if summary {
-		v = local.Summary(o)
-	}
-	return json.NewEncoder(os.Stdout).Encode(v)
+	usageHuman(o, days)
+	return nil
 }

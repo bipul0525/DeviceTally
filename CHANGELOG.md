@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.9.0
+
+- **DeviceTally in the terminal:** type `devicetally` for today at a glance: usage, what your agents are doing, disk space and tracking. Also `devicetally usage` (tokens by tool, model and project, with cost when connected to a server), `devicetally agents` (`--watch` keeps it updating), `devicetally storage` and `devicetally clean`, which moves the caches that rebuild themselves to the Trash after showing them and asking. Add `--json` to any of them for scripts.
+- **Terminal only, no app and no server:** one command installs it on macOS, Linux (Intel or ARM) and Windows (PowerShell). See README → In the terminal only.
+- **`devicetally` is on your PATH everywhere:** on macOS and Linux it's linked into a folder your terminal already uses (it wasn't when the app set things up), and on Windows its folder is added to your PATH.
+- Agent status in the terminal follows the app's rules: a stopped turn doesn't show as working, and an answered prompt is working again.
+
 ## 1.8.0
 
 - **Storage works on Windows:** the tab found nothing there (it measured folders with a Mac/Linux command) and moving to the Bin failed. It now finds AI tools' data, developer caches and the biggest folders in each system's own places (AppData on Windows), and moves to the Recycle Bin. On Linux, the Trash records where things came from, so your file manager can restore them.

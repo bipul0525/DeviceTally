@@ -189,6 +189,34 @@ curl -fsSL https://raw.githubusercontent.com/bipul0525/devicetally/main/scripts/
 
 **Windows:** run the `windows-setup.exe`. If SmartScreen warns, click **More info → Run anyway**.
 
+### In the terminal only (no app, no server)
+
+For servers, SSH sessions, or if you just prefer a terminal. Usage, agent status and storage, counted on this computer; nothing leaves it.
+
+```sh
+# macOS or Linux
+curl -fsSL https://raw.githubusercontent.com/bipul0525/devicetally/main/scripts/install-cli.sh | sh
+```
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/bipul0525/devicetally/main/scripts/install-cli.ps1 | iex
+```
+
+Then type `devicetally` in a new terminal:
+
+```
+DeviceTally · my-laptop
+
+  Today      26.8M tokens
+  7 days     313.8M tokens
+  Agents     ● working    devicetally  6 min  “fix the flaky login test”
+             ✓ done       api          2 h ago  “add rate limits”
+  Disk       23.7 GB free of 245.1 GB (91% used)
+  Tracking   on · just this computer (nothing leaves it)
+```
+
+With the app installed, the same commands are there too: `devicetally` is put on your PATH.
+
 ### Install with an AI agent
 
 Paste this into Claude Code, Codex or another coding agent on the computer you want to set up:
@@ -292,18 +320,23 @@ npm ci && npx wrangler login && npm run setup
 Then, in the app: **Sign in as admin** → tick **First time on this server** → enter the address and setup token it printed, plus your email and password.
 </details>
 
-<details><summary><b>Tracker commands</b> (on each connected computer)</summary>
+<details><summary><b>Terminal commands</b> (on every computer with DeviceTally)</summary>
 
 ```
-devicetally status            connection, last sync, other tools
+devicetally                   today at a glance: usage, agents, disk, tracking
+devicetally usage [days]      tokens by tool, model and project (default 30 days; cost when connected)
+devicetally agents [--watch]  what Claude Code and Codex are doing now
+devicetally storage           what takes space and how much can be freed safely
+devicetally clean [--yes]     move the caches that rebuild themselves to the Trash (asks first)
+devicetally status            connection, last sync, hooks, other tools
 devicetally sync              upload now
 devicetally pause | resume    stop / restart tracking on this computer
-devicetally storage           what takes space (AI tools, developer caches, biggest folders) and how much can be freed
-devicetally storage trash <path>  move one listed cache to the Trash (Recycle Bin on Windows)
 devicetally update            install the latest tracker (checksum-verified)
 devicetally update --rollback undo the last update
 devicetally uninstall         remove the hooks (restoring Claude's settings) and local data
 ```
+
+Add `--json` for output scripts can read. Colours only in a real terminal (and never with `NO_COLOR`).
 </details>
 
 ## Development

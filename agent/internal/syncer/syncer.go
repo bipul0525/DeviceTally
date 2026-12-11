@@ -100,6 +100,13 @@ type Client struct {
 	HTTP                 *http.Client
 }
 
+// Summary is this computer's usage on the server for "today", "7d" or "30d": tokens and cost
+// (the cost is worked out there, from the server's prices).
+func (c *Client) Summary(rng string) (map[string]any, error) {
+	var out map[string]any
+	return out, c.do("GET", "/api/v1/summary?range="+rng, nil, &out)
+}
+
 // Health sends this computer's health report (merged with the app's on the server).
 func (c *Client) Health(report any) error { return c.do("POST", "/api/v1/health", report, nil) }
 

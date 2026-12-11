@@ -170,3 +170,11 @@ func TestRealScan(t *testing.T) {
 	}
 	t.Logf("%d items in %.1f s", len(items), time.Since(start).Seconds())
 }
+
+func TestDiskSpace(t *testing.T) {
+	home, _ := os.UserHomeDir()
+	free, total, err := Disk(home)
+	if err != nil || total == 0 || free == 0 || free > total {
+		t.Fatalf("free %d of %d: %v", free, total, err)
+	}
+}

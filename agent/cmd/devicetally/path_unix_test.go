@@ -1,16 +1,14 @@
+//go:build !windows
+
 package main
 
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 )
 
 func TestLinkOnPath(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("no PATH link on Windows")
-	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	other := filepath.Join(home, ".othertool", "bin") // another tool's folder, earlier on PATH
@@ -38,5 +36,21 @@ func TestLinkOnPath(t *testing.T) {
 	os.WriteFile(filepath.Join(local, "devicetally"), []byte("someone else's"), 0o700)
 	if linkOnPath(exe) != "" {
 		t.Fatal("must not replace a file it did not create")
+	}
+}
+
+// Uninstall finds the link even when ~/.local/bin isn't on this shell's PATH (Linux links there
+// before the next login adds it).
+func TestUnlinkFindsLinkOffPath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", "/usr/bin")
+	local := filepath.Join(home, ".local", "bin")
+	os.MkdirAll(local, 0o700)
+	exe := filepath.Join(home, ".devicetally", "bin", "devicetally")
+	os.Symlink(exe, filepath.Join(local, "devicetally"))
+	unlinkFromPath(exe)
+	if _, err := os.Lstat(filepath.Join(local, "devicetally")); err == nil {
+		t.Fatal("link left behind")
 	}
 }

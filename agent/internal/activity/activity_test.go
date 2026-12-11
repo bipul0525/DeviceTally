@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func read(t *testing.T, dir, session string) Status {
@@ -87,5 +88,37 @@ func TestPermissionPromptsAndClosedSessions(t *testing.T) {
 	Record(dir, Hook{Event: "SessionEnd", SessionID: "d"}, 3000)
 	if s := read(t, dir, "d"); s.State != "done" || s.Since != 2000 {
 		t.Fatalf("a finished session keeps its ✓ after closing, got %+v", s)
+	}
+}
+
+// Same cases as the app's a_stopped_turn_isnt_working_and_an_answered_prompt_is, on the same fixture.
+func TestListLeavesOutStoppedTurns(t *testing.T) {
+	dir := t.TempDir()
+	stoppedT := filepath.Join(dir, "stopped.jsonl")
+	b, err := os.ReadFile("../../../fixtures/transcripts/interrupted.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(stoppedT, b, 0o600)
+	answered := filepath.Join(dir, "answered.jsonl")
+	os.WriteFile(answered, []byte(`{"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]}}`+"\n"), 0o600)
+	later := time.Now().UnixMilli() + 60_000
+	write := func(id, state, transcript string, since int64) {
+		b, _ := json.Marshal(Status{State: state, Since: since, Transcript: transcript})
+		os.WriteFile(filepath.Join(dir, id+".json"), b, 0o600)
+	}
+	write("stopped-working", "working", stoppedT, 0)
+	write("stopped-waiting", "waiting", stoppedT, 0)
+	write("answered", "waiting", answered, 1)
+	write("long-tool-call", "working", stoppedT, later) // not written since the last hook: unchanged
+	write("done", "done", stoppedT, 2)
+	write("codex", "done", "", 3)
+	got := map[string]string{}
+	for _, s := range List(dir) {
+		got[s.ID] = s.State
+	}
+	want := map[string]string{"answered": "working", "long-tool-call": "working", "done": "done", "codex": "done"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }
