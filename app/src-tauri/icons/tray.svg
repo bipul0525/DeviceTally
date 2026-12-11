@@ -1,5 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="44" height="44" viewBox="0 0 44 44">
-  <defs><mask id="g"><rect width="44" height="44" fill="#fff"/><path d="M6 30L38 14" stroke="#000" stroke-width="8.4" stroke-linecap="round"/></mask></defs>
-  <g mask="url(#g)" fill="#000"><rect x="9" y="10" width="4" height="24" rx="2"/><rect x="16.3" y="10" width="4" height="24" rx="2"/><rect x="23.7" y="10" width="4" height="24" rx="2"/><rect x="31" y="10" width="4" height="24" rx="2"/></g>
-  <path d="M6 30L38 14" stroke="#000" stroke-width="4" stroke-linecap="round"/>
+  <g transform="translate(1.2 0)">
+  <rect x="18.5" y="27" width="4.6" height="11.5" rx="2.3"/><rect x="30.5" y="27" width="4.6" height="11.5" rx="2.3"/>
+  <path d="M17.5 26.5a6.2 6.2 0 0 1-2.5-10.5 6.8 6.8 0 0 1 9.5-6.5 7.2 7.2 0 0 1 11.5 2 6.3 6.3 0 0 1 3 10.5 6 6 0 0 1-5.5 5z" fill="none" stroke="#000" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M4.5 20.5C4.5 16 7.2 13.5 10.5 13.5S16.5 16 16.5 20.5C16.5 26 14 30 10.5 30S4.5 26 4.5 20.5z"/>
+  <path d="M6.5 16C4.5 14.5 2 15 0.8 17C2.5 18.5 5 18.5 6.5 17.5zM14.5 16C16.5 14.5 19 15 20.2 17C18.5 18.5 16 18.5 14.5 17.5z"/>
+  </g>
 </svg>

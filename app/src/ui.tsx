@@ -12,13 +12,18 @@ export const ramp = (i: number, base = 'var(--c-work)') => `color-mix(in srgb, $
 export const inkRamp = (i: number) => `color-mix(in srgb, var(--fg) ${[72, 48, 31, 19, 11][Math.min(i, 4)]}%, transparent)`
 export const INK_BAR = 'color-mix(in srgb, var(--fg) 55%, transparent)'
 
-/** The DeviceTally mark (a tally gate) on its light tile. */
+/** The DeviceTally mark: Tally the sheep (white wool, dark face, amber ear tag) on its blue tile. */
 export const Logo = ({ size = 20 }: { size?: number }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" class="logo">
-    <rect x="0.5" y="0.5" width="23" height="23" rx="6" fill="#fbfbfc" stroke="rgb(0 0 0 / 0.14)" />
-    <g stroke="#26282d" stroke-width="1.8" stroke-linecap="round"><path d="M7.4 6.8v10.4M10.5 6.8v10.4M13.6 6.8v10.4M16.7 6.8v10.4" /></g>
-    <path d="M5 15.7L19 8.3" stroke="#fbfbfc" stroke-width="3.6" stroke-linecap="round" />
-    <path d="M5 15.7L19 8.3" stroke="#4072c5" stroke-width="1.8" stroke-linecap="round" />
+  <svg width={size} height={size} viewBox="100 100 824 824" aria-hidden="true" class="logo">
+    <defs><linearGradient id="dt-plate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4A7CD2" /><stop offset="1" stop-color="#2C4F98" /></linearGradient></defs>
+    <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#dt-plate)" />
+    <g transform="translate(20.5 32) scale(.96)">
+      <g fill="#fff"><circle cx="512" cy="338" r="104" /><circle cx="624" cy="376" r="94" /><circle cx="696" cy="470" r="90" /><circle cx="668" cy="584" r="96" /><circle cx="566" cy="656" r="98" /><circle cx="458" cy="656" r="98" /><circle cx="356" cy="584" r="96" /><circle cx="328" cy="470" r="90" /><circle cx="400" cy="376" r="94" /><circle cx="512" cy="506" r="196" /></g>
+      <g fill="#1D1D1F" stroke="#1D1D1F" stroke-width="10" stroke-linejoin="round"><path d="M424 458C370 440 304 478 285 548Q281 566 299 566C348 564 394 544 424 508z" /><path d="M600 458C654 440 720 478 739 548Q743 566 725 566C676 564 630 544 600 508z" /></g>
+      <path d="M388 506C388 428 442 380 512 380S636 428 636 506C636 610 584 692 512 692S388 610 388 506z" fill="#1D1D1F" />
+      <g fill="#fff"><circle cx="452" cy="400" r="60" /><circle cx="512" cy="378" r="66" /><circle cx="572" cy="400" r="60" /><ellipse cx="465" cy="520" rx="21" ry="27" /><ellipse cx="559" cy="520" rx="21" ry="27" /></g>
+      <rect x="672" y="532" width="50" height="66" rx="17" fill="#E9A531" transform="rotate(14 697 565)" />
+    </g>
   </svg>
 )
 
@@ -75,7 +80,7 @@ export function Stat({ value, unit, label, tone, title }: { value: ComponentChil
 /** A status chip: the role colour as a tint, ink text. */
 export const Chip = ({ color, children, title }: { color?: string; children: ComponentChildren; title?: string }) => <span class="chip" style={color ? { '--c': color } as never : undefined} title={title}>{children}</span>
 
-/** The shape of an agent's state, never colour alone: ring (working), ! (needs you), check (done). */
+/** The shape of an agent's state, never colour alone: ring (working), ! (needs you), check (done), the sheep (idle). */
 export function StateMark({ state, size = 13 }: { state: string; size?: number }) {
   const col = STATE_COLOR[state] ?? 'var(--faint)'
   return (
@@ -83,7 +88,7 @@ export function StateMark({ state, size = 13 }: { state: string; size?: number }
       {state === 'waiting' ? <><circle cx="6" cy="6" r="6" fill={col} /><path d="M6 2.8v4M6 8.7v.4" stroke="var(--card)" stroke-width="1.7" stroke-linecap="round" /></>
         : state === 'done' ? <path d="M1.6 6.6l3 3L10.6 3" fill="none" stroke={col} stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
         : state === 'working' ? <><circle cx="6" cy="6" r="4.6" fill="none" stroke={col} stroke-opacity=".28" stroke-width="2" /><path d="M6 1.4a4.6 4.6 0 0 1 4.6 4.6" fill="none" stroke={col} stroke-width="2" stroke-linecap="round" /></>
-        : <g stroke={col} stroke-width="1.3" stroke-linecap="round"><path d="M2.6 2.5v7M5 2.5v7M7.4 2.5v7M9.8 2.5v7M1 8.2l10-4.4" /></g>}
+        : <g transform="translate(-.3 -.1) scale(.2818)" fill={col}><rect x="18.5" y="27" width="4.6" height="11.5" rx="2.3" /><rect x="30.5" y="27" width="4.6" height="11.5" rx="2.3" /><path d="M17.5 26.5a6.2 6.2 0 0 1-2.5-10.5 6.8 6.8 0 0 1 9.5-6.5 7.2 7.2 0 0 1 11.5 2 6.3 6.3 0 0 1 3 10.5 6 6 0 0 1-5.5 5z" fill="none" stroke={col} stroke-width="3.4" stroke-linejoin="round" /><path d="M4.5 20.5C4.5 16 7.2 13.5 10.5 13.5S16.5 16 16.5 20.5C16.5 26 14 30 10.5 30S4.5 26 4.5 20.5z" /><path d="M6.5 16C4.5 14.5 2 15 .8 17C2.5 18.5 5 18.5 6.5 17.5zM14.5 16C16.5 14.5 19 15 20.2 17C18.5 18.5 16 18.5 14.5 17.5z" /></g>}
     </svg>
   )
 }

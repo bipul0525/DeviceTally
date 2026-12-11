@@ -1,15 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <defs>
-    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FCFCFD"/><stop offset="1" stop-color="#E6E8ED"/></linearGradient>
-    <mask id="gap"><rect width="1024" height="1024" fill="#fff"/><path d="M262 637L762 387" stroke="#000" stroke-width="116" stroke-linecap="round"/></mask>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4A7CD2"/><stop offset="1" stop-color="#2C4F98"/></linearGradient>
   </defs>
-  <rect x="100" y="100" width="824" height="824" rx="185.4" fill="url(#plate)"/>
-  <rect x="100.5" y="100.5" width="823" height="823" rx="185" fill="none" stroke="#000" stroke-opacity=".06"/>
-  <g mask="url(#gap)" fill="#26282D">
-    <rect x="322" y="336" width="60" height="352" rx="30"/>
-    <rect x="428" y="336" width="60" height="352" rx="30"/>
-    <rect x="536" y="336" width="60" height="352" rx="30"/>
-    <rect x="642" y="336" width="60" height="352" rx="30"/>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#plate)"/>
+  <g transform="translate(20.5 32) scale(.96)">
+    <g fill="#fff"><circle cx="512" cy="338" r="104"/><circle cx="624" cy="376" r="94"/><circle cx="696" cy="470" r="90"/><circle cx="668" cy="584" r="96"/><circle cx="566" cy="656" r="98"/><circle cx="458" cy="656" r="98"/><circle cx="356" cy="584" r="96"/><circle cx="328" cy="470" r="90"/><circle cx="400" cy="376" r="94"/><circle cx="512" cy="506" r="196"/></g>
+    <g fill="#1D1D1F" stroke="#1D1D1F" stroke-width="10" stroke-linejoin="round"><path d="M424 458C370 440 304 478 285 548Q281 566 299 566C348 564 394 544 424 508z"/><path d="M600 458C654 440 720 478 739 548Q743 566 725 566C676 564 630 544 600 508z"/></g>
+    <path d="M388 506C388 428 442 380 512 380S636 428 636 506C636 610 584 692 512 692S388 610 388 506z" fill="#1D1D1F"/>
+    <g fill="#fff"><circle cx="452" cy="400" r="60"/><circle cx="512" cy="378" r="66"/><circle cx="572" cy="400" r="60"/></g>
+    <g fill="#fff"><ellipse cx="465" cy="520" rx="21" ry="27"/><ellipse cx="559" cy="520" rx="21" ry="27"/></g>
+    <rect x="672" y="532" width="50" height="66" rx="17" fill="#E9A531" transform="rotate(14 697 565)"/>
   </g>
-  <path d="M262 637L762 387" stroke="#4072C5" stroke-width="60" stroke-linecap="round"/>
 </svg>

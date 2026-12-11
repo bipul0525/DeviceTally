@@ -193,8 +193,8 @@ pub enum Icon {
     Dot([u8; 3]), // the Claude Code status dot, in its own colour
     /// battery with the percentage inside: charge 0..1, charging, plug animation step (0 = none, see BATTERY_STEPS)
     BatteryIn(f32, bool, u8),
-    /// Agent status: a ring (working, turning with `phase` 0..7), a red "!" (needs you), a green ✓
-    /// (done) or a grey ring (idle). Drawn in its own colours.
+    /// Agent status: a ring (working, turning with `phase` 0..7), a "!" disc (needs you), a ✓
+    /// (done) or the sheep mark (idle). Drawn in its own colours.
     /// state, animation step, colour (None = the menu bar's own colour, shapes only), look
     AgentRing(Agent, u8, Option<[u8; 3]>, AgentLook),
 }
@@ -763,15 +763,21 @@ impl Canvas<'_> {
         };
         let p = |fx: f32, fy: f32| (cx - r + d * fx, cy - r + d * fy);
         match a {
-            // Idle: the DeviceTally mark, a tally gate (four bars and a slash, with a gap where
-            // the slash crosses). A hollow ring read as "loading" or "empty".
+            // Idle: the DeviceTally mark, Tally the sheep in profile (wool outline, solid head,
+            // two legs), from icons/tray.svg on its 44-unit grid. A hollow ring read as "loading".
             Agent::Idle => {
-                let w = (d * 0.1).max(1.8);
-                let bars = [0.19f32, 0.4, 0.6, 0.81];
-                let (s1, s2) = (p(0.04, 0.72), p(0.96, 0.28));
-                self.fill(bx, col, |px, py| {
-                    let slash = seg(px, py, s1, s2);
-                    slash <= w / 2.0 || (slash > w * 1.05 && bars.iter().any(|fx| seg(px, py, p(*fx, 0.16), p(*fx, 0.84)) <= w / 2.0))
+                // The sheep is 41.5 units wide (x 0.8..42.3) and 32.5 high (y 6..38.5): wider than
+                // the ring's square, so it runs a little into the gap on each side to match in weight.
+                let u = d * 1.12 / 41.5;
+                let wool = SHEEP_WOOL.map(|(a, b, rr)| arc(a, b, rr));
+                self.fill((bx.0 - d * 0.06, bx.1, bx.2 + d * 0.06, bx.3), col, |px, py| {
+                    let g = ((px - cx) / u + 21.55, (py - cy) / u + 22.25);
+                    let near = |a: (f32, f32), b: (f32, f32), w: f32| seg(g.0, g.1, a, b) <= w;
+                    let head = ((g.0 - 10.5) / 6.0).powi(2) + ((g.1 - 20.5) / if g.1 < 20.5 { 7.0 } else { 9.5 }).powi(2) <= 1.0;
+                    head || near((20.8, 29.3), (20.8, 36.2), 2.3) || near((32.8, 29.3), (32.8, 36.2), 2.3) // legs
+                        || near((2.3, 16.9), (6.0, 16.6), 1.5) || near((15.0, 16.6), (18.7, 16.9), 1.5) // ears
+                        || near((33.5, 27.0), (17.5, 26.5), 1.5) // belly
+                        || wool.iter().any(|w| arc_dist(g, *w) <= 1.5)
                 });
             }
             Agent::Working if look.hidden => {}
@@ -997,6 +1003,35 @@ pub const RING_STEPS: u8 = 24;
 pub const RING_MS: u64 = 80;
 /// The still working ring's position: the comet's head at the top.
 pub const RING_STILL: u8 = 18;
+
+/// The sheep's wool as five arcs (from, to, radius), each turning clockwise on screen.
+const SHEEP_WOOL: [((f32, f32), (f32, f32), f32); 5] = [
+    ((17.5, 26.5), (15.0, 16.0), 6.2),
+    ((15.0, 16.0), (24.5, 9.5), 6.8),
+    ((24.5, 9.5), (36.0, 11.5), 7.2),
+    ((36.0, 11.5), (39.0, 22.0), 6.3),
+    ((39.0, 22.0), (33.5, 27.0), 6.0),
+];
+
+/// A short clockwise arc from `a` to `b` (an SVG "a r r 0 0 1"): centre, radius, start angle, sweep.
+fn arc(a: (f32, f32), b: (f32, f32), r: f32) -> ((f32, f32), f32, f32, f32) {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let half = (dx * dx + dy * dy).sqrt() / 2.0;
+    let k = (r * r - half * half).max(0.0).sqrt() / (2.0 * half);
+    let c = ((a.0 + b.0) / 2.0 - dy * k, (a.1 + b.1) / 2.0 + dx * k);
+    let (a0, a1) = ((a.1 - c.1).atan2(a.0 - c.0), (b.1 - c.1).atan2(b.0 - c.0));
+    (c, r, a0, (a1 - a0).rem_euclid(std::f32::consts::TAU))
+}
+
+/// Distance from a point to that arc (to its nearer end when outside its sweep).
+fn arc_dist(p: (f32, f32), (c, r, a0, sweep): ((f32, f32), f32, f32, f32)) -> f32 {
+    let (dx, dy) = (p.0 - c.0, p.1 - c.1);
+    if (dy.atan2(dx) - a0).rem_euclid(std::f32::consts::TAU) <= sweep {
+        return ((dx * dx + dy * dy).sqrt() - r).abs();
+    }
+    let end = |t: f32| ((p.0 - c.0 - r * t.cos()).powi(2) + (p.1 - c.1 - r * t.sin()).powi(2)).sqrt();
+    end(a0).min(end(a0 + sweep))
+}
 
 /// RGBA image, 36 px high = 18 pt menu bar at 2x. Items without their own colour are drawn in `fg`
 /// (only the alpha matters for a template image).
