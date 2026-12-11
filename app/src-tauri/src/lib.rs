@@ -371,6 +371,13 @@ async fn focus_agent(id: String) -> Result<(), String> {
     }
 }
 
+/// Signals of how the models have been doing in your own sessions (errors, reads per edit,
+/// interrupts…), day by day, with the days the Claude Code version changed.
+#[tauri::command]
+async fn quality_drift(days: u32) -> Result<Value, String> {
+    run_tracker(vec!["drift".into(), "--days".into(), days.clamp(7, 90).to_string(), "--json".into()]).await
+}
+
 /// Which permission prompts keep coming (by rule), from the tracker's local log.
 #[tauri::command]
 async fn permission_stats(days: u32) -> Result<Value, String> {
@@ -1362,7 +1369,22 @@ fn draw_menubar(app: &AppHandle) {
         }
     };
     for a in fired {
-        deliver(app, &event_of(&a));
+        // "Done" comes with what backs it: the tracker reads the task's tests from the transcript
+        // first (a fraction of a second; on any failure the alert goes out as it is).
+        if !a.waiting && !a.id.is_empty() && a.tool.is_empty() {
+            let (app, mut e, id) = (app.clone(), event_of(&a), a.id.clone());
+            tauri::async_runtime::spawn(async move {
+                if let Ok(out) = run_tracker(vec!["agents".into(), "--detail".into(), "--json".into()]).await {
+                    let proof = out.as_array().into_iter().flatten().find(|s| s["id"] == id.as_str()).and_then(activity::Receipt::of).map(|r| r.proof()).unwrap_or_default();
+                    if !proof.is_empty() {
+                        e.body = format!("{} · {proof}", e.body);
+                    }
+                }
+                deliver(&app, &e);
+            });
+        } else {
+            deliver(app, &event_of(&a));
+        }
     }
     if let Some(d) = dot {
         units.insert(0, menubar::status_unit(d.rgb()));
@@ -2901,7 +2923,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
-        .invoke_handler(tauri::generate_handler![status, sign_in, sign_out, summary, add_this_device, connect_with_code, setup_local, api, save_export, create_admin, create_server, update_server, delete_server, bundled_server_version, disconnect_this_computer, servers, switch_server, get_menubar, set_menubar, set_dock, get_dock, set_menubar_live, menubar_preview, menubar_dark, test_build, system_stats, stats_history, current_panel, top_processes, net_details, reset_net_totals, net_processes, public_ip, open_tab, activity, agent_history, test_alert, open_notification_settings, card_action, show_notice, card_update, get_auto_update, set_auto_update, update_available, get_modules, set_modules, get_alerts, set_alerts, get_channels, set_channels, test_channel, set_phone_approve, set_limits_feed, limits_feed, plan_limits, recent_projects, agent_timeline, my_audit, request_action, agent_detail, agent_context, self_usage, tracking_status, away_recap, dismiss_recap, focus_agent, permission_stats, permission_rule, preview_sound, list_sounds, storage_scan, storage_history, open_full_disk_access, reveal_path, trash_path, lock_status, lock_computer, unlock_computer, open_dashboard, open_settings, quit])
+        .invoke_handler(tauri::generate_handler![status, sign_in, sign_out, summary, add_this_device, connect_with_code, setup_local, api, save_export, create_admin, create_server, update_server, delete_server, bundled_server_version, disconnect_this_computer, servers, switch_server, get_menubar, set_menubar, set_dock, get_dock, set_menubar_live, menubar_preview, menubar_dark, test_build, system_stats, stats_history, current_panel, top_processes, net_details, reset_net_totals, net_processes, public_ip, open_tab, activity, agent_history, test_alert, open_notification_settings, card_action, show_notice, card_update, get_auto_update, set_auto_update, update_available, get_modules, set_modules, get_alerts, set_alerts, get_channels, set_channels, test_channel, set_phone_approve, set_limits_feed, limits_feed, plan_limits, recent_projects, agent_timeline, my_audit, request_action, agent_detail, agent_context, self_usage, tracking_status, away_recap, dismiss_recap, focus_agent, permission_stats, permission_rule, quality_drift, preview_sound, list_sounds, storage_scan, storage_history, open_full_disk_access, reveal_path, trash_path, lock_status, lock_computer, unlock_computer, open_dashboard, open_settings, quit])
         .setup(|app| {
             let handle = app.handle().clone();
             let cfg = load_config(&handle);

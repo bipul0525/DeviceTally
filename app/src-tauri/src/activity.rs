@@ -42,6 +42,7 @@ pub struct Alert {
     pub tool: String,
     pub prompt: String,
     pub secs: i64, // how long it took (done)
+    pub id: String, // the session
 }
 
 /// A finished task, for the Agents panel's history.
@@ -70,9 +71,25 @@ pub struct Receipt {
     pub cost_usd: f64,
     /// Files changed and not committed in the project when it finished (None: not a git folder).
     pub uncommitted: Option<u32>,
+    /// Whether tests back the "done": "passed", "stale" (passed, then more edits), "failed",
+    /// "none" (no test run in the task), or "" (unknown).
+    pub tests: String,
+    pub edits_after: u32,
+    /// The agent's last sentence, for the briefing (shown on this computer only).
+    pub said: String,
 }
 
 impl Receipt {
+    /// What the tests say about this "done", in a few words ("" when there is nothing to say).
+    pub fn proof(&self) -> String {
+        match self.tests.as_str() {
+            "passed" => "tests passed".into(),
+            "failed" => "tests failed".into(),
+            "stale" => format!("tests ran before {} more {}", self.edits_after.max(1), if self.edits_after == 1 { "edit" } else { "edits" }),
+            _ => String::new(),
+        }
+    }
+
     /// From one session of `devicetally agents --detail --git --json`.
     pub fn of(session: &serde_json::Value) -> Option<Receipt> {
         let d = session.get("detail")?.as_object()?;
@@ -85,6 +102,9 @@ impl Receipt {
             lines_removed: n("lines_removed"),
             cost_usd: d.get("cost_usd").and_then(|v| v.as_f64()).unwrap_or(0.0),
             uncommitted: git.map(|g| (g.get("changed").and_then(|v| v.as_u64()).unwrap_or(0) + g.get("untracked").and_then(|v| v.as_u64()).unwrap_or(0)) as u32),
+            tests: d.get("proof").and_then(|p| p["tests"].as_str()).unwrap_or_default().to_string(),
+            edits_after: d.get("proof").and_then(|p| p["edits_after"].as_u64()).unwrap_or(0) as u32,
+            said: d.get("said").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
         })
     }
 }
@@ -141,7 +161,7 @@ pub fn alerts(seen: &mut Seen, first: bool, sessions: &[Session], now: i64, min_
                 }
                 let took = took.map(|t| if t >= 60_000 { format!("took {} min", (t + 30_000) / 60_000) } else { format!("took {} s", t / 1000) });
                 // Says which prompt is done; the project goes in the title then.
-                let about = Alert { project: s.project.clone(), tool: s.tool.clone(), prompt: s.prompt.clone(), secs: if s.started > 0 { (s.since - s.started) / 1000 } else { 0 }, ..Default::default() };
+                let about = Alert { id: s.id.clone(), project: s.project.clone(), tool: s.tool.clone(), prompt: s.prompt.clone(), secs: if s.started > 0 { (s.since - s.started) / 1000 } else { 0 }, ..Default::default() };
                 out.push(if s.prompt.is_empty() {
                     Alert { waiting: false, title: format!("{} finished", s.tool_name()), body: format!("{place}{}", took.unwrap_or_else(|| "task done".into())), ..about }
                 } else {
@@ -149,7 +169,7 @@ pub fn alerts(seen: &mut Seen, first: bool, sessions: &[Session], now: i64, min_
                     Alert { waiting: false, title, body: format!("Done: “{}”{}", s.prompt, took.map(|t| format!(" · {t}")).unwrap_or_default()), ..about }
                 });
             }
-            "waiting" => out.push(Alert { waiting: true, title: format!("{} needs you", s.tool_name()), body: format!("{place}a permission or a question"), project: s.project.clone(), tool: s.tool.clone(), prompt: s.prompt.clone(), secs: 0 }),
+            "waiting" => out.push(Alert { waiting: true, title: format!("{} needs you", s.tool_name()), body: format!("{place}a permission or a question"), project: s.project.clone(), tool: s.tool.clone(), prompt: s.prompt.clone(), secs: 0, id: s.id.clone() }),
             _ => {}
         }
     }
@@ -268,6 +288,17 @@ mod tests {
         assert_eq!(dot(&[s("done", now - 1000)], now, now - 500), None, "opening the popover clears done");
         assert_eq!(dot(&[s("working", now - 4 * 3_600_000)], now, 0), None, "a crashed session doesn't stay orange");
         assert_eq!(dot(&[], now, 0), None);
+    }
+
+    #[test]
+    fn receipt_from_the_trackers_detail() {
+        let s = serde_json::json!({"id": "a", "git": {"changed": 2, "untracked": 1}, "detail": {"tool_calls": 40, "files": [{"path": "a.ts", "edits": 3}], "lines_added": 30, "lines_removed": 4, "cost_usd": 1.5,
+            "proof": {"tests": "stale", "command": "npm test", "edits_after": 3}, "said": "All done."}});
+        let r = Receipt::of(&s).unwrap();
+        assert_eq!((r.files, r.uncommitted, r.proof().as_str(), r.said.as_str()), (1, Some(3), "tests ran before 3 more edits", "All done."));
+        assert_eq!(Receipt { tests: "passed".into(), ..Default::default() }.proof(), "tests passed");
+        assert_eq!(Receipt::default().proof(), "");
+        assert!(Receipt::of(&serde_json::json!({"id": "b"})).is_none(), "Codex: no detail");
     }
 
     #[test]

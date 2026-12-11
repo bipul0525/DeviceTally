@@ -10,7 +10,7 @@ import { modelName } from './brands'
 
 export type Live = { id: string; state: 'working' | 'waiting' | 'done'; since: number; started: number; project: string; tool: string; prompt: string; app?: string; cwd?: string }
 type Change = { at: number; id: string; project: string; tool: string; state: string }
-type Receipt = { tool_calls: number; files: number; lines_added: number; lines_removed: number; cost_usd: number; uncommitted: number | null }
+type Receipt = { tool_calls: number; files: number; lines_added: number; lines_removed: number; cost_usd: number; uncommitted: number | null; tests?: string; edits_after?: number; said?: string }
 type Finished = { at: number; took: number; project: string; tool: string; prompt: string; receipt?: Receipt | null }
 export type Detail = {
   model?: string; title?: string; context_tokens?: number; tool_calls?: number; compactions?: number
@@ -20,6 +20,8 @@ export type Detail = {
   lines_added?: number; lines_removed?: number; cost_usd?: number; instructions?: string[]
   stuck?: { reason: 'same_failure' | 'loop' | 'silent'; since: number; what: string; count: number }
   conflicts?: { path: string; with: string; with_id: string }[]
+  proof?: { tests: 'passed' | 'stale' | 'failed' | 'none'; command: string; edits_after: number; test_files_edited: number }
+  said?: string
 }
 
 const DAY = 86_400_000
@@ -90,7 +92,11 @@ export const receiptText = (r?: Receipt | null) => !r ? '' : [
   r.lines_added || r.lines_removed ? `+${r.lines_added} −${r.lines_removed}` : '',
   r.cost_usd >= 0.01 ? `$${r.cost_usd.toFixed(2)}` : '',
   r.uncommitted ? `${r.uncommitted} not committed` : '',
+  proofText(r),
 ].filter(Boolean).join(' · ')
+
+/** What the tests say about a "done": passed, failed, or run before later edits. */
+export const proofText = (r?: Receipt | null) => !r ? '' : r.tests === 'passed' ? 'tests passed' : r.tests === 'failed' ? 'tests failed' : r.tests === 'stale' ? `tests ran before ${Math.max(1, r.edits_after ?? 1)} more ${r.edits_after === 1 ? 'edit' : 'edits'}` : ''
 
 const STUCK = (st: NonNullable<Detail['stuck']>) => st.reason === 'same_failure' ? `${st.what} failed ${st.count} times in a row` : st.reason === 'loop' ? `${st.what} repeated ${st.count} times without a change` : 'No activity for a while'
 
@@ -137,6 +143,7 @@ function AgentCard({ l, d, now }: { l: Live; d?: Detail; now: number }) {
         {d?.skills?.map((s) => <Chip key={s} color="var(--c-done)" title="Skill used in this task">{s}</Chip>)}
         {d?.mcp?.map((m) => <Chip key={m.server} title={`MCP server, ${m.count} calls`}>{m.server}</Chip>)}
         {d?.todos && <Chip title={d.todos.current}>To-do {d.todos.done}/{d.todos.done + d.todos.doing + d.todos.todo}</Chip>}
+        {d?.proof && d.proof.tests !== 'none' && <Chip color={d.proof.tests === 'passed' ? 'var(--c-done)' : d.proof.tests === 'failed' ? 'var(--c-bad)' : 'var(--c-wait)'} title={d.proof.command}>{d.proof.tests === 'passed' ? 'Tests passed' : d.proof.tests === 'failed' ? 'Tests failed' : `Tests ran before ${d.proof.edits_after} more edits`}</Chip>}
         {(d?.compactions ?? 0) > 0 && <Chip color="var(--c-wait)" title="Times the conversation was compacted to fit">Compacted {d!.compactions}×</Chip>}
       </div>
     </section>
@@ -162,7 +169,7 @@ export function AwayRecap() {
         {r.waiting.map((p, i) => <div class="agent-row" key={`w${i}`}><StateMark state="waiting" /><span class="what"><b>{p}</b><small>needs you</small></span><span /></div>)}
         {r.done.map((f, i) => (
           <div class="agent-row" key={`d${i}`}><StateMark state="done" />
-            <span class="what"><b>{place(f.project, f.tool)}</b>{f.prompt && <small>{f.prompt}</small>}</span>
+            <span class="what" title={f.receipt?.said || f.prompt}><b>{place(f.project, f.tool)}</b>{(f.receipt?.said || f.prompt) && <small>{f.receipt?.said || f.prompt}</small>}</span>
             <span class="t num">{[receiptText(f.receipt), f.took > 0 ? span(f.took) : ''].filter(Boolean).join(' · ')}</span></div>
         ))}
       </div>

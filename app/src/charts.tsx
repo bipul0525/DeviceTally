@@ -45,10 +45,12 @@ type TrendProps = {
   flip?: boolean
   /** A dot on the newest value. */
   dot?: boolean
+  /** Hairlines at these points (say, the day a version changed). */
+  marks?: { i: number; title: string }[]
 }
 
 /** A smooth line with a fill that fades out, newest on the right. Hover reads out a value. */
-export function Trend({ values, max, color = 'var(--c-work)', height = 56, label, format, flip, dot = true }: TrendProps) {
+export function Trend({ values, max, color = 'var(--c-work)', height = 56, label, format, flip, dot = true, marks }: TrendProps) {
   const id = useId()
   const [at, setAt] = useState<number | null>(null)
   const W = 300, pad = 3
@@ -76,6 +78,7 @@ export function Trend({ values, max, color = 'var(--c-work)', height = 56, label
           <path d={line} fill="none" stroke={color} stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" />
         </>}
       </svg>
+      {n > 1 && marks?.map((m) => <i key={m.i + m.title} class="trend-mark" style={{ left: `${(x(m.i) / W) * 100}%` }} title={m.title} />)}
       {dot && n > 1 && at === null && <i class="trend-dot" style={{ left: '100%', top: `${(yv(last) / height) * 100}%`, background: color }} />}
       {at !== null && <>
         <i class="trend-rule" style={{ left: `${(x(at) / W) * 100}%` }} />
