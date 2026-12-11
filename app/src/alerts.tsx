@@ -8,7 +8,7 @@ import { Card, Chip, STATE_COLOR } from './ui'
 
 type Route = { banner: boolean; sound: boolean; phone: boolean }
 type Rule = { done: Route; waiting: Route; long: Route; limit: Route }
-export type Studio = { rules: Record<string, Rule>; quiet_on: boolean; quiet_from: string; quiet_to: string; phone_when_away: boolean; repeat_min: number; long_min: number; limit_pct: number }
+export type Studio = { rules: Record<string, Rule>; quiet_on: boolean; quiet_from: string; quiet_to: string; phone_when_away: boolean; repeat_min: number; long_min: number; limit_pct: number; digest_at: string }
 type Legacy = { done_banner: boolean; done_sound: string; done_sound_on: boolean; wait_banner: boolean; wait_sound: string; wait_sound_on: boolean; min_seconds: number; disk_alert: boolean }
 type Channels = { [k: string]: Record<string, string> | boolean | undefined; approve?: boolean }
 
@@ -35,12 +35,15 @@ export function AlertsTab() {
   const [st, setSt] = useState<Studio | null>(null)
   const [legacy, setLegacy] = useState<Legacy | null>(null)
   const [projects, setProjects] = useState<string[]>([])
-  const [week, setWeek] = useState<{ done: number; waiting: number } | null>(null)
+  const [week, setWeek] = useState<{ done: number; waiting: number; dots: { min: number; state: string }[] } | null>(null)
   useEffect(() => {
     invoke<Studio>('get_alerts').then(setSt, () => {})
     invoke<{ alerts: Legacy }>('get_menubar').then((m) => setLegacy(m.alerts), () => {})
     invoke<string[]>('recent_projects').then(setProjects, () => {})
-    invoke<{ state: string }[]>('agent_timeline', { since: Date.now() - 7 * 86_400_000 }).then((c) => setWeek({ done: c.filter((x) => x.state === 'done').length, waiting: c.filter((x) => x.state === 'waiting').length }), () => {})
+    invoke<{ at: number; state: string }[]>('agent_timeline', { since: Date.now() - 7 * 86_400_000 }).then((c) => {
+      const hits = c.filter((x) => x.state === 'done' || x.state === 'waiting')
+      setWeek({ done: hits.filter((x) => x.state === 'done').length, waiting: hits.filter((x) => x.state === 'waiting').length, dots: hits.map((x) => { const d = new Date(x.at); return { min: d.getHours() * 60 + d.getMinutes(), state: x.state } }) })
+    }, () => {})
   }, [])
   if (!st || !legacy) return <div class="page"><div class="page-head" data-tauri-drag-region><h1>Alerts</h1></div></div>
   const save = (n: Studio) => { setSt(n); invoke('set_alerts', { alerts: n }) }
@@ -65,10 +68,11 @@ export function AlertsTab() {
         <div>
           <div class="daybar24" role="img" aria-label={st.quiet_on ? `Quiet from ${st.quiet_from} to ${st.quiet_to}` : 'No quiet hours'}>
             {quiet.map(([x, y], i) => <i key={i} style={{ left: `${(x / 1440) * 100}%`, width: `${((y - x) / 1440) * 100}%` }} title="Quiet: no banners, sounds or phone alerts" />)}
+            {week?.dots.map((d, i) => <b key={i} class={d.state} style={{ left: `${(d.min / 1440) * 100}%` }} />)}
           </div>
           <div class="daybar24-x"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
         </div>
-        {week && (week.done > 0 || week.waiting > 0) && <span class="legend"><span>Last 7 days:</span><span><i class="dot" style={{ background: STATE_COLOR.done }} /><b class="num">{week.done}</b>&nbsp;finished</span><span><i class="dot" style={{ background: STATE_COLOR.waiting }} /><b class="num">{week.waiting}</b>&nbsp;needed you</span></span>}
+        {week && (week.done > 0 || week.waiting > 0) && <span class="legend"><span>Each dot is an alert from the last 7 days, at its time of day:</span><span><i class="dot" style={{ background: STATE_COLOR.done }} /><b class="num">{week.done}</b>&nbsp;finished</span><span><i class="dot" style={{ background: STATE_COLOR.waiting }} /><b class="num">{week.waiting}</b>&nbsp;needed you</span></span>}
       </Card>
       <Card label="Where each alert goes" take={((n) => (n ? `${n} ${n === 1 ? 'project has' : 'projects have'} their own alerts` : 'The same for every project'))(rows.filter((p) => p && st.rules[p]).length)}
         right={<span class="legend">{ROUTES.map(([r, icon, label]) => <span key={r}>{icon}&nbsp;{label}</span>)}</span>}>
@@ -99,6 +103,8 @@ export function AlertsTab() {
             <Pick label="Say &quot;needs you&quot; again" value={st.repeat_min} options={[[0, 'Only once'], [2, 'Every 2 min'], [5, 'Every 5 min'], [10, 'Every 10 min']]} set={(v) => save({ ...st, repeat_min: v })} />
             <Pick label="Long task after" value={st.long_min} options={[[0, 'Never'], [10, '10 min'], [20, '20 min'], [30, '30 min'], [60, '1 h']]} set={(v) => save({ ...st, long_min: v })} />
             <Pick label="Plan limit at" value={st.limit_pct} options={[[0, 'Never'], [75, '75%'], [80, '80%'], [90, '90%'], [95, '95%']]} set={(v) => save({ ...st, limit_pct: v })} />
+            <div class="field"><span title="A summary of the day as a banner and on your phone: tasks done, agents' hours, time they waited for you">Daily summary</span>
+              <select value={st.digest_at} onChange={(e) => save({ ...st, digest_at: e.currentTarget.value })}>{[['', 'Off'], ['12:00', 'At 12:00'], ['17:00', 'At 17:00'], ['18:00', 'At 18:00'], ['19:00', 'At 19:00'], ['21:00', 'At 21:00']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></div>
             <Pick label="&quot;Done&quot; only for tasks over" value={legacy.min_seconds} options={[[0, 'Any length'], [20, '20 s'], [60, '1 min'], [300, '5 min']]} set={(v) => saveLegacy({ ...legacy, min_seconds: v })} />
           </div>
         </Card>

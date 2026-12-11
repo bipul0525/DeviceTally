@@ -9,3 +9,6 @@ app/src-tauri/target/
 app/src-tauri/binaries/*
 !app/src-tauri/binaries/.gitkeep
 app/src-tauri/server/
+
+# Agent worktrees (local)
+.claude/worktrees/

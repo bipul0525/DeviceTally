@@ -5,17 +5,21 @@ import { invoke } from '@tauri-apps/api/core'
 import { useEffect, useState } from 'preact/hooks'
 import { Card, Chip, Empty, Lanes, Meter, inkRamp, INK_BAR, Share, Stat, StateMark, short, span, STATE_COLOR, type Lane, type Seg } from './ui'
 import { RankRows, WeekRibbons } from './charts'
+import { Interruptions } from './permissions'
 import { modelName } from './brands'
 
-export type Live = { id: string; state: 'working' | 'waiting' | 'done'; since: number; started: number; project: string; tool: string; prompt: string }
+export type Live = { id: string; state: 'working' | 'waiting' | 'done'; since: number; started: number; project: string; tool: string; prompt: string; app?: string; cwd?: string }
 type Change = { at: number; id: string; project: string; tool: string; state: string }
-type Finished = { at: number; took: number; project: string; tool: string; prompt: string }
+type Receipt = { tool_calls: number; files: number; lines_added: number; lines_removed: number; cost_usd: number; uncommitted: number | null }
+type Finished = { at: number; took: number; project: string; tool: string; prompt: string; receipt?: Receipt | null }
 export type Detail = {
   model?: string; title?: string; context_tokens?: number; tool_calls?: number; compactions?: number
   tools?: { name: string; count: number }[]; files?: { path: string; edits: number }[]; skills?: string[]
   subagents?: { type: string; description: string; count: number }[]; mcp?: { server: string; count: number }[]
   todos?: { done: number; doing: number; todo: number; current?: string }; last?: { tool: string; what: string; at: number }
   lines_added?: number; lines_removed?: number; cost_usd?: number; instructions?: string[]
+  stuck?: { reason: 'same_failure' | 'loop' | 'silent'; since: number; what: string; count: number }
+  conflicts?: { path: string; with: string; with_id: string }[]
 }
 
 const DAY = 86_400_000
@@ -80,6 +84,27 @@ function useDetail(active: boolean) {
   return d
 }
 
+/** A finished task's receipt in a few words: "12 files · +340 −82 · $1.92 · 3 not committed". */
+export const receiptText = (r?: Receipt | null) => !r ? '' : [
+  r.files ? `${r.files} ${r.files === 1 ? 'file' : 'files'}` : '',
+  r.lines_added || r.lines_removed ? `+${r.lines_added} −${r.lines_removed}` : '',
+  r.cost_usd >= 0.01 ? `$${r.cost_usd.toFixed(2)}` : '',
+  r.uncommitted ? `${r.uncommitted} not committed` : '',
+].filter(Boolean).join(' · ')
+
+const STUCK = (st: NonNullable<Detail['stuck']>) => st.reason === 'same_failure' ? `${st.what} failed ${st.count} times in a row` : st.reason === 'loop' ? `${st.what} repeated ${st.count} times without a change` : 'No activity for a while'
+
+/** Brings the session's own window to the front (its editor or terminal). */
+function Jump({ l }: { l: Live }) {
+  const [err, setErr] = useState('')
+  if (!navigator.userAgent.includes('Mac')) return null
+  return (
+    <button class="link-btn jump" title={err || 'Show the window this session runs in'} aria-label="Show the window this session runs in" onClick={() => invoke('focus_agent', { id: l.id }).then(() => setErr(''), (e) => setErr(String(e)))}>
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3H3.5A1.5 1.5 0 0 0 2 4.5v8A1.5 1.5 0 0 0 3.5 14h8a1.5 1.5 0 0 0 1.5-1.5V10M9 2h5v5M14 2L7.5 8.5" /></svg>
+    </button>
+  )
+}
+
 const WINDOW = (tokens: number) => (tokens > 200_000 ? 1_000_000 : 200_000)
 
 function AgentCard({ l, d, now }: { l: Live; d?: Detail; now: number }) {
@@ -92,8 +117,10 @@ function AgentCard({ l, d, now }: { l: Live; d?: Detail; now: number }) {
       <div class="top">
         <StateMark state={l.state} />
         <b class="clip">{place(l.project, l.tool)}</b>
-        {l.state === 'waiting' ? <Chip color="var(--c-wait)">Needs you · {span(now - l.since)}</Chip> : <span class="stat-label num">{span(now - (l.started || l.since))}</span>}
+        <span class="top-right">{l.state === 'waiting' ? <Chip color="var(--c-wait)">Needs you · {span(now - l.since)}</Chip> : <span class="stat-label num">{span(now - (l.started || l.since))}</span>}<Jump l={l} /></span>
       </div>
+      {d?.stuck && l.state === 'working' && <div class="notice" role="status"><span><b>Looks stuck.</b> {STUCK(d.stuck)}</span></div>}
+      {d?.conflicts?.map((c) => <div class="notice" role="status" key={c.path + c.with_id}><span><b>{c.with}</b> is editing <span class="mono">{c.path}</span> too</span></div>)}
       {(d?.title || l.prompt) && <div class="prompt clip" title={l.prompt}>{d?.title || l.prompt}</div>}
       {d?.last?.tool && l.state === 'working' && <div class="doing" title="What it is doing now"><span class="mono clip"><b>{d.last.tool}</b>{d.last.what && `  ${d.last.what}`}</span></div>}
       {tools.length > 0 && <Share value={(n) => String(n)} parts={[...top.map((t, i) => ({ label: t.name, value: t.count, color: inkRamp(i) })), ...(rest ? [{ label: 'Other', value: rest, color: inkRamp(4) }] : [])]} />}
@@ -136,7 +163,7 @@ export function AwayRecap() {
         {r.done.map((f, i) => (
           <div class="agent-row" key={`d${i}`}><StateMark state="done" />
             <span class="what"><b>{place(f.project, f.tool)}</b>{f.prompt && <small>{f.prompt}</small>}</span>
-            <span class="t num">{f.took > 0 ? span(f.took) : ''}</span></div>
+            <span class="t num">{[receiptText(f.receipt), f.took > 0 ? span(f.took) : ''].filter(Boolean).join(' · ')}</span></div>
         ))}
       </div>
     </Card>
@@ -181,7 +208,7 @@ export function AgentsTab() {
             {finished.map((f, i) => (
               <div class="agent-row" key={i}><StateMark state="done" />
                 <span class="what"><b>{place(f.project, f.tool)}</b>{f.prompt && <small>{f.prompt}</small>}</span>
-                <span class="t num">{clock(f.at)}{f.took > 0 && ` · ${span(f.took)}`}</span></div>
+                <span class="t num">{receiptText(f.receipt) && `${receiptText(f.receipt)} · `}{clock(f.at)}{f.took > 0 && ` · ${span(f.took)}`}</span></div>
             ))}
           </div>
         </details>
@@ -243,6 +270,7 @@ export function WeekTab({ cost }: { cost: number | null }) {
           <RankRows items={projects.map((x) => ({ key: x.p, label: x.p, value: x.w, text: x.q ? `${span(x.w)} · waited ${span(x.q)}` : span(x.w), title: `${x.p}: worked ${span(x.w)}${x.q ? `, waited for you ${span(x.q)}` : ''}` }))} />
         </Card>
       </div>
+      <Interruptions />
     </div>
   )
 }

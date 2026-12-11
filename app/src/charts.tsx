@@ -225,6 +225,16 @@ export function DotStrip({ cells, label }: { cells: ('ok' | 'slow' | 'bad' | nul
   return <div class="dots" role="img" aria-label={label}>{cells.map((c, i) => <i key={i} class={c ?? ''} />)}</div>
 }
 
+/** A grid of dots standing for a whole (say, a 200k-token window at 1k a dot), the first ones
+ *  coloured by part, the rest empty: how much is taken, countably. */
+export function Waffle({ parts, total, dots = 200, label }: { parts: { label: string; value: number; color: string }[]; total: number; dots?: number; label: string }) {
+  const per = total / dots
+  const cells: (string | null)[] = []
+  for (const p of parts) for (let i = 0, n = p.value > 0 ? Math.max(1, Math.round(p.value / per)) : 0; i < n && cells.length < dots; i++) cells.push(p.color)
+  while (cells.length < dots) cells.push(null)
+  return <div class="waffle" role="img" aria-label={label}>{cells.map((c, i) => <i key={i} style={c ? { background: c } : undefined} />)}</div>
+}
+
 /** A battery that fills to its charge, with a bolt while charging. */
 export function BatteryGlyph({ level, charging, width = 132 }: { level: number; charging: boolean; width?: number }) {
   const drawn = useDrawn()

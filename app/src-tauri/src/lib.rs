@@ -135,6 +135,9 @@ struct AppState {
     away: std::sync::atomic::AtomicBool,
     idle_known: std::sync::atomic::AtomicBool,
     // When you went away (no input), and what agents did by the time you came back.
+    // Counts the 10-second alert ticks; a finished task wants its receipt read.
+    watch_tick: std::sync::atomic::AtomicU32,
+    receipt_due: std::sync::atomic::AtomicBool,
     away_since: Mutex<Option<i64>>,
     recap: Mutex<Option<alerting::Recap>>,
     limits: Mutex<Option<alerting::Limits>>,
@@ -304,7 +307,8 @@ fn deliver(app: &AppHandle, e: &alerting::Event) {
     };
     use chrono::Timelike;
     let t = chrono::Local::now();
-    if studio.quiet(t.hour() * 60 + t.minute()) {
+    // The day's summary comes at the time you set for it, quiet hours or not.
+    if e.kind != "digest" && studio.quiet(t.hour() * 60 + t.minute()) {
         return;
     }
     let r = studio.route(e, &legacy);
@@ -316,13 +320,15 @@ fn deliver(app: &AppHandle, e: &alerting::Event) {
         play_sound(s);
     }
     let away = state.away.load(std::sync::atomic::Ordering::Relaxed) || !state.idle_known.load(std::sync::atomic::Ordering::Relaxed);
-    if r.phone && (away || !studio.phone_when_away) {
+    if r.phone && (away || !studio.phone_when_away || e.kind == "digest") {
         let list = phone_channels();
         if list.is_empty() {
             return;
         }
         let computer = hostname();
-        let mut args: Vec<String> = ["alert", "send", "--event", e.kind, "--channels", &list.join(","), "--computer", &computer, "--text", &format!("{} · {}", e.title, e.body)].iter().map(|s| s.to_string()).collect();
+        // The tracker knows done, needs_you, long and limit; the others go out with their own text.
+        let event = match e.kind { "stuck" | "conflict" => "needs_you", "digest" => "done", k => k };
+        let mut args: Vec<String> = ["alert", "send", "--event", event, "--channels", &list.join(","), "--computer", &computer, "--text", &format!("{} · {}", e.title, e.body)].iter().map(|s| s.to_string()).collect();
         for (flag, v) in [("--project", &e.project), ("--tool", &e.tool), ("--prompt", &e.prompt)] {
             if !v.is_empty() {
                 args.extend([flag.to_string(), v.clone()]);
@@ -337,6 +343,48 @@ fn deliver(app: &AppHandle, e: &alerting::Event) {
             }
         });
     }
+}
+
+/// Brings the app a session runs in to the front: an editor reopens the window that has the
+/// session's folder; a terminal just comes forward.
+#[tauri::command]
+async fn focus_agent(id: String) -> Result<(), String> {
+    let s = activity::read(&agent_dir().join("activity")).into_iter().find(|s| s.id == id).ok_or("That session is gone.")?;
+    #[cfg(target_os = "macos")]
+    {
+        if s.app.is_empty() {
+            return Err("DeviceTally learns where a session runs at its next prompt.".into());
+        }
+        let editor = ["com.microsoft.VSCode", "com.vscodium", "com.todesktop.", "com.exafunction.windsurf", "dev.zed.Zed", "com.jetbrains."].iter().any(|p| s.app.starts_with(p));
+        let mut cmd = std::process::Command::new("open");
+        cmd.args(["-b", &s.app]);
+        if editor && !s.cwd.is_empty() && std::path::Path::new(&s.cwd).is_dir() {
+            cmd.arg(&s.cwd);
+        }
+        let ok = tokio::task::spawn_blocking(move || cmd.status()).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?.success();
+        return if ok { Ok(()) } else { Err("That app couldn't be opened.".into()) };
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = s;
+        Err("Jumping to a session's window works on macOS for now.".into())
+    }
+}
+
+/// Which permission prompts keep coming (by rule), from the tracker's local log.
+#[tauri::command]
+async fn permission_stats(days: u32) -> Result<Value, String> {
+    run_tracker(vec!["permissions".into(), "--days".into(), days.clamp(1, 90).to_string(), "--json".into()]).await
+}
+
+/// Always allow a rule (in the user's Claude Code settings, or one project's), or take it back.
+#[tauri::command]
+async fn permission_rule(rule: String, project: Option<String>, allow: bool) -> Result<(), String> {
+    let mut args = vec!["permissions".to_string(), if allow { "allow" } else { "remove" }.into(), rule];
+    if let Some(p) = project.filter(|p| !p.is_empty()) {
+        args.extend(["--project".into(), p]);
+    }
+    run_tracker(args).await.map(|_| ())
 }
 
 /// What agents did while you were away, until dismissed or two hours old.
@@ -582,8 +630,55 @@ fn alert_tick(app: &AppHandle, sessions: &[activity::Session]) {
         ev
     };
     *state.limits.lock().unwrap() = limits;
+    // The day's summary, once, at its time.
+    if !studio.digest_at.is_empty() {
+        let now = chrono::Local::now();
+        let (day, hm) = (now.format("%Y-%m-%d").to_string(), now.format("%H:%M").to_string());
+        let midnight = now.date_naive().and_hms_opt(0, 0, 0).and_then(|t| t.and_local_timezone(chrono::Local).single()).map_or(now_ms() - 86_400_000, |t| t.timestamp_millis());
+        let done = state.agent_log.lock().unwrap().iter().filter(|f| f.at >= midnight).count();
+        let (worked, waited) = alerting::totals(&state.timeline.lock().unwrap(), sessions, midnight, now_ms());
+        if let Some(e) = alerting::digest(&studio, &mut state.said.lock().unwrap(), &day, &hm, done, worked, waited) {
+            events.push(e);
+        }
+    }
     for e in events.drain(..) {
         deliver(app, &e);
+    }
+    // Once a minute while agents run (and once after a task finishes): what the transcripts say.
+    let tick = state.watch_tick.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let live = sessions.iter().any(|s| s.state == "working" || s.state == "waiting");
+    let receipts = state.receipt_due.swap(false, std::sync::atomic::Ordering::Relaxed);
+    if receipts || (live && tick % 6 == 0) {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move { watch_agents(&app, receipts).await });
+    }
+}
+
+/// Reads what the agents are doing from their transcripts (the tracker does the reading): alerts
+/// when one looks stuck or two edit the same file, and fills in the receipts of finished tasks.
+async fn watch_agents(app: &AppHandle, receipts: bool) {
+    let mut args = vec!["agents".to_string(), "--detail".into(), "--json".into()];
+    if receipts {
+        args.insert(2, "--git".into());
+    }
+    let Ok(out) = run_tracker(args).await else { return };
+    let state = app.state::<AppState>();
+    let events = alerting::watch_events(&mut state.said.lock().unwrap(), &out);
+    for e in events {
+        deliver(app, &e);
+    }
+    if receipts {
+        let mut log = state.agent_log.lock().unwrap();
+        let mut changed = false;
+        for f in log.iter_mut().filter(|f| f.receipt.is_none() && !f.id.is_empty() && now_ms() - f.at < 15 * 60_000) {
+            if let Some(r) = out.as_array().into_iter().flatten().find(|s| s["id"] == f.id.as_str()).and_then(activity::Receipt::of) {
+                f.receipt = Some(r);
+                changed = true;
+            }
+        }
+        if changed {
+            let _ = std::fs::write(agent_dir().join("app-agent-history.json"), serde_json::to_vec(&*log).unwrap_or_default());
+        }
     }
 }
 
@@ -1256,6 +1351,7 @@ fn draw_menubar(app: &AppHandle) {
             let before = log.len();
             let a = activity::alerts(seen.get_or_insert_with(Default::default), first, &sessions, now_ms(), cfg.alerts.min_seconds as i64 * 1000, &mut log);
             if log.len() != before {
+                state.receipt_due.store(true, std::sync::atomic::Ordering::Relaxed);
                 // About 8 days (Your week), at most 3000 tasks.
                 let cut = now_ms() - 8 * 86_400_000;
                 log.retain(|f| f.at > cut);
@@ -2805,7 +2901,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
-        .invoke_handler(tauri::generate_handler![status, sign_in, sign_out, summary, add_this_device, connect_with_code, setup_local, api, save_export, create_admin, create_server, update_server, delete_server, bundled_server_version, disconnect_this_computer, servers, switch_server, get_menubar, set_menubar, set_dock, get_dock, set_menubar_live, menubar_preview, menubar_dark, test_build, system_stats, stats_history, current_panel, top_processes, net_details, reset_net_totals, net_processes, public_ip, open_tab, activity, agent_history, test_alert, open_notification_settings, card_action, show_notice, card_update, get_auto_update, set_auto_update, update_available, get_modules, set_modules, get_alerts, set_alerts, get_channels, set_channels, test_channel, set_phone_approve, set_limits_feed, limits_feed, plan_limits, recent_projects, agent_timeline, my_audit, request_action, agent_detail, agent_context, self_usage, tracking_status, away_recap, dismiss_recap, preview_sound, list_sounds, storage_scan, storage_history, open_full_disk_access, reveal_path, trash_path, lock_status, lock_computer, unlock_computer, open_dashboard, open_settings, quit])
+        .invoke_handler(tauri::generate_handler![status, sign_in, sign_out, summary, add_this_device, connect_with_code, setup_local, api, save_export, create_admin, create_server, update_server, delete_server, bundled_server_version, disconnect_this_computer, servers, switch_server, get_menubar, set_menubar, set_dock, get_dock, set_menubar_live, menubar_preview, menubar_dark, test_build, system_stats, stats_history, current_panel, top_processes, net_details, reset_net_totals, net_processes, public_ip, open_tab, activity, agent_history, test_alert, open_notification_settings, card_action, show_notice, card_update, get_auto_update, set_auto_update, update_available, get_modules, set_modules, get_alerts, set_alerts, get_channels, set_channels, test_channel, set_phone_approve, set_limits_feed, limits_feed, plan_limits, recent_projects, agent_timeline, my_audit, request_action, agent_detail, agent_context, self_usage, tracking_status, away_recap, dismiss_recap, focus_agent, permission_stats, permission_rule, preview_sound, list_sounds, storage_scan, storage_history, open_full_disk_access, reveal_path, trash_path, lock_status, lock_computer, unlock_computer, open_dashboard, open_settings, quit])
         .setup(|app| {
             let handle = app.handle().clone();
             let cfg = load_config(&handle);
@@ -2845,6 +2941,8 @@ pub fn run() {
                 said: Mutex::new(Default::default()),
                 away: Default::default(),
                 idle_known: std::sync::atomic::AtomicBool::new(true),
+                watch_tick: Default::default(),
+                receipt_due: Default::default(),
                 away_since: Mutex::new(None),
                 recap: Mutex::new(None),
                 limits: Mutex::new(None),

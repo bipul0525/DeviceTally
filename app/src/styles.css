@@ -852,3 +852,14 @@ input.toggle, .mb-main .field input[type='checkbox'] { background: rgb(120 120 1
 .daystrip-cells { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 3px; }
 .daystrip-cells i { height: 10px; border-radius: 3px; background: var(--track); aspect-ratio: auto; }
 .daystrip-x { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--faint); }
+.waffle { display: grid; grid-template-columns: repeat(40, minmax(0, 1fr)); gap: 3px; max-width: 520px; }
+.waffle i { aspect-ratio: 1; border-radius: 50%; background: var(--track); }
+.agent-card .top-right { display: inline-flex; align-items: center; gap: 4px; }
+.jump { padding: 3px 5px; display: inline-grid; }
+.agent-card .notice { padding: 6px 10px; font-size: 12px; }
+.rank-row.perm { padding-top: 4px; padding-bottom: 4px; }
+.perm-act { position: relative; display: inline-flex; align-items: center; gap: 8px; flex: none; }
+.perm-act b { font-weight: 500; color: var(--muted); font-size: 12px; }
+.daybar24 { height: 26px; }
+.daybar24 > b { position: absolute; top: 50%; width: 7px; height: 7px; border-radius: 50%; transform: translate(-50%, -50%); opacity: 0.85; }
+.daybar24 > b.done { background: var(--c-done); } .daybar24 > b.waiting { background: var(--c-wait); }

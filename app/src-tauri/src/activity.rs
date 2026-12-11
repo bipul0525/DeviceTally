@@ -20,6 +20,10 @@ pub struct Session {
     pub prompt: String, // the start of the prompt being worked on
     #[serde(default)]
     pub transcript: String, // the session's transcript ("" = unknown, e.g. Codex)
+    #[serde(default)]
+    pub cwd: String, // the folder the session started in ("" = unknown)
+    #[serde(default)]
+    pub app: String, // the app it runs in (macOS bundle identifier, else TERM_PROGRAM; "" = unknown)
 }
 
 impl Session {
@@ -48,6 +52,41 @@ pub struct Finished {
     pub project: String,
     pub tool: String, // "" = Claude Code
     pub prompt: String,
+    #[serde(default)]
+    pub id: String, // the session, to attach its receipt
+    /// What the task took, read from the transcript once it rested (None: not read, or Codex).
+    #[serde(default)]
+    pub receipt: Option<Receipt>,
+}
+
+/// A finished task's receipt: what it touched and what it cost.
+#[derive(Debug, PartialEq, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Receipt {
+    pub tool_calls: u32,
+    pub files: u32,
+    pub lines_added: u32,
+    pub lines_removed: u32,
+    pub cost_usd: f64,
+    /// Files changed and not committed in the project when it finished (None: not a git folder).
+    pub uncommitted: Option<u32>,
+}
+
+impl Receipt {
+    /// From one session of `devicetally agents --detail --git --json`.
+    pub fn of(session: &serde_json::Value) -> Option<Receipt> {
+        let d = session.get("detail")?.as_object()?;
+        let n = |k: &str| d.get(k).and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+        let git = session.get("git").and_then(|g| g.as_object());
+        Some(Receipt {
+            tool_calls: n("tool_calls"),
+            files: d.get("files").and_then(|f| f.as_array()).map_or(0, |f| f.len() as u32),
+            lines_added: n("lines_added"),
+            lines_removed: n("lines_removed"),
+            cost_usd: d.get("cost_usd").and_then(|v| v.as_f64()).unwrap_or(0.0),
+            uncommitted: git.map(|g| (g.get("changed").and_then(|v| v.as_u64()).unwrap_or(0) + g.get("untracked").and_then(|v| v.as_u64()).unwrap_or(0)) as u32),
+        })
+    }
 }
 
 /// One change of an agent's state, for the Agents timeline and "Your week".
@@ -96,7 +135,7 @@ pub fn alerts(seen: &mut Seen, first: bool, sessions: &[Session], now: i64, min_
         match s.state.as_str() {
             "done" => {
                 let took = (s.started > 0).then(|| s.since - s.started);
-                log.insert(0, Finished { at: s.since, took: took.unwrap_or(0), project: s.project.clone(), tool: s.tool.clone(), prompt: s.prompt.clone() });
+                log.insert(0, Finished { at: s.since, took: took.unwrap_or(0), project: s.project.clone(), tool: s.tool.clone(), prompt: s.prompt.clone(), id: s.id.clone(), receipt: None });
                 if took.is_some_and(|t| t < min_ms) {
                     continue;
                 }
@@ -217,7 +256,7 @@ mod tests {
     use super::*;
 
     fn s(state: &str, since: i64) -> Session {
-        Session { state: state.into(), since, project: "p".into(), tool: String::new(), started: 0, id: "s".into(), prompt: String::new(), transcript: String::new() }
+        Session { state: state.into(), since, project: "p".into(), tool: String::new(), started: 0, id: "s".into(), prompt: String::new(), transcript: String::new(), cwd: String::new(), app: String::new() }
     }
 
     #[test]
@@ -234,7 +273,7 @@ mod tests {
     #[test]
     fn changes_are_new_states_and_closed_sessions() {
         let now = 100_000_000;
-        let s = |id: &str, state: &str, since: i64| Session { state: state.into(), since, project: "p".into(), tool: String::new(), started: 0, id: id.into(), prompt: String::new(), transcript: String::new() };
+        let s = |id: &str, state: &str, since: i64| Session { state: state.into(), since, project: "p".into(), tool: String::new(), started: 0, id: id.into(), prompt: String::new(), transcript: String::new(), cwd: String::new(), app: String::new() };
         let mut seen = Seen::new();
         seen.insert("a".into(), ("working".into(), now - 5000));
         seen.insert("b".into(), ("working".into(), now - 9000));
@@ -246,7 +285,7 @@ mod tests {
     #[test]
     fn alerts_once_per_change_and_skip_quick_tasks() {
         let now = 100_000_000;
-        let sess = |id: &str, state: &str, started: i64| Session { state: state.into(), since: now, project: "devicetally".into(), tool: String::new(), started, id: id.into(), prompt: String::new(), transcript: String::new() };
+        let sess = |id: &str, state: &str, started: i64| Session { state: state.into(), since: now, project: "devicetally".into(), tool: String::new(), started, id: id.into(), prompt: String::new(), transcript: String::new(), cwd: String::new(), app: String::new() };
         let mut seen = Seen::new();
         let mut log = vec![];
         // Starting the app: old states are recorded, not announced.
@@ -274,7 +313,7 @@ mod tests {
         std::fs::write(dir.join("a.json"), r#"{"state":"done","since":5,"project":"devicetally"}"#).unwrap();
         std::fs::write(dir.join("b.json.tmp"), "partial").unwrap();
         std::fs::write(dir.join("c.json"), "not json").unwrap();
-        assert_eq!(read(&dir), vec![Session { state: "done".into(), since: 5, project: "devicetally".into(), tool: String::new(), started: 0, id: "a".into(), prompt: String::new(), transcript: String::new() }]);
+        assert_eq!(read(&dir), vec![Session { state: "done".into(), since: 5, project: "devicetally".into(), tool: String::new(), started: 0, id: "a".into(), prompt: String::new(), transcript: String::new(), cwd: String::new(), app: String::new() }]);
         std::fs::remove_dir_all(dir).ok();
     }
 

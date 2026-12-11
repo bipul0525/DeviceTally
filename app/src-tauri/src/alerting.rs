@@ -41,11 +41,13 @@ pub struct Studio {
     pub long_min: u32,
     /// Plan-limit alert at this share of the 5-hour or weekly window (percent, 0: never).
     pub limit_pct: u32,
+    /// A summary of the day at this time ("18:00"), as a banner and on the phone ("": never).
+    pub digest_at: String,
 }
 
 impl Default for Studio {
     fn default() -> Self {
-        Studio { rules: BTreeMap::new(), quiet_on: false, quiet_from: "22:00".into(), quiet_to: "08:00".into(), phone_when_away: true, repeat_min: 0, long_min: 0, limit_pct: 80 }
+        Studio { rules: BTreeMap::new(), quiet_on: false, quiet_from: "22:00".into(), quiet_to: "08:00".into(), phone_when_away: true, repeat_min: 0, long_min: 0, limit_pct: 80, digest_at: String::new() }
     }
 }
 
@@ -81,6 +83,10 @@ impl Studio {
             "done" => r.done,
             "needs_you" => r.waiting,
             "long" => r.long,
+            // An agent going in circles, or two agents in the same file, needs you too.
+            "stuck" | "conflict" => r.waiting,
+            // The day's summary is asked for by its time: a banner and the phone.
+            "digest" => Route { banner: true, sound: false, phone: true },
             _ => r.limit,
         }
     }
@@ -99,6 +105,9 @@ pub struct Said {
     pub nagged: HashMap<String, (i64, i64)>, // session → (the wait's start, last "needs you"), ms
     pub long: HashSet<(String, i64)>,       // (session, task start)
     pub limit: HashMap<&'static str, i64>,  // window → its reset time already alerted
+    pub stuck: HashSet<(String, i64)>,      // (session, when it got stuck)
+    pub conflict: HashSet<(String, String)>, // (session, file)
+    pub digest_day: String,                 // the day the summary was last sent
 }
 
 /// Repeats of "needs you" and long-task alerts, from the sessions at `now`.
@@ -161,6 +170,87 @@ pub fn limit_events(st: &Studio, said: &mut Said, l: &Limits, now: i64) -> Vec<E
             let left = (w.resets_at - now) / 60_000;
             let when = if left >= 120 { format!("{} h", left / 60) } else { format!("{left} min") };
             out.push(Event { kind: "limit", project: String::new(), tool: String::new(), prompt: String::new(), secs: 0, title: format!("Plan limit {:.0}%", w.used), body: format!("{label} window · resets in {when}") });
+        }
+    }
+    out
+}
+
+/// How long agents worked and waited for you between `from` and `to`, from their changes of state
+/// (a session still in a state at `to` counts up to then, working for at most 3 hours).
+pub fn totals(changes: &[crate::activity::Change], live: &[Session], from: i64, to: i64) -> (i64, i64) {
+    let mut by: HashMap<&str, Vec<&crate::activity::Change>> = HashMap::new();
+    for c in changes {
+        by.entry(c.id.as_str()).or_default().push(c);
+    }
+    let (mut worked, mut waited) = (0, 0);
+    for (id, mut cs) in by {
+        cs.sort_by_key(|c| c.at);
+        for (i, c) in cs.iter().enumerate() {
+            if c.state != "working" && c.state != "waiting" {
+                continue;
+            }
+            let end = match cs.get(i + 1) {
+                Some(n) => n.at,
+                None if live.iter().any(|s| s.id == id && s.state == c.state) => if c.state == "working" { to.min(c.at + 3 * 3_600_000) } else { to },
+                None => c.at,
+            };
+            let d = (end.min(to) - c.at.max(from)).max(0);
+            if c.state == "working" { worked += d } else { waited += d }
+        }
+    }
+    (worked, waited)
+}
+
+/// "6 h 12 min" / "40 min".
+pub fn span(ms: i64) -> String {
+    let m = (ms as f64 / 60_000.0).round().max(1.0) as i64;
+    if m >= 60 { format!("{} h {} min", m / 60, m % 60) } else { format!("{m} min") }
+}
+
+/// The day's summary, when its time has come and it wasn't sent today. `hm` is the local time now.
+pub fn digest(st: &Studio, said: &mut Said, day: &str, hm: &str, done: usize, worked: i64, waited: i64) -> Option<Event> {
+    if st.digest_at.is_empty() || hm < st.digest_at.as_str() || said.digest_day == day {
+        return None;
+    }
+    said.digest_day = day.to_string();
+    if done == 0 && worked == 0 {
+        return None; // a day without agents needs no summary
+    }
+    let mut body = format!("{done} {} done · agents worked {}", if done == 1 { "task" } else { "tasks" }, span(worked));
+    if waited >= 60_000 {
+        body.push_str(&format!(" · waited for you {}", span(waited)));
+    }
+    Some(Event { kind: "digest", project: String::new(), tool: String::new(), prompt: String::new(), secs: 0, title: "Your agents today".into(), body })
+}
+
+/// Alerts from what the tracker read in the transcripts (`agents --detail --json`): an agent that
+/// looks stuck, and two agents editing the same file. Once each.
+pub fn watch_events(said: &mut Said, sessions: &serde_json::Value) -> Vec<Event> {
+    let mut out = vec![];
+    for s in sessions.as_array().into_iter().flatten() {
+        let (id, project) = (s["id"].as_str().unwrap_or_default(), s["project"].as_str().unwrap_or_default());
+        let place = if project.is_empty() { "An agent" } else { project };
+        let d = &s["detail"];
+        if let Some(st) = d["stuck"].as_object() {
+            if said.stuck.insert((id.to_string(), st.get("since").and_then(|v| v.as_i64()).unwrap_or(0))) {
+                let what = st.get("what").and_then(|v| v.as_str()).unwrap_or_default();
+                let n = st.get("count").and_then(|v| v.as_i64()).unwrap_or(0);
+                let body = match st.get("reason").and_then(|v| v.as_str()).unwrap_or_default() {
+                    "same_failure" => format!("{what} failed {n} times in a row"),
+                    "loop" => format!("{what} repeated {n} times without a change"),
+                    _ => "No activity for a while".to_string(),
+                };
+                out.push(Event { kind: "stuck", project: project.into(), tool: s["tool"].as_str().unwrap_or_default().into(), prompt: String::new(), secs: 0, title: format!("{place} looks stuck"), body });
+            }
+        }
+        for c in d["conflicts"].as_array().into_iter().flatten() {
+            let (path, with) = (c["path"].as_str().unwrap_or_default(), c["with"].as_str().unwrap_or("another agent"));
+            // Told once per pair and file, whichever of the two sessions is listed first.
+            let other = c["with_id"].as_str().unwrap_or_default();
+            let key = if id < other { format!("{id}|{other}") } else { format!("{other}|{id}") };
+            if !path.is_empty() && said.conflict.insert((key, path.to_string())) {
+                out.push(Event { kind: "conflict", project: project.into(), tool: String::new(), prompt: String::new(), secs: 0, title: "Two agents in one file".into(), body: format!("{place} and {with} are both editing {path}") });
+            }
         }
     }
     out
@@ -231,7 +321,7 @@ mod tests {
     use super::*;
 
     fn sess(id: &str, state: &str, since: i64, started: i64) -> Session {
-        Session { state: state.into(), since, project: "web".into(), tool: String::new(), started, id: id.into(), prompt: "fix it".into(), transcript: String::new() }
+        Session { state: state.into(), since, project: "web".into(), tool: String::new(), started, id: id.into(), prompt: "fix it".into(), transcript: String::new(), cwd: String::new(), app: String::new() }
     }
 
     #[test]
@@ -278,9 +368,35 @@ mod tests {
     }
 
     #[test]
+    fn totals_digest_and_watch() {
+        use crate::activity::Change;
+        let t0 = 1_000_000_000;
+        let ch = |id: &str, at: i64, state: &str| Change { at, id: id.into(), project: "web".into(), tool: String::new(), state: state.into() };
+        let changes = [ch("a", t0, "working"), ch("a", t0 + 600_000, "waiting"), ch("a", t0 + 900_000, "working"), ch("a", t0 + 1_500_000, "done"), ch("b", t0 + 1_200_000, "working")];
+        let live = [sess("b", "working", t0 + 1_200_000, t0)];
+        assert_eq!(totals(&changes, &live, t0, t0 + 1_800_000), (600_000 + 600_000 + 600_000, 300_000));
+        assert_eq!(span(6 * 3_600_000 + 12 * 60_000), "6 h 12 min");
+
+        let st = Studio { digest_at: "18:00".into(), ..Default::default() };
+        let mut said = Said::default();
+        assert!(digest(&st, &mut said, "2026-12-12", "17:59", 3, 3_600_000, 0).is_none(), "not yet");
+        let e = digest(&st, &mut said, "2026-12-12", "18:00", 3, 3_600_000, 600_000).unwrap();
+        assert_eq!(e.body, "3 tasks done · agents worked 1 h 0 min · waited for you 10 min");
+        assert!(digest(&st, &mut said, "2026-12-12", "19:00", 3, 3_600_000, 0).is_none(), "once a day");
+        assert!(digest(&Studio::default(), &mut Said::default(), "2026-12-12", "19:00", 3, 1, 0).is_none(), "off by default");
+
+        let out = serde_json::json!([
+            {"id": "a", "project": "web", "detail": {"stuck": {"reason": "same_failure", "since": 5, "what": "Bash · npm test", "count": 4}, "conflicts": [{"path": "src/db.ts", "with": "api", "with_id": "b"}]}},
+            {"id": "b", "project": "api", "detail": {"conflicts": [{"path": "src/db.ts", "with": "web", "with_id": "a"}]}}]);
+        let ev = watch_events(&mut said, &out);
+        assert_eq!(ev.iter().map(|e| (e.kind, e.body.as_str())).collect::<Vec<_>>(), vec![("stuck", "Bash · npm test failed 4 times in a row"), ("conflict", "web and api are both editing src/db.ts")]);
+        assert!(watch_events(&mut said, &out).is_empty(), "each once");
+    }
+
+    #[test]
     fn recap_of_an_absence() {
         let t0 = 1_000_000_000;
-        let done = crate::activity::Finished { at: t0 + 20 * 60_000, took: 600_000, project: "web".into(), tool: String::new(), prompt: "fix it".into() };
+        let done = crate::activity::Finished { at: t0 + 20 * 60_000, took: 600_000, project: "web".into(), tool: String::new(), prompt: "fix it".into(), id: String::new(), receipt: None };
         let before = crate::activity::Finished { at: t0 - 60_000, ..done.clone() };
         let live = [sess("a", "waiting", t0 + 25 * 60_000, t0), sess("b", "working", t0 + 5 * 60_000, t0)];
         let r = recap(t0, t0 + 40 * 60_000, &[done.clone(), before], &live).unwrap();

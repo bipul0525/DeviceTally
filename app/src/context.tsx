@@ -3,8 +3,8 @@
 // shown here only; MCP arguments, environment and addresses are never read out.
 import { invoke } from '@tauri-apps/api/core'
 import { useEffect, useState } from 'preact/hooks'
-import { Card, Chip, Empty, ramp, Share, StateMark, short } from './ui'
-import { RankRows } from './charts'
+import { Card, Chip, Empty, ramp, StateMark, short } from './ui'
+import { RankRows, Waffle } from './charts'
 
 type Mem = { name: string; path: string; kind: string; bytes: number; tokens: number; modified?: number; imports?: string[] }
 type Skill = { name: string; description: string; source: string; path: string; bytes: number; tokens: number; files?: number }
@@ -16,6 +16,8 @@ type Scope = { scope: 'user' | 'project' | 'managed'; name: string; dir: string;
 type Ctx = { scopes: Scope[]; codex?: { dir: string; memory: Mem[]; mcp: Mcp[]; prompts?: { name: string; path: string; bytes: number }[]; skills?: Skill[] } }
 
 const listing = (v: { name: string; description: string }[]) => Math.round(v.reduce((n, x) => n + x.name.length + (x.description?.length ?? 0), 0) / 4)
+/** The context window the estimate is set against (Claude's standard one). */
+const WINDOW = 200_000
 const KIND: Record<string, string> = { memory: 'Memory', local: 'Local', rule: 'Rule', agents_md: 'AGENTS.md', auto: 'Auto memory' }
 const from = (s: string) => (s === 'user' ? 'You' : s === 'project' ? 'Project' : s.replace(/^plugin:/, ''))
 
@@ -51,9 +53,12 @@ export function ContextTab() {
       <div class="page-head" data-tauri-drag-region><h1>Context</h1>
         {projects.length > 1 && <select aria-label="Project" value={project?.dir} onChange={(e) => setPick(e.currentTarget.value)}>{projects.map((p) => <option key={p.dir} value={p.dir}>{p.name}</option>)}</select>}
       </div>
-      <Card label={`Before you type${project ? `, in ${project.name}` : ''}`} take={total ? <>About {short(total)} tokens load into every session</> : 'Nothing extra loads into a session'}
+      <Card label={`Before you type${project ? `, in ${project.name}` : ''}`} take={total ? <>About {short(total)} tokens load into every session, {Math.max(1, Math.round((total / WINDOW) * 100))}% of a {short(WINDOW)} window</> : 'Nothing extra loads into a session'}
         right={<span class="stat-label" title="Read on this computer by DeviceTally's tracker. Nothing on this screen is uploaded.">On this computer only</span>}>
-        {total > 0 && <Share parts={parts} value={(n) => short(n)} />}
+        {total > 0 && <>
+          <Waffle parts={parts} total={WINDOW} label={`${short(total)} of ${short(WINDOW)} tokens taken before you type`} />
+          <div class="legend">{parts.filter((x) => x.value > 0).map((x) => <span key={x.label}><i class="dot" style={{ background: x.color }} />{x.label}&nbsp;<b class="num">{short(x.value)}</b></span>)}<span><i class="dot" style={{ background: 'var(--track)' }} />Free for your work</span></div>
+        </>}
       </Card>
       <div class="grid">
         <Card span={7} label="Memory files" take={memory.length ? `${memory.length} ${memory.length === 1 ? 'file' : 'files'}, the biggest is ${[...memory].sort((a, b) => b.tokens - a.tokens)[0].name}` : 'No CLAUDE.md yet'}>
