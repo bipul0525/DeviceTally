@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"hash/fnv"
 	"io"
 	"os"
 	"path/filepath"
@@ -32,6 +33,43 @@ type Detail struct {
 	LinesRemoved *int64   `json:"lines_removed,omitempty"`
 	CostUSD      *float64 `json:"cost_usd,omitempty"`
 	Instructions []string `json:"instructions"` // instruction files the session loaded (paths only)
+	// The last thing it wrote to the person in the task (never its thinking or a tool's input), cut
+	// to 160 characters.
+	Said      string     `json:"said,omitempty"`
+	Proof     Proof      `json:"proof"`
+	Stuck     *Stuck     `json:"stuck,omitempty"` // only for a session that is working (Details)
+	Conflicts []Conflict `json:"conflicts"`       // filled across sessions (Details)
+	Git       *Git       `json:"git,omitempty"`   // only when asked for (agents --detail --git)
+
+	paths   map[string]string // the files edited in the task: absolute path -> as shown in Files
+	written time.Time         // when the transcript, or one of its subagents', was last written
+}
+
+// Proof is what backs a "done": whether tests ran in the task, how the last run ended, and what
+// was edited after it.
+type Proof struct {
+	Tests           string `json:"tests"`             // passed | stale (passed, then files were edited) | failed | none
+	Command         string `json:"command"`           // the test command of the last run, cut to 60 characters
+	EditsAfter      int    `json:"edits_after"`       // file edits made after the last run
+	TestFilesEdited int    `json:"test_files_edited"` // edited files that look like tests: were the tests themselves changed?
+}
+
+// Stuck is why a working session looks like it isn't getting anywhere.
+type Stuck struct {
+	// same_failure: its newest tool results are the same call failing, Count (3 or more) times in a row.
+	// loop: the same call was made Count (5 or more) times among its newest 30, with no file edited since.
+	// silent: nothing was written to its transcripts for 10 minutes or more.
+	Reason string `json:"reason"`
+	Since  int64  `json:"since"` // ms: the first of those calls; for silent, the last write
+	What   string `json:"what"`  // "<tool> · <what>", as in Last
+	Count  int    `json:"count"`
+}
+
+// Conflict is a file this session edited in its task that another live session edited in its own.
+type Conflict struct {
+	Path   string `json:"path"`    // as in Files
+	With   string `json:"with"`    // the other session's project; its title when that says no more
+	WithID string `json:"with_id"` // the other session's id
 }
 
 type Count struct {
@@ -88,10 +126,11 @@ type row struct {
 			CacheCreation int64 `json:"cache_creation_input_tokens"`
 		} `json:"usage"`
 	} `json:"message"`
-	Title      string   `json:"aiTitle"`           // ai-title
-	Cost       *float64 `json:"totalCostUSD"`      // cost-state
-	Added      int64    `json:"totalLinesAdded"`   // cost-state
-	Removed    int64    `json:"totalLinesRemoved"` // cost-state
+	Title      string     `json:"aiTitle"`           // ai-title
+	Cost       *float64   `json:"totalCostUSD"`      // cost-state
+	Added      int64      `json:"totalLinesAdded"`   // cost-state
+	Removed    int64      `json:"totalLinesRemoved"` // cost-state
+	Result     toolResult `json:"toolUseResult"`     // on a tool result's line
 	Attachment struct {
 		Type  string `json:"type"`
 		Files []struct {
@@ -100,23 +139,53 @@ type row struct {
 	} `json:"attachment"`
 }
 
+// toolResult is a line's toolUseResult: the tool's own fields, or just the error's text when it failed.
+type toolResult struct {
+	background bool // the command went on in the background: how it ended isn't in this result
+}
+
+func (t *toolResult) UnmarshalJSON(b []byte) error {
+	// A real key: inside a command's output the quotes would be escaped.
+	t.background = bytes.HasPrefix(b, []byte("{")) && bytes.Contains(b, []byte(`"backgroundTaskId":"`))
+	return nil
+}
+
 type block struct {
-	Type  string `json:"type"`
-	Text  string `json:"text"`
-	Name  string `json:"name"`
-	Input struct {
-		Description  string `json:"description"`
-		Command      string `json:"command"`
-		FilePath     string `json:"file_path"`
-		NotebookPath string `json:"notebook_path"`
-		Skill        string `json:"skill"`
-		SubagentType string `json:"subagent_type"`
-		Todos        []struct {
-			Content    string `json:"content"`
-			Status     string `json:"status"`
-			ActiveForm string `json:"activeForm"`
-		} `json:"todos"`
-	} `json:"input"`
+	Type      string `json:"type"`
+	Text      string `json:"text"`
+	Name      string `json:"name"`
+	ID        string `json:"id"`          // tool_use
+	ToolUseID string `json:"tool_use_id"` // tool_result: the call it answers
+	IsError   bool   `json:"is_error"`    // tool_result: the call failed (a command's exit code, a refused edit, a denied permission)
+	Input     input  `json:"input"`
+}
+
+type input struct {
+	Description  string `json:"description"`
+	Command      string `json:"command"`
+	FilePath     string `json:"file_path"`
+	NotebookPath string `json:"notebook_path"`
+	Skill        string `json:"skill"`
+	SubagentType string `json:"subagent_type"`
+	Todos        []struct {
+		Content    string `json:"content"`
+		Status     string `json:"status"`
+		ActiveForm string `json:"activeForm"`
+	} `json:"todos"`
+	hash uint64 // of the input as written: the same call made again has the same one
+}
+
+func (in *input) UnmarshalJSON(b []byte) error {
+	type fields input
+	json.Unmarshal(b, (*fields)(in))
+	in.hash = hash(b)
+	return nil
+}
+
+func hash(b []byte) uint64 {
+	h := fnv.New64a()
+	h.Write(b)
+	return h.Sum64()
 }
 
 // blocks reads a message's content: text on its own, or a list of blocks.
@@ -132,12 +201,12 @@ func blocks(content json.RawMessage) []block {
 
 // prompt reports whether a user line is a prompt the person typed: not a tool's result, not a
 // subagent's line, and not a message Claude Code generated.
-func (r *row) prompt() bool {
+func (r *row) prompt(content []block) bool {
 	if r.Type != "user" || r.Sidechain || r.Meta || r.Summary || (r.Origin.Kind != "" && r.Origin.Kind != "human") {
 		return false
 	}
 	var text []string
-	for _, b := range blocks(r.Message.Content) {
+	for _, b := range content {
 		if b.Type == "tool_result" {
 			return false
 		}
@@ -230,14 +299,121 @@ type tally struct {
 	mcp    map[string]int
 	agents map[string]*Subagent
 	skills []string // newest first
+
+	results map[string]outcome // how each call ended, by its id (a result is read before its call)
+	edits   []int64            // when each file edit was made (ms)
+	test    testRun            // the latest test run that ended
+	// The session's own newest results: the same call failing, again and again.
+	fail    Stuck
+	failKey call
+	failing bool // that run goes on (no other result met yet)
+	// Its newest 30 calls, back to the last file edit: the same call made again and again.
+	recent int
+	edit   bool
+	repeat map[call]*Stuck
+}
+
+// outcome is how a tool call ended.
+type outcome int8
+
+const (
+	passed outcome = iota + 1
+	failed
+	unknown // a command that went on in the background
+)
+
+// call identifies a tool call: its name and its input (for Bash, the command alone).
+type call struct {
+	name  string
+	input uint64
+}
+
+type testRun struct {
+	at      int64
+	failed  bool
+	command string
+}
+
+// what says what a tool call is about in a few words: a command's description or start, a file's name.
+func what(b *block) string {
+	file := b.Input.FilePath + b.Input.NotebookPath
+	switch {
+	case b.Name == "Bash" && b.Input.Description != "":
+		return b.Input.Description
+	case b.Name == "Bash":
+		return short(b.Input.Command, 60)
+	case file != "":
+		return base(file)
+	}
+	return ""
+}
+
+// label is "<tool> · <what>", or the tool alone.
+func label(tool, what string) string {
+	if what == "" {
+		return tool
+	}
+	return tool + " · " + what
+}
+
+// result keeps how the calls answered on a user line ended.
+func (t *tally) result(r *row, content []block) {
+	for _, b := range content {
+		if b.Type != "tool_result" {
+			continue
+		}
+		switch {
+		case b.IsError:
+			t.results[b.ToolUseID] = failed
+		case r.Result.background:
+			t.results[b.ToolUseID] = unknown
+		default:
+			t.results[b.ToolUseID] = passed
+		}
+	}
+}
+
+// progress looks at one of the session's own calls for the signs that it isn't getting anywhere.
+func (t *tally) progress(b *block, at int64, edit bool) {
+	key := call{b.Name, b.Input.hash}
+	if b.Name == "Bash" {
+		key.input = hash([]byte(b.Input.Command))
+	}
+	if how, ended := t.results[b.ID]; ended && t.failing { // a call still running says nothing yet
+		if how == failed && (t.fail.Count == 0 || key == t.failKey) {
+			if t.fail.Count == 0 {
+				t.failKey, t.fail.What = key, label(b.Name, what(b))
+			}
+			t.fail.Count++
+			t.fail.Since = at
+		} else {
+			t.failing = false
+		}
+	}
+	if t.recent == 30 || t.edit {
+		return
+	}
+	t.recent++
+	if t.edit = edit; edit {
+		return
+	}
+	if t.repeat[key] == nil {
+		t.repeat[key] = &Stuck{Reason: "loop", What: label(b.Name, what(b))}
+	}
+	t.repeat[key].Count++
+	t.repeat[key].Since = at
 }
 
 // add counts one assistant line's tool calls; lines come newest first, so the first of anything
 // seen is the latest. main: the session's own line (its last tool and todo list), not a subagent's.
 func (t *tally) add(r *row, main bool) {
 	list := blocks(r.Message.Content)
+	at := ms(r.Timestamp)
 	for i := len(list) - 1; i >= 0; i-- {
 		b := list[i]
+		if b.Type == "text" && main && t.d.Said == "" {
+			t.d.Said = short(b.Text, 160)
+		}
 		if b.Type != "tool_use" {
 			continue
 		}
@@ -246,20 +422,23 @@ func (t *tally) add(r *row, main bool) {
 		t.d.ToolCalls++
 		t.tools[b.Name]++
 		if main && t.d.Last.Tool == "" {
-			t.d.Last = Last{Tool: b.Name, At: ms(r.Timestamp)}
-			switch {
-			case b.Name == "Bash" && in.Description != "":
-				t.d.Last.What = in.Description
-			case b.Name == "Bash":
-				t.d.Last.What = short(in.Command, 60)
-			case file != "":
-				t.d.Last.What = base(file)
-			}
+			t.d.Last = Last{Tool: b.Name, What: what(&b), At: at}
 		}
+		edit := false
 		switch b.Name {
+		case "Bash":
+			// A test run counts once it ended; the latest one is the proof.
+			if how := t.results[b.ID]; (how == passed || how == failed) && at > t.test.at {
+				if cmd := testCommand(in.Command); cmd != "" {
+					t.test = testRun{at, how == failed, cmd}
+				}
+			}
 		case "Edit", "Write", "MultiEdit", "NotebookEdit":
+			edit = true
+			t.edits = append(t.edits, at)
 			if file != "" {
 				t.files[within(t.cwd, file)]++
+				t.d.paths[absolute(t.cwd, file)] = within(t.cwd, file)
 			}
 		case "Skill":
 			t.skills = append(t.skills, in.Skill)
@@ -295,14 +474,22 @@ func (t *tally) add(r *row, main bool) {
 			server, _, _ = strings.Cut(server, "__")
 			t.mcp[server]++
 		}
+		if main {
+			t.progress(&b, at, edit)
+		}
 	}
 }
 
 // ReadDetail reads the end of a session's transcript (8 MB at most) and, for what its subagents did
 // since the task began, their own transcripts next to it.
 func ReadDetail(transcript string) *Detail {
-	d := &Detail{Tools: []Count{}, Files: []FileEdit{}, Skills: []string{}, Subagents: []Subagent{}, MCP: []Server{}, Instructions: []string{}}
-	t := &tally{d: d, cwd: Cwd(transcript), tools: map[string]int{}, files: map[string]int{}, mcp: map[string]int{}, agents: map[string]*Subagent{}}
+	d := &Detail{Tools: []Count{}, Files: []FileEdit{}, Skills: []string{}, Subagents: []Subagent{}, MCP: []Server{}, Instructions: []string{},
+		Proof: Proof{Tests: "none"}, Conflicts: []Conflict{}, paths: map[string]string{}}
+	t := &tally{d: d, cwd: Cwd(transcript), tools: map[string]int{}, files: map[string]int{}, mcp: map[string]int{}, agents: map[string]*Subagent{},
+		results: map[string]outcome{}, failing: true, repeat: map[call]*Stuck{}}
+	if info, err := os.Stat(transcript); err == nil {
+		d.written = info.ModTime()
+	}
 	home, _ := os.UserHomeDir()
 	loaded := map[string]bool{}
 	session := func(r *row) { // what holds for the whole session, wherever it is written
@@ -356,7 +543,9 @@ func ReadDetail(transcript string) *Detail {
 			}
 			t.add(&r, !r.Sidechain)
 		case "user":
-			task = !r.prompt()
+			content := blocks(r.Message.Content)
+			t.result(&r, content)
+			task = !r.prompt(content)
 		}
 		return true
 	})
@@ -374,7 +563,11 @@ func ReadDetail(transcript string) *Detail {
 	began, _ := time.Parse(time.RFC3339, since)
 	files, _ := filepath.Glob(filepath.Join(strings.TrimSuffix(transcript, ".jsonl"), "subagents", "agent-*.jsonl"))
 	for _, f := range files {
-		if info, err := os.Stat(f); err != nil || since == "" || info.ModTime().Before(began) {
+		info, err := os.Stat(f)
+		if err == nil && info.ModTime().After(d.written) {
+			d.written = info.ModTime()
+		}
+		if err != nil || since == "" || info.ModTime().Before(began) {
 			continue
 		}
 		backward(f, maxRead, func(line []byte) bool {
@@ -385,11 +578,46 @@ func ReadDetail(transcript string) *Detail {
 			if r.Timestamp < since {
 				return false
 			}
-			if r.Type == "assistant" {
+			switch r.Type {
+			case "assistant":
 				t.add(&r, false)
+			case "user":
+				t.result(&r, blocks(r.Message.Content))
 			}
 			return true
 		})
+	}
+	// Signs that it isn't getting anywhere, the first that holds.
+	if t.fail.Count >= 3 {
+		t.fail.Reason = "same_failure"
+		d.Stuck = &t.fail
+	} else {
+		for _, c := range t.repeat {
+			if c.Count >= 5 && (d.Stuck == nil || c.Count > d.Stuck.Count || (c.Count == d.Stuck.Count && c.What < d.Stuck.What)) {
+				d.Stuck = c
+			}
+		}
+	}
+	if t.test.command != "" {
+		d.Proof.Command = t.test.command
+		for _, at := range t.edits {
+			if at > t.test.at {
+				d.Proof.EditsAfter++
+			}
+		}
+		switch {
+		case t.test.failed:
+			d.Proof.Tests = "failed"
+		case d.Proof.EditsAfter > 0:
+			d.Proof.Tests = "stale"
+		default:
+			d.Proof.Tests = "passed"
+		}
+	}
+	for path := range d.paths {
+		if testFile(path) {
+			d.Proof.TestFilesEdited++
+		}
 	}
 	for name, n := range t.tools {
 		d.Tools = append(d.Tools, Count{name, n})
@@ -450,6 +678,67 @@ func ms(timestamp string) int64 {
 // base is a path's last part, whichever way its slashes go (the transcript's, not this system's).
 func base(path string) string {
 	return path[strings.LastIndexAny(path, `/\`)+1:]
+}
+
+// absolute is a file's path as the transcript gives it (the file tools give whole paths), set
+// against the session's folder when it isn't whole.
+func absolute(cwd, path string) string {
+	if cwd == "" || filepath.IsAbs(path) || strings.HasPrefix(path, "/") {
+		return filepath.Clean(path)
+	}
+	return filepath.Join(cwd, path)
+}
+
+// silentAfter: a working session whose transcripts nothing was written to for this long looks stuck.
+const silentAfter = 10 * time.Minute
+
+// Details reads what each session did in its current task (nil for one without a transcript) and
+// adds what only shows next to the session's state, the clock and the other sessions: Stuck, for a
+// session that is working, and Conflicts, the files another working or waiting session edits too
+// (5 at most).
+func Details(list []Session, now time.Time) []*Detail {
+	out := make([]*Detail, len(list))
+	for i, s := range list {
+		if s.Transcript == "" {
+			continue
+		}
+		d := ReadDetail(s.Transcript)
+		out[i] = d
+		if s.State != "working" {
+			d.Stuck = nil
+			continue
+		}
+		// Quiet since the last write and the last hook (a prompt just sent has written nothing yet).
+		last := max(d.written.UnixMilli(), s.Since)
+		if d.Stuck == nil && !d.written.IsZero() && now.UnixMilli()-last >= silentAfter.Milliseconds() {
+			d.Stuck = &Stuck{Reason: "silent", Since: last, What: label(d.Last.Tool, d.Last.What)}
+		}
+	}
+	for i, d := range out {
+		for j, other := range out {
+			live := list[j].State == "working" || list[j].State == "waiting"
+			if d == nil || other == nil || !live || list[j].ID == list[i].ID {
+				continue
+			}
+			with := list[j].Project
+			if (with == "" || with == list[i].Project) && other.Title != "" {
+				with = other.Title // the same project twice: the title tells them apart
+			}
+			for path, shown := range d.paths {
+				if _, both := other.paths[path]; both {
+					d.Conflicts = append(d.Conflicts, Conflict{shown, with, list[j].ID})
+				}
+			}
+		}
+		if d != nil {
+			c := d.Conflicts
+			sort.Slice(c, func(a, b int) bool {
+				return c[a].Path < c[b].Path || (c[a].Path == c[b].Path && c[a].WithID < c[b].WithID)
+			})
+			d.Conflicts = c[:min(len(c), 5)]
+		}
+	}
+	return out
 }
 
 // within is path relative to dir when inside it, else its last part.

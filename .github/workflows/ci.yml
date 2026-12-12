@@ -35,7 +35,13 @@ jobs:
           for d in "$HOME/.npm/_cacache" "$HOME/AppData/Local/npm-cache/_cacache"; do mkdir -p "$d"; head -c 2097152 /dev/zero > "$d/blob"; done
           "$dt" && "$dt" --json && "$dt" help
           "$dt" usage 7 && "$dt" usage 7 --json > /dev/null && "$dt" usage summary 1 > /dev/null
-          "$dt" agents && "$dt" agents --json && "$dt" agents --detail --json > /dev/null
+          "$dt" agents && "$dt" agents --json && "$dt" agents --detail --json > /dev/null && "$dt" agents --detail --git > /dev/null
+          "$dt" permissions && "$dt" permissions --json | grep -q '"asked":0,' || { echo "permissions --json isn't empty"; exit 1; }
+          echo '{"hook_event_name":"PermissionRequest","session_id":"smoke","cwd":"'"$PWD"'","tool_name":"Bash","tool_input":{"command":"npm test"}}' | "$dt" hook PermissionRequest
+          "$dt" permissions allow 'Bash(npm test:*)' && grep -q 'npm test:\*' "$HOME/.claude/settings.json" || { echo "permissions allow didn't write the rule"; exit 1; }
+          "$dt" permissions --json | grep -q '"allowed":true' || { echo "the logged request isn't shown as allowed"; exit 1; }
+          if "$dt" permissions allow 'Bash(git push *)'; then echo "a risky rule needs --force"; exit 1; fi
+          "$dt" permissions remove 'Bash(npm test *)'
           "$dt" context && "$dt" context --json | grep -q '"scopes":\[' || { echo "context --json has no scopes"; exit 1; }
           "$dt" storage && "$dt" storage --json > /dev/null && "$dt" storage history && "$dt" storage sample
           if "$dt" clean < /dev/null; then echo "clean must refuse without --yes when nobody can answer"; exit 1; fi

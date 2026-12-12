@@ -25,6 +25,7 @@ type Hook struct {
 		Type string `json:"type"`
 	} `json:"background_tasks"`
 	Tool string `json:"-"` // "" = Claude Code
+	App  string `json:"-"` // the app the session runs in, as the hook's environment names it ("" = not known)
 }
 
 // Status is one session's file: <dir>/<session>.json.
@@ -32,6 +33,8 @@ type Status struct {
 	State   string `json:"state"` // working | waiting | done
 	Since   int64  `json:"since"` // ms
 	Project string `json:"project"`
+	Cwd     string `json:"cwd,omitempty"`     // the folder the session started in
+	App     string `json:"app,omitempty"`     // the app it runs in, to bring its window forward: com.apple.Terminal, com.microsoft.VSCode (macOS); elsewhere TERM_PROGRAM
 	Tool    string `json:"tool,omitempty"`    // "" = Claude Code, "codex"
 	Started int64  `json:"started,omitempty"` // ms, when the current task began (the prompt)
 	Prompt  string `json:"prompt,omitempty"`  // the start of that prompt, for the "finished" notification (stays on this computer)
@@ -45,8 +48,9 @@ var safeID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
 // Dir is where the session files live, under the agent's state folder.
 func Dir(stateDir string) string { return filepath.Join(stateDir, "activity") }
 
-// Record updates the session's file for a hook event at time now (ms).
-func Record(dir string, h Hook, now int64) {
+// Record updates the session's file for a hook event at time now (ms). It returns the session's
+// status as it stands after the event.
+func Record(dir string, h Hook, now int64) (next Status) {
 	if !safeID.MatchString(h.SessionID) {
 		return
 	}
@@ -55,7 +59,7 @@ func Record(dir string, h Hook, now int64) {
 	if b, err := os.ReadFile(path); err == nil {
 		json.Unmarshal(b, &prev)
 	}
-	next := prev
+	next = prev
 	switch h.Event {
 	case "UserPromptSubmit":
 		next.State = "working"
@@ -102,6 +106,12 @@ func Record(dir string, h Hook, now int64) {
 	if h.Cwd != "" && prev.Project == "" {
 		next.Project = filepath.Base(h.Cwd)
 	}
+	if h.Cwd != "" && prev.Cwd == "" {
+		next.Cwd = h.Cwd
+	}
+	if h.App != "" {
+		next.App = h.App
+	}
 	if h.Transcript != "" {
 		next.Transcript = h.Transcript
 	}
@@ -111,6 +121,7 @@ func Record(dir string, h Hook, now int64) {
 	if os.WriteFile(tmp, b, 0o600) == nil {
 		os.Rename(tmp, path)
 	}
+	return next
 }
 
 // short is s on one line (whitespace collapsed), cut to n characters with "…".

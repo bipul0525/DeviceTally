@@ -209,3 +209,34 @@ func TestProjectStaysWhereTheSessionStarted(t *testing.T) {
 		t.Fatalf("project = %q, want shop (a cd into a subfolder is not another project)", got)
 	}
 }
+
+// Where a session lives, so the app can bring its window forward: the folder it started in and the
+// app its hooks run in. Both are in what `agents --json` prints (the file as it is).
+func TestKeepsTheStartFolderAndTheAppItRunsIn(t *testing.T) {
+	dir := t.TempDir()
+	got := Record(dir, Hook{Event: "UserPromptSubmit", SessionID: "s1", Cwd: "/work/shop", App: "com.microsoft.VSCode"}, 1000)
+	if got.Cwd != "/work/shop" || got.App != "com.microsoft.VSCode" || got.State != "working" {
+		t.Fatalf("Record returns what it wrote: %+v", got)
+	}
+	Record(dir, Hook{Event: "PermissionRequest", SessionID: "s1", Cwd: "/work/shop/app"}, 2000) // after a `cd app`, no app known
+	if s := read(t, dir, "s1"); s.Cwd != "/work/shop" || s.App != "com.microsoft.VSCode" || s.Project != "shop" {
+		t.Fatalf("the first folder and the last known app stay: %+v", s)
+	}
+	Record(dir, Hook{Event: "Stop", SessionID: "s1", App: "com.mitchellh.ghostty"}, 3000) // resumed in another terminal
+	b, _ := os.ReadFile(filepath.Join(dir, "s1.json"))
+	if want := `{"state":"done","since":3000,"project":"shop","cwd":"/work/shop","app":"com.mitchellh.ghostty","started":1000}`; string(b) != want {
+		t.Fatalf("got %s\nwant %s", b, want)
+	}
+	if s := List(dir); len(s) != 1 || s[0].Cwd != "/work/shop" || s[0].App != "com.mitchellh.ghostty" {
+		t.Fatalf("%+v", s)
+	}
+	// Neither known (Codex's notify, an older hook): left out, not empty strings.
+	Record(dir, Hook{Event: "Stop", SessionID: "codex-1", Tool: "codex"}, 1000)
+	if b, _ := os.ReadFile(filepath.Join(dir, "codex-1.json")); string(b) != `{"state":"done","since":1000,"project":"","tool":"codex"}` {
+		t.Fatalf("%s", b)
+	}
+	// An event that changes nothing returns the session as it stands.
+	if got := Record(dir, Hook{Event: "Notification", SessionID: "s1", Kind: "idle_prompt"}, 4000); got.State != "done" || got.Since != 3000 {
+		t.Fatalf("%+v", got)
+	}
+}

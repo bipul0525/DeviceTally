@@ -42,7 +42,7 @@ func TestAgentsShowsWhatMattersMostUrgentFirst(t *testing.T) {
 	if len(list) != 3 {
 		t.Fatalf("a working session over 3 h old and a day-old one are left out: %d", len(list))
 	}
-	lines := agentLines(list, now, 5, false)
+	lines := agentLines(list, now, 5, nil)
 	if !strings.Contains(lines[0], "needs you") || !strings.Contains(lines[1], "working") || !strings.Contains(lines[2], "done") {
 		t.Fatalf("waiting, then working, then done:\n%s", strings.Join(lines, "\n"))
 	}
