@@ -41,6 +41,7 @@ const usage = `DeviceTally: AI coding usage, agent status and storage on this co
   devicetally agents --detail         ... and what each did in its current task: tools, files, skills
   devicetally context                 What your agents load before you type: instructions, skills,
                                       subagents, MCP servers, hooks (read here, never uploaded)
+  devicetally drift [--days N]        How your sessions went, day by day: tool errors, reads per edit, interrupts
   devicetally storage                 What takes space, and how much can be freed safely
   devicetally storage trash <path>    Move one listed cache to the Trash
   devicetally clean [--yes]           Move the caches that rebuild themselves to the Trash (asks first)
@@ -116,6 +117,8 @@ func main() {
 		err = agentsCmd(os.Args[2:])
 	case "context":
 		err = contextCmd(os.Args[2:])
+	case "drift":
+		err = driftCmd(os.Args[2:])
 	case "clean":
 		err = cleanCmd(os.Args[2:])
 	case "status":
