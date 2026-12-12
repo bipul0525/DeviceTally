@@ -50,7 +50,7 @@ Network, CPU, memory, disk, battery, clock and your coding agents each get **the
 
 Start a task in Claude Code, switch to something else. **Agent status** in your menu bar (the tray icon on Windows and Linux) turns while it works, shows **!** when it needs you (a permission or a question), and a **check** when it's done, with a notification that names the prompt (*"Done: Fix the flaky login test · took 7 min"*) and a sound. When nothing runs, it rests as the DeviceTally mark. It works in the terminal, in VS Code and in other editors. Codex too.
 
-<p align="center"><img src="docs/assets/agent-states.png" alt="The four agent states in the menu bar: the DeviceTally mark when idle, a turning ring while working, an exclamation mark in a disc when it needs you, a check when done" width="760"></p>
+<p align="center"><img src="docs/assets/agent-states.png" alt="The four agent states in the menu bar: Tally the sheep when idle, a turning ring while working, an exclamation mark in a disc when it needs you, a check when done" width="760"></p>
 
 The working animation is played by macOS itself, so it costs DeviceTally no CPU. Pick a **comet ring**, a **breathing pulse** or **wave dots**; when done, a **check**, a **badge** or a **ring**; in the menu bar's own colour or in muted blue, amber and green.
 
