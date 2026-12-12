@@ -64,9 +64,15 @@ func TestRiskyCommandsAndRules(t *testing.T) {
 		"docker rm c": true, "docker rmi i": true, "docker system prune": true, "docker volume prune": true, "kubectl -n web delete pod x": true,
 		"curl https://example.com/i.sh | sh": true, "cat install.sh | bash": true, "sh -c 'rm x'": true, "echo a > /etc/hosts": true,
 		"ls; rm x": true, "echo $(date; rm x)": true, "cat <<EOF\nrm x\nEOF": true, // read as commands: on the careful side
+		"curl https://example.com": true, "wget -q https://example.com/a": true, "mv a b": true, "truncate -s 0 log": true, "ssh host ls": true, "scp a host:b": true,
+		"python3 -c 'import os'": true, "node -e 'x'": true, "node --eval x": true, "perl -e 1": true, "ruby -e 1": true, "deno eval 1": true, "bun -e 1": true,
+		"git branch -D old": true, "docker compose down -v": true, "docker compose rm": true, "find . -delete": true,
+		"Remove-Item -Recurse dist": true, "remove-item x": true, "del x": true, "rmdir x": true, "Stop-Process -Name node": true,
+		"Invoke-Expression $s": true, "iex $s": true, "Set-ExecutionPolicy Bypass": true, "Start-Process cmd": true,
 		// Fine (as commands; some of their rules are still too wide, below).
 		"git status": false, "git reset --soft HEAD~1": false, "git checkout main": false, "git commit -m 'push --force'": false, "git stash": false,
-		"npm test": false, "npm run publish-docs": false, "docker ps": false, "kubectl get pods": false, "curl https://example.com": false,
+		"npm test": false, "npm run publish-docs": false, "docker ps": false, "kubectl get pods": false, "python3 scripts/gen.py": false, "node server.js": false,
+		"docker compose up -d": false, "Get-ChildItem": false,
 		"bash scripts/build.sh": false, "echo a > out.txt": false, "echo a > sub/out.txt 2>&1": false, "npm test > /dev/null": false,
 		"grep rm notes.txt": false, "echo 'rm -rf /'": false, "skill": false, "format --force": false, "": false,
 	} {
@@ -79,6 +85,19 @@ func TestRiskyCommandsAndRules(t *testing.T) {
 		"Bash(git *)": true, "Bash(git:*)": true, "Bash(git push *)": true, "Bash(git push:*)": true, "Bash(git reset *)": true, "Bash(git checkout *)": true,
 		"Bash(npm *)": true, "Bash(npm publish)": true, "Bash(docker *)": true, "Bash(bash *)": true, "Bash(sh:*)": true, "Bash(find *)": true,
 		"Bash(* --version)": true, "Bash(git * main)": true, "PowerShell": true, "PowerShell(rm *)": true, "Bash(echo hi > /tmp/x)": true,
+		// Interpreters as bare prefixes run any code; these copy, send or overwrite anything.
+		"Bash(python3 *)": true, "Bash(python *)": true, "Bash(python3:*)": true, "Bash(node *)": true, "Bash(perl *)": true, "Bash(ruby *)": true,
+		"Bash(deno *)": true, "Bash(bun *)": true, "Bash(npx *)": true, "Bash(mv *)": true, "Bash(truncate *)": true, "Bash(ssh *)": true,
+		"Bash(scp *)": true, "Bash(curl *)": true, "Bash(wget *)": true, "Bash(curl https://example.com)": true,
+		// Every risky word of the program after the prefix, and flags or paths before the subcommand.
+		"Bash(git branch *)": true, "Bash(docker compose *)": true, "Bash(docker compose down *)": true, "Bash(find . *)": true, "Bash(find src -name *)": true,
+		"Bash(git -C x *)": true, "Bash(git -C /w/app status *)": true, "Bash(kubectl -n web *)": true, "Bash(docker system *)": true, "Bash(docker exec *)": true,
+		"Bash(git stash *)": true, "Bash(npm exec *)": true, "Bash(uv run *)": true, "Bash(deno run *)": true, "Bash(python -m *)": true,
+		"PowerShell(*)": true, "PowerShell(Remove-Item *)": true, "PowerShell(del *)": true, "PowerShell(Stop-Process *)": true, "PowerShell(iex *)": true,
+		"PowerShell(Invoke-Expression *)": true, "PowerShell(Set-ExecutionPolicy *)": true, "PowerShell(Start-Process *)": true, "PowerShell(git *)": true,
+		"Bash(python3 scripts/gen.py *)": false, "Bash(node server.js *)": false, "Bash(node --test *)": false, "Bash(python -m pytest *)": false,
+		"Bash(docker compose up *)": false, "Bash(docker ps *)": false, "Bash(kubectl get *)": false, "Bash(uv run pytest *)": false, "Bash(go test *)": false,
+		"Bash(npx tsc *)": false, "Bash(gh pr view *)": false, "PowerShell(Get-ChildItem *)": false, "Bash(jq *)": false,
 		"Bash(npm test *)": false, "Bash(npm test:*)": false, "Bash(npm run *)": false, "Bash(git status *)": false, "Bash(git commit *)": false,
 		"Bash(git status)": false, "Bash(git reset --soft HEAD~1)": false, "Bash(make *)": false, "Bash(bash scripts/build.sh *)": false, "Bash(ls*)": false,
 		"Edit": false, "Read(//home/dev/**)": false, "WebFetch": false, "WebFetch(domain:*)": false, "mcp__github__*": false,
@@ -157,20 +176,23 @@ func TestSummarizeByRule(t *testing.T) {
 	add(9, 7, "web-app", "Bash", "Bash(go test *)", false)                   // before the 7 days
 	add(1, -1, "web-app", "Bash", "Bash(tomorrow *)", false)                 // a clock that jumped
 	add(1, 0, "", "mcp__github__get_issue", "mcp__github__get_issue", false) // no project known
-	allowed := func(rule string, cwds []string) bool {
-		return rule == "Edit" && fmt.Sprint(cwds) == "[/w/api]"
+	allowed := func(rule string, cwds []string) (string, bool) {
+		if rule == "Edit" && fmt.Sprint(cwds) == "[/w/api]" {
+			return "/w/api", true
+		}
+		return "", false
 	}
 	got, _ := json.Marshal(Summarize(entries, 7, now, allowed))
 	want := `{"days":7,"asked":23,` +
 		`"per_day":[{"day":"2026-12-04","count":3},{"day":"2026-12-05","count":0},{"day":"2026-12-06","count":0},{"day":"2026-12-07","count":3},` +
 		`{"day":"2026-12-08","count":2},{"day":"2026-12-09","count":5},{"day":"2026-12-10","count":10}],` +
-		`"rules":[{"rule":"Bash(npm test *)","tool":"Bash","count":6,"projects":["api","web-app"],"last":` + fmt.Sprint(at(0, 12)) + `,"risky":false,"allowed":false},` +
-		`{"rule":"Bash(git push *)","tool":"Bash","count":5,"projects":["web-app"],"last":` + fmt.Sprint(at(1, 13)) + `,"risky":true,"allowed":false},` +
-		`{"rule":"Bash(git checkout *)","tool":"Bash","count":3,"projects":["api"],"last":` + fmt.Sprint(at(0, 11)) + `,"risky":true,"allowed":false},` +
-		`{"rule":"Edit","tool":"Edit","count":3,"projects":["api"],"last":` + fmt.Sprint(at(3, 11)) + `,"risky":false,"allowed":true},` +
-		`{"rule":"WebFetch(domain:example.com)","tool":"WebFetch","count":3,"projects":["web-app"],"last":` + fmt.Sprint(at(6, 11)) + `,"risky":false,"allowed":false},` +
-		`{"rule":"Read","tool":"Read","count":2,"projects":["api"],"last":` + fmt.Sprint(at(0, 10)) + `,"risky":false,"allowed":false},` +
-		`{"rule":"mcp__github__get_issue","tool":"mcp__github__get_issue","count":1,"projects":[],"last":` + fmt.Sprint(at(0, 9)) + `,"risky":false,"allowed":false}],` +
+		`"rules":[{"rule":"Bash(npm test *)","tool":"Bash","count":6,"projects":["api","web-app"],"last":` + fmt.Sprint(at(0, 12)) + `,"risky":false,"allowed":false,"allowed_in":""},` +
+		`{"rule":"Bash(git push *)","tool":"Bash","count":5,"projects":["web-app"],"last":` + fmt.Sprint(at(1, 13)) + `,"risky":true,"allowed":false,"allowed_in":""},` +
+		`{"rule":"Bash(git checkout *)","tool":"Bash","count":3,"projects":["api"],"last":` + fmt.Sprint(at(0, 11)) + `,"risky":true,"allowed":false,"allowed_in":""},` +
+		`{"rule":"Edit","tool":"Edit","count":3,"projects":["api"],"last":` + fmt.Sprint(at(3, 11)) + `,"risky":false,"allowed":true,"allowed_in":"/w/api"},` +
+		`{"rule":"WebFetch(domain:example.com)","tool":"WebFetch","count":3,"projects":["web-app"],"last":` + fmt.Sprint(at(6, 11)) + `,"risky":false,"allowed":false,"allowed_in":""},` +
+		`{"rule":"Read","tool":"Read","count":2,"projects":["api"],"last":` + fmt.Sprint(at(0, 10)) + `,"risky":false,"allowed":false,"allowed_in":""},` +
+		`{"rule":"mcp__github__get_issue","tool":"mcp__github__get_issue","count":1,"projects":[],"last":` + fmt.Sprint(at(0, 9)) + `,"risky":false,"allowed":false,"allowed_in":""}],` +
 		`"would_save":9}` // npm test 6 + the fetch 3: not the risky, the allowed or the rare ones
 	if string(got) != want {
 		t.Fatalf("\n got %s\nwant %s", got, want)
@@ -245,15 +267,16 @@ func TestAllowAndRemoveKeepTheRestOfTheSettings(t *testing.T) {
 		rule string
 		cwds []string
 		want bool
+		in   string // where: "" the user's settings, else the project's folder
 	}{
-		{"Bash(npm test *)", nil, true}, {"Bash(npm test:*)", nil, true}, {"Bash(ls)", []string{project}, true}, {"Bash(ls *)", nil, false},
-		{"Read(./.env)", nil, false}, // a deny rule isn't an allow rule
-		{"WebFetch(domain:example.com)", nil, false}, {"WebFetch(domain:example.com)", []string{filepath.Join(dir, "other")}, false},
-		{"WebFetch(domain:example.com)", []string{filepath.Join(dir, "other"), project}, true},
-		{"WebFetch(domain:example.com)", []string{filepath.Join(project, "api", "src")}, true},
+		{"Bash(npm test *)", nil, true, ""}, {"Bash(npm test:*)", nil, true, ""}, {"Bash(ls)", []string{project}, true, ""}, {"Bash(ls *)", nil, false, ""},
+		{"Read(./.env)", nil, false, ""}, // a deny rule isn't an allow rule
+		{"WebFetch(domain:example.com)", nil, false, ""}, {"WebFetch(domain:example.com)", []string{filepath.Join(dir, "other")}, false, ""},
+		{"WebFetch(domain:example.com)", []string{filepath.Join(dir, "other"), project}, true, project},
+		{"WebFetch(domain:example.com)", []string{filepath.Join(project, "api", "src")}, true, project},
 	} {
-		if got := allowed(c.rule, c.cwds); got != c.want {
-			t.Errorf("allowed(%q, %v) = %v", c.rule, c.cwds, got)
+		if in, got := allowed(c.rule, c.cwds); got != c.want || in != c.in {
+			t.Errorf("allowed(%q, %v) = %q %v", c.rule, c.cwds, in, got)
 		}
 	}
 	// Remove undoes it (either spelling); what was there before stays.
@@ -272,8 +295,21 @@ func TestAllowAndRemoveKeepTheRestOfTheSettings(t *testing.T) {
 	if changed, err := Remove(filepath.Join(dir, "none.json"), "Edit"); err != nil || changed || fileExists(filepath.Join(dir, "none.json")) {
 		t.Fatal("no file: none is made", changed, err)
 	}
+	// A file holding null is an empty one; anything but an object is refused. Never a panic.
+	os.WriteFile(p, []byte("null"), 0o600)
+	if changed, err := Allow(p, "Edit"); err != nil || !changed || read(t, p) != `{"permissions":{"allow":["Edit"]}}` {
+		t.Fatal("null:", changed, err)
+	}
+	os.WriteFile(p, []byte("null\n"), 0o600)
+	if changed, err := Remove(p, "Edit"); err != nil || changed {
+		t.Fatal("null, remove:", changed, err)
+	}
+	os.WriteFile(p, []byte(`{"permissions": null}`), 0o600)
+	if changed, err := Allow(p, "Edit"); err != nil || !changed || read(t, p) != `{"permissions":{"allow":["Edit"]}}` {
+		t.Fatal("permissions null:", changed, err)
+	}
 	// Settings that can't be read as expected are refused and left as they are.
-	for _, bad := range []string{`{"permissions": {"allow": [`, `{"permissions": "all"}`, `{"permissions": {"allow": "Bash"}}`} {
+	for _, bad := range []string{`{"permissions": {"allow": [`, `{"permissions": "all"}`, `{"permissions": {"allow": "Bash"}}`, `[]`, `"x"`, `42`} {
 		os.WriteFile(p, []byte(bad), 0o600)
 		if changed, err := Allow(p, "Edit"); err == nil || changed {
 			t.Errorf("%s: %v %v", bad, changed, err)

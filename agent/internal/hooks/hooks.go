@@ -54,9 +54,12 @@ func Load(path string) (map[string]any, []byte, error) {
 	}
 	s := map[string]any{}
 	if len(strings.TrimSpace(string(b))) > 0 {
-		if err := json.Unmarshal(b, &s); err != nil {
-			return nil, nil, fmt.Errorf("%s is not valid JSON, not touching it: %w", path, err)
+		if err := json.Unmarshal(b, &s); err != nil { // also anything but an object: a list, a string
+			return nil, nil, fmt.Errorf("%s is not a JSON object, not touching it: %w", path, err)
 		}
+	}
+	if s == nil {
+		s = map[string]any{} // null: read as empty, never a nil map to write into
 	}
 	return s, b, nil
 }

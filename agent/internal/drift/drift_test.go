@@ -216,6 +216,42 @@ func TestSummaryComparesTheLastWeekWithTheTwoBefore(t *testing.T) {
 	}
 }
 
+// A version already in use when the days shown begin is no change: it shows from their first day.
+// Counts kept for a transcript that ended before the longest window (90 days) are dropped.
+func TestVersionsAndKeptCountsFollowTheWindow(t *testing.T) {
+	claude := filepath.Join(t.TempDir(), ".claude")
+	cache := filepath.Join(t.TempDir(), "drift-cache.json")
+	var b strings.Builder
+	for _, v := range []struct {
+		ago     int
+		version string
+	}{{10, "2.1.316"}, {3, "2.1.316"}, {2, "2.1.318"}} {
+		at := now.AddDate(0, 0, -v.ago).Format("2006-01-02T15:04:05.000Z")
+		fmt.Fprintf(&b, `{"type":"user","timestamp":%q,"version":%q,"message":{"content":"go on"}}`+"\n", at, v.version)
+		fmt.Fprintf(&b, `{"type":"assistant","timestamp":%q,"version":%q,"message":{"id":"msg_%d","model":"claude-opus-5-5","content":[],"usage":{"output_tokens":1}}}`+"\n", at, v.version, v.ago)
+	}
+	p := filepath.Join(claude, "projects", "p", "s.jsonl")
+	os.MkdirAll(filepath.Dir(p), 0o700)
+	os.WriteFile(p, []byte(b.String()), 0o600)
+	os.Chtimes(p, now, now)
+	if got := asJSON(Read([]string{claude}, cache, 7, now).Versions); got != `[{"version":"2.1.316","first_day":"`+Day(now, 6)+`"},{"version":"2.1.318","first_day":"`+Day(now, 2)+`"}]` {
+		t.Errorf("7 days: %s", got)
+	}
+	if got := asJSON(Read([]string{claude}, cache, 30, now).Versions); got != `[{"version":"2.1.316","first_day":"`+Day(now, 10)+`"},{"version":"2.1.318","first_day":"`+Day(now, 2)+`"}]` {
+		t.Errorf("30 days: %s", got)
+	}
+	if kept, _ := os.ReadFile(cache); !strings.Contains(string(kept), "s.jsonl") {
+		t.Fatalf("kept: %s", kept)
+	}
+	later := now.AddDate(0, 0, 91)
+	if r := Read([]string{claude}, cache, 90, later); len(r.Series) != 0 || len(r.Versions) != 0 {
+		t.Errorf("91 days on: %s", asJSON(r))
+	}
+	if kept, _ := os.ReadFile(cache); strings.Contains(string(kept), "s.jsonl") {
+		t.Errorf("a transcript older than 90 days is still kept: %s", kept)
+	}
+}
+
 func TestNoTranscripts(t *testing.T) {
 	dir := t.TempDir()
 	cache := filepath.Join(dir, "state", "drift-cache.json")

@@ -126,13 +126,16 @@ func permissionsChange(action string, args []string) error {
 	if err != nil {
 		return err
 	}
-	if !changed {
-		if action == "allow" {
-			fmt.Printf("%s is already allowed in %s. Nothing changed.\n", rule, path)
-		} else {
-			fmt.Printf("%s isn't in %s. Nothing changed.\n", rule, path)
-		}
+	switch {
+	case !changed && action == "allow":
+		fmt.Printf("%s is already allowed in %s. Nothing changed.\n", rule, path)
 		return nil
+	case !changed: // an error, so a script (the app's Undo) knows nothing was removed
+		where := ""
+		if project == "" {
+			where = " (for a project's own rule add --project <dir>; `devicetally permissions --json` says where: allowed_in)"
+		}
+		return fmt.Errorf("%s isn't in permissions.allow in %s: nothing removed%s", rule, path, where)
 	}
 	logAudit("user", "permission_"+action, map[string]string{"rule": rule, "scope": scope})
 	fmt.Printf(done, rule, path)

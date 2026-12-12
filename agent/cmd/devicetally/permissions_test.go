@@ -71,7 +71,7 @@ func TestPermissionsFromHookToSettings(t *testing.T) {
 	if err != nil || out != "Allowed Bash(npm test:*): added to permissions.allow in "+settings+" (backup next to it).\n" {
 		t.Fatalf("%v %q", err, out)
 	}
-	if out, _ = capture(t, func() error { return permissionsCmd([]string{"--json", "--days", "1"}) }); !strings.Contains(out, `"risky":false,"allowed":true}`) || !strings.Contains(out, `"would_save":0}`) {
+	if out, _ = capture(t, func() error { return permissionsCmd([]string{"--json", "--days", "1"}) }); !strings.Contains(out, `"risky":false,"allowed":true,"allowed_in":""}`) || !strings.Contains(out, `"would_save":0}`) {
 		t.Fatalf("allowed now: %s", out)
 	}
 	if out, _ = capture(t, func() error { return permissionsCmd([]string{"allow", "Bash(npm test *)"}) }); !strings.Contains(out, "already allowed") {
@@ -83,9 +83,20 @@ func TestPermissionsFromHookToSettings(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(project, ".claude", "settings.local.json")); err != nil || !strings.Contains(string(b), `"Bash(git push *)"`) {
 		t.Fatalf("%v %s", err, b)
 	}
+	// Where each rule is allowed, so the app's Undo changes the right file.
+	out, _ = capture(t, func() error { return permissionsCmd([]string{"--json"}) })
+	dirJSON, _ := json.Marshal(project)
+	if !strings.Contains(out, `"rule":"Bash(git push *)","tool":"Bash","count":1,"projects":["`+name+`"],`) || !strings.Contains(out, `"risky":true,"allowed":true,"allowed_in":`+string(dirJSON)+`}`) ||
+		!strings.Contains(out, `"risky":false,"allowed":true,"allowed_in":""}`) {
+		t.Fatalf("allowed_in: %s", out)
+	}
 	capture(t, func() error { return permissionsCmd([]string{"remove", "Bash(npm test *)"}) })
 	if m := read(t, settings); fmt.Sprint(m) != "map[]" {
 		t.Fatalf("removed: %v", m)
+	}
+	// Nothing to remove: an error, so the app's Undo knows it didn't happen.
+	if _, err := capture(t, func() error { return permissionsCmd([]string{"remove", "Bash(npm test *)"}) }); err == nil || !strings.Contains(err.Error(), "isn't in") {
+		t.Fatalf("removing what isn't there: %v", err)
 	}
 	list, _ := audit.Read(stateDir)
 	var got []string
