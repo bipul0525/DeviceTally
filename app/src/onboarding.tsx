@@ -1,7 +1,7 @@
 // First run (docs/dev/PLAN-onboarding.md): one question, then only the steps that path needs.
 // The same three paths exist in the terminal; whichever is used, the app ends up in the same state.
-import { Logo } from './ui'
-import { DockToggle } from './updates'
+import { Logo, StateMark } from './ui'
+import { Checklist, DockToggle, Steps } from './updates'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { openUrl } from '@tauri-apps/plugin-opener'
@@ -12,16 +12,16 @@ export const TOKEN_URL = 'https://dash.cloudflare.com/profile/api-tokens?permiss
   { key: 'workers_scripts', type: 'edit' }, { key: 'd1', type: 'edit' }, { key: 'account_settings', type: 'read' },
 ])) + '&name=DeviceTally&accountId=*&zoneId=all'
 
-/** A link that opens in the browser, plus the address with a Copy button for when it doesn't open
- *  (or to paste it into a different browser, the one where you're signed in to Cloudflare). */
+/** A link that opens in the browser, with a way to copy it for when it doesn't open (or to paste
+ *  it into a different browser, the one where you're signed in to Cloudflare). */
 export function OpenLink({ url, label, primary }: { url: string; label: string; primary?: boolean }) {
   const [copied, setCopied] = useState(false)
   const [failed, setFailed] = useState(false)
   return (
     <span class="open-link">
       <button type="button" class={primary ? 'btn primary' : 'btn'} onClick={() => openUrl(url).catch(() => setFailed(true))}>{label}</button>
-      <span class="hint" style={{ margin: 0 }}>{failed ? 'Could not open the browser.' : 'Didn’t open?'} Copy the link and paste it into the browser where you’re signed in to Cloudflare:</span>
-      <span class="cmd"><code>{url}</code><button type="button" class="btn" onClick={() => navigator.clipboard.writeText(url).then(() => setCopied(true))}>{copied ? 'Copied' : 'Copy link'}</button></span>
+      <button type="button" class="link-btn" title={`If it doesn’t open, paste the link into the browser where you’re signed in to Cloudflare:\n${url}`} onClick={() => navigator.clipboard.writeText(url).then(() => setCopied(true))}>{copied ? 'Link copied' : 'Copy the link instead'}</button>
+      {failed && <span class="quiet">Couldn’t open the browser. Copy the link and paste it into the browser where you’re signed in to Cloudflare.</span>}
     </span>
   )
 }
@@ -29,11 +29,12 @@ export function OpenLink({ url, label, primary }: { url: string; label: string; 
 const defaultName = navigator.userAgent.includes('Mac') ? 'My Mac' : navigator.userAgent.includes('Windows') ? 'My PC' : 'My computer'
 const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
 
-function Step({ n, title, children }: { n: number; title: string; children: preact.ComponentChildren }) {
+/** The back control and the logo above a centred single-card flow. */
+function Top({ back }: { back: () => void }) {
   return (
-    <div class="ob-step">
-      <span class="ob-n" aria-hidden="true">{n}</span>
-      <div><strong>{title}</strong><div class="ob-body">{children}</div></div>
+    <div class="ob-top">
+      <button type="button" class="btn back" onClick={back}><svg width="7" height="11" viewBox="0 0 7 11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 1L1.5 5.5l4 4.5" /></svg>Back</button>
+      <Logo size={32} />
     </div>
   )
 }
@@ -81,53 +82,49 @@ function Setup({ back, done }: { back: () => void; done: () => void }) {
     }
   }
 
+  const at = stage === 'intro' ? 0 : stage === 'token' || stage === 'working' ? 1 : 2
   return (
     <div class="ob">
-      <button class="link-btn" onClick={back}>‹ Back</button>
-      <h1>Set up DeviceTally</h1>
-      {stage === 'intro' && (
-        <>
-          <p>DeviceTally keeps your usage in <b>your own free Cloudflare account</b>, so nobody else has your data. The app creates everything there for you; this takes about 3 minutes.</p>
-          <Step n={1} title="A Cloudflare account">
-            Free, no card needed. Create one if you don't have one yet, and verify your email.
-            <OpenLink url="https://dash.cloudflare.com/sign-up" label="Create a free Cloudflare account" />
-          </Step>
-          <div class="actions"><button class="btn primary" onClick={() => setStage('token')}>I have a Cloudflare account</button></div>
-        </>
-      )}
-      {(stage === 'token' || stage === 'working') && (
-        <form onSubmit={create}>
-          <Step n={2} title="Let DeviceTally create your server">
-            <ol class="ob-list">
-              <li>Open Cloudflare's token page (sign in if asked). The right permissions are already filled in.<OpenLink url={TOKEN_URL} label="Open Cloudflare's token page" /></li>
-              <li>Scroll down and click <b>Continue to summary</b>, then <b>Create Token</b>.</li>
-              <li>Click <b>Copy</b> and paste the token here:</li>
+      <Top back={back} />
+      <div class="ob-card2">
+        <h1>Set up DeviceTally</h1>
+        <Steps steps={['Cloudflare account', 'Create the server', 'Admin login']} at={at} />
+        {stage === 'intro' && (
+          <>
+            <p>Your usage stays in <b>your own free Cloudflare account</b>. The app creates everything there; it takes about 3 minutes.</p>
+            <div class="ob-sect"><b>A Cloudflare account</b><span class="quiet">Free, no card needed. Create one and verify your email if you don't have one yet.</span>
+              <OpenLink url="https://dash.cloudflare.com/sign-up" label="Create a free Cloudflare account" /></div>
+            <div class="actions"><button class="btn primary" onClick={() => setStage('token')}>I have a Cloudflare account</button></div>
+          </>
+        )}
+        {(stage === 'token' || stage === 'working') && (
+          <form class="ob-form" onSubmit={create}>
+            <ol class="guide-steps">
+              <li><span>Open Cloudflare's token page and sign in if asked. The permissions are filled in.</span><OpenLink url={TOKEN_URL} label="Open Cloudflare's token page" /></li>
+              <li><span>Scroll down, choose <b>Continue to summary</b>, then <b>Create Token</b>.</span></li>
+              <li><span>Choose <b>Copy</b> and paste the token here.</span>
+                <input class="in" type="password" aria-label="Cloudflare token" placeholder="Paste the token" required value={token} onInput={(e) => setToken(e.currentTarget.value)} disabled={stage === 'working'} />
+                <span class="quiet">Used once to create your server, then forgotten.</span></li>
             </ol>
-            <input class="ob-input" type="password" aria-label="Cloudflare token" placeholder="Paste the token" required value={token} onInput={(e) => setToken(e.currentTarget.value)} disabled={stage === 'working'} />
-            <p class="hint">Used once to create your server, then forgotten. You can delete it in Cloudflare afterwards.</p>
-          </Step>
-          {stage === 'working' ? (
-            <ul class="ob-progress" aria-live="polite">{log.map((l, i) => <li key={i}>{i < log.length - 1 ? '✓' : '…'} {l}</li>)}</ul>
-          ) : (
-            <div class="actions"><button class="btn primary" disabled={!token.trim()}>Create my server</button></div>
-          )}
-        </form>
-      )}
-      {(stage === 'admin' || stage === 'finishing') && (
-        <form onSubmit={finish}>
-          <p>✓ Your server is ready at <b>{server.url.replace('https://', '')}</b>.</p>
-          <Step n={3} title="Your admin login">
-            You'll use this to manage DeviceTally from any computer.
-            <div class="group" style={{ marginTop: 8 }}>
+            {stage === 'working' ? <Checklist log={log} /> : (
+              <div class="actions"><button class="btn primary" disabled={!token.trim()}>Create my server</button></div>
+            )}
+          </form>
+        )}
+        {(stage === 'admin' || stage === 'finishing') && (
+          <form class="ob-form" onSubmit={finish}>
+            <div class="notice good"><StateMark state="done" /><span>Your server is ready at <b>{server.url.replace('https://', '')}</b>.</span></div>
+            <p>Your admin login, to manage DeviceTally from any computer.</p>
+            <div class="rows">
               <div class="field"><label for="ae">Email</label><input id="ae" type="email" required placeholder="you@example.com" value={f.email} onInput={(e) => setF({ ...f, email: e.currentTarget.value })} /></div>
               <div class="field"><label for="ap">Password</label><input id="ap" type="password" required minLength={10} placeholder="At least 10 characters" value={f.password} onInput={(e) => setF({ ...f, password: e.currentTarget.value })} /></div>
               <div class="field"><label for="an">This computer's name</label><input id="an" type="text" required value={f.name} onInput={(e) => setF({ ...f, name: e.currentTarget.value })} /></div>
             </div>
-          </Step>
-          <div class="actions"><button class="btn primary" disabled={stage === 'finishing'}>{stage === 'finishing' ? 'Connecting this computer…' : 'Finish'}</button></div>
-        </form>
-      )}
-      {err && <p class="err" role="alert">{err}</p>}
+            <div class="actions"><button class="btn primary" disabled={stage === 'finishing'}>{stage === 'finishing' ? 'Connecting this computer…' : 'Finish'}</button></div>
+          </form>
+        )}
+        {err && <div class="notice bad" role="alert"><span>{err}</span></div>}
+      </div>
     </div>
   )
 }
@@ -141,18 +138,20 @@ function Join({ back, done }: { back: () => void; done: () => void }) {
     try { await invoke('connect_with_code', f); done() } catch (x) { setErr(String(x)) } finally { setBusy(false) }
   }
   return (
-    <form class="ob" onSubmit={join}>
-      <button type="button" class="link-btn" onClick={back}>‹ Back</button>
-      <h1>Join with a code</h1>
-      <p>On the computer where DeviceTally is set up, open <b>Devices → Add device</b>. It shows a server address and a 6-letter code (valid 15 minutes).</p>
-      <div class="group">
-        <div class="field"><label for="js">Server address</label><input id="js" type="text" required placeholder="Paste the server address" value={f.server} onInput={(e) => setF({ ...f, server: e.currentTarget.value })} /></div>
-        <div class="field"><label for="jc">Code</label><input id="jc" type="text" required maxLength={6} placeholder="6 letters" value={f.code} onInput={(e) => setF({ ...f, code: e.currentTarget.value.toUpperCase() })} /></div>
-      </div>
-      <p class="hint">This computer's usage is then tracked in the background. Here you'll see its own token usage.</p>
-      <div class="actions"><button class="btn primary" disabled={busy}>{busy ? 'Connecting…' : 'Connect'}</button></div>
-      {err && <p class="err" role="alert">{err}</p>}
-    </form>
+    <div class="ob">
+      <Top back={back} />
+      <form class="ob-card2" onSubmit={join}>
+        <h1>Join with a code</h1>
+        <p class="quiet">On the computer where DeviceTally is set up, open <b>Devices</b>, then <b>Add a computer</b>. It shows the server address and a 6-letter code, valid 15 minutes.</p>
+        <div class="rows">
+          <div class="field"><label for="js">Server address</label><input id="js" type="text" required placeholder="Paste the server address" value={f.server} onInput={(e) => setF({ ...f, server: e.currentTarget.value })} /></div>
+          <div class="field"><label for="jc">Code</label><input id="jc" class="code" type="text" required maxLength={6} placeholder="ABCDEF" value={f.code} onInput={(e) => setF({ ...f, code: e.currentTarget.value.toUpperCase() })} /></div>
+        </div>
+        <span class="quiet">This computer's usage is then tracked in the background; here you see its own tokens.</span>
+        {err && <div class="notice bad" role="alert"><span>{err}</span></div>}
+        <div class="actions"><button class="btn primary" disabled={busy}>{busy ? 'Connecting…' : 'Connect'}</button></div>
+      </form>
+    </div>
   )
 }
 
@@ -171,21 +170,22 @@ export function SignIn({ back, done }: { back: () => void; done: () => void }) {
     } catch (x) { setErr(String(x)) } finally { setBusy(false) }
   }
   return (
-    <form class="ob" onSubmit={go}>
-      <button type="button" class="link-btn" onClick={back}>‹ Back</button>
-      <h1>Sign in as admin</h1>
-      <p>Manage your DeviceTally from this computer too.</p>
-      <div class="group">
-        <div class="field"><label for="ss">Server address</label><input id="ss" type="text" required placeholder="https://devicetally.you.workers.dev" value={f.server} onInput={(e) => setF({ ...f, server: e.currentTarget.value })} /></div>
-        <div class="field"><label for="se">Email</label><input id="se" type="email" required placeholder="you@example.com" autoComplete="username" value={f.email} onInput={(e) => setF({ ...f, email: e.currentTarget.value })} /></div>
-        <div class="field"><label for="sp">Password</label><input id="sp" type="password" required minLength={first ? 10 : 1} autoComplete="current-password" placeholder={first ? 'Choose one, at least 10 characters' : 'Your admin password'} value={f.password} onInput={(e) => setF({ ...f, password: e.currentTarget.value })} /></div>
-        <div class="field"><label for="sf">First time on this server (no admin yet)</label><input id="sf" type="checkbox" checked={first} onChange={(e) => setFirst(e.currentTarget.checked)} /></div>
-        {first && <div class="field"><label for="st">Setup token</label><input id="st" type="password" required placeholder="Printed by npm run setup or the server's log" value={f.token} onInput={(e) => setF({ ...f, token: e.currentTarget.value })} /></div>}
-      </div>
-      <p class="hint">Forgot the address? It's in your Cloudflare account under Workers &amp; Pages → devicetally.</p>
-      <div class="actions"><button class="btn primary" disabled={busy}>{busy ? 'Signing in…' : first ? 'Create admin login' : 'Sign in'}</button></div>
-      {err && <p class="err" role="alert">{err}</p>}
-    </form>
+    <div class="ob">
+      <Top back={back} />
+      <form class="ob-card2" onSubmit={go}>
+        <h1>Sign in as admin</h1>
+        <p class="quiet">Manage your DeviceTally from this computer too.</p>
+        <div class="rows">
+          <div class="field"><label for="ss">Server address</label><input id="ss" type="text" required placeholder="https://devicetally.you.workers.dev" title="Forgot it? It's in your Cloudflare account under Workers & Pages, devicetally." value={f.server} onInput={(e) => setF({ ...f, server: e.currentTarget.value })} /></div>
+          <div class="field"><label for="se">Email</label><input id="se" type="email" required placeholder="you@example.com" autoComplete="username" value={f.email} onInput={(e) => setF({ ...f, email: e.currentTarget.value })} /></div>
+          <div class="field"><label for="sp">Password</label><input id="sp" type="password" required minLength={first ? 10 : 1} autoComplete="current-password" placeholder={first ? 'At least 10 characters' : 'Your admin password'} value={f.password} onInput={(e) => setF({ ...f, password: e.currentTarget.value })} /></div>
+          <div class="field"><label for="sf">First time on this server<span class="quiet">No admin yet: create one with the setup token</span></label><input id="sf" type="checkbox" checked={first} onChange={(e) => setFirst(e.currentTarget.checked)} /></div>
+          {first && <div class="field"><label for="st">Setup token</label><input id="st" type="password" required placeholder="From npm run setup or the server's log" value={f.token} onInput={(e) => setF({ ...f, token: e.currentTarget.value })} /></div>}
+        </div>
+        {err && <div class="notice bad" role="alert"><span>{err}</span></div>}
+        <div class="actions"><button class="btn primary" disabled={busy}>{busy ? 'Signing in…' : first ? 'Create admin login' : 'Sign in'}</button></div>
+      </form>
+    </div>
   )
 }
 
@@ -202,30 +202,40 @@ export function Onboarding({ done: finished }: { done: () => void }) {
   if (path === 'setup') return <Setup back={() => setPath('choose')} done={done} />
   if (path === 'join') return <Join back={() => setPath('choose')} done={done} />
   if (path === 'signin') return <SignIn back={() => setPath('choose')} done={done} />
+  const local = (light: boolean) => async () => {
+    setBusy(true); setErr('')
+    try { await invoke('setup_local'); if (light) await invoke('set_modules', { modules: { usage: false, system: false, storage: false, devices: false } }); done() } catch (x) { setErr(String(x)) } finally { setBusy(false) }
+  }
+  const choice = (icon: keyof typeof CHOICE_ICON, title: string, text: string, onClick: () => void, tag?: string) => (
+    <button class="ob-choice" disabled={busy && !!tag} onClick={onClick}>
+      <span class="ob-ic"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{CHOICE_ICON[icon]}</svg></span>
+      <span class="ob-txt"><b>{title}{tag && <span class="chip">{tag}</span>}</b><span class="quiet">{text}</span></span>
+    </button>
+  )
   return (
     <div class="ob">
-      <Logo size={48} />
-      <h1>Welcome to DeviceTally</h1>
-      <p>Know when your agents are done or need you, on every computer, and what they cost.</p>
-      <div class="ob-cards">
-        <button class="ob-card" onClick={() => setPath('setup')}>
-          <strong>Set up DeviceTally</strong><span>First time. Creates your private server in a free Cloudflare account and makes this computer the admin.</span>
-        </button>
-        <button class="ob-card" onClick={() => setPath('join')}>
-          <strong>Join with a code</strong><span>DeviceTally is already set up on another computer, and you have a code from it.</span>
-        </button>
-        <button class="ob-card" onClick={() => setPath('signin')}>
-          <strong>Sign in as admin</strong><span>You already have a server and want to manage it from here.</span>
-        </button>
-        <button class="ob-card" disabled={busy} onClick={async () => { setBusy(true); setErr(''); try { await invoke('setup_local'); await invoke('set_modules', { modules: { usage: false, system: false, storage: false, devices: false } }); done() } catch (x) { setErr(String(x)) } finally { setBusy(false) } }}>
-          <strong>Agent alerts only</strong><span>The lightest setup: a ring in the menu bar and alerts when an agent is done or needs you, on this computer and your phone. Turn more on any time.</span>
-        </button>
-        <button class="ob-card" disabled={busy} onClick={async () => { setBusy(true); setErr(''); try { await invoke('setup_local'); done() } catch (x) { setErr(String(x)) } finally { setBusy(false) } }}>
-          <strong>{busy ? 'Setting up…' : 'Just this computer'}</strong><span>No server: your AI usage, agent status, system monitor and storage on this computer only. Nothing leaves it. You can connect to a server later.</span>
-        </button>
+      <div class="ob-hero"><Logo size={56} /><h1>Welcome to DeviceTally</h1><p class="quiet">Know when your agents are done or need you, on every computer, and what they cost.</p></div>
+      <div class="ob-sub">On this computer only</div>
+      <div class="ob-grid">
+        {choice('bell', 'Agent alerts only', 'A mark in the menu bar and alerts when an agent is done or needs you. Turn more on any time.', local(true), 'Lightest')}
+        {choice('laptop', busy ? 'Setting up…' : 'Just this computer', 'Usage, agents, system and storage, with no server. Nothing leaves this computer.', local(false), 'No server')}
       </div>
-      {err && <p class="err" role="alert">{err}</p>}
-      <div class="group" style={{ marginTop: 16 }}><DockToggle /></div>
+      <div class="ob-sub">With a server, for several computers</div>
+      <div class="ob-grid three">
+        {choice('cloud', 'Set up DeviceTally', 'First time: creates your private server in a free Cloudflare account.', () => setPath('setup'))}
+        {choice('key', 'Join with a code', 'It is set up on another computer and you have a code from it.', () => setPath('join'))}
+        {choice('person', 'Sign in as admin', 'You have a server and want to manage it from here.', () => setPath('signin'))}
+      </div>
+      {err && <div class="notice bad" role="alert"><span>{err}</span></div>}
+      <div class="card ob-dock"><div class="rows"><DockToggle /></div></div>
     </div>
   )
+}
+
+const CHOICE_ICON = {
+  bell: <><path d="M5.5 13.5V9a4.5 4.5 0 0 1 9 0v4.5l1.3 1.5H4.2z" /><path d="M8.5 17.2a1.7 1.7 0 0 0 3 0" /></>,
+  laptop: <><rect x="4" y="4.5" width="12" height="8.5" rx="1.5" /><path d="M2 15.5h16" /></>,
+  cloud: <path d="M6 15.5h8.5a3.5 3.5 0 0 0 .4-7A5 5 0 0 0 5.3 9.6 3 3 0 0 0 6 15.5z" />,
+  key: <><circle cx="7" cy="12.5" r="3.2" /><path d="M9.3 10.2L16 3.5M13.5 6l2 2M11.6 7.9l1.5 1.5" /></>,
+  person: <><circle cx="10" cy="7" r="3" /><path d="M4.5 16.5a5.5 5.5 0 0 1 11 0" /></>,
 }

@@ -6,6 +6,8 @@ import { getVersion } from '@tauri-apps/api/app'
 import { relaunch } from '@tauri-apps/plugin-process'
 import { check, type Update } from '@tauri-apps/plugin-updater'
 import { useEffect, useState } from 'preact/hooks'
+import { Card, Chip, StateMark } from './ui'
+import { PaceBar } from './charts'
 
 const DAY = 24 * 3600_000
 
@@ -36,6 +38,33 @@ export async function findUpdate(force = false): Promise<Update | null> {
   return u
 }
 
+// Progress pieces for the flows that take a while: the update here, the server forms in Settings
+// and the setup in onboarding (this module is the one all three already share).
+
+/** The steps of a flow in a row: finished ones checked, the current one filled, the rest waiting. */
+export function Steps({ steps, at }: { steps: string[]; at: number }) {
+  return (
+    <ol class="steps" aria-label={`Step ${Math.min(at + 1, steps.length)} of ${steps.length}`}>
+      {steps.map((s, i) => (
+        <li key={s} class={i < at ? 'done' : i === at ? 'now' : ''} aria-current={i === at ? 'step' : undefined}>
+          <span class="steps-n num" aria-hidden="true">{i < at ? <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6.5l2.8 2.8L10 3.4" /></svg> : i + 1}</span>
+          <span>{s}</span>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+/** A live log as a checklist: finished lines checked, the newest one in progress. */
+export function Checklist({ log }: { log: string[] }) {
+  return (
+    <ul class="checklist" aria-live="polite">
+      {log.map((l, i) => <li key={i} class={i < log.length - 1 ? '' : 'now'}><StateMark state={i < log.length - 1 ? 'done' : 'working'} size={12} />{l}</li>)}
+      {!log.length && <li class="now"><StateMark state="working" size={12} />Starting…</li>}
+    </ul>
+  )
+}
+
 export function AppGroup() {
   const [version, setVersion] = useState('')
   const [state, setState] = useState<'idle' | 'checking' | 'none' | 'available' | 'updating' | 'error'>('idle')
@@ -60,45 +89,37 @@ export function AppGroup() {
     try { await runUpdate(update, setStep) } catch (x) { setErr(String(x)); setState('error') }
   }
   const mb = (b: number) => (b / 1e6).toFixed(1)
+  const at = !step || step.phase === 'downloading' ? 0 : step.phase === 'installing' ? 1 : 2
   const stepText = !step ? 'Starting…'
     : step.phase === 'installing' ? 'Installing…'
     : step.phase === 'restarting' ? 'Restarting…'
-    : step.total ? `Downloading… ${mb(step.got)} of ${mb(step.total)} MB (${Math.round((step.got / step.total) * 100)}%)`
-    : step.got ? `Downloading… ${mb(step.got)} MB` : 'Downloading…'
+    : step.total ? `${mb(step.got)} of ${mb(step.total)} MB · ${Math.round((step.got / step.total) * 100)}%`
+    : step.got ? `${mb(step.got)} MB so far` : 'Downloading…'
+  const take = state === 'checking' ? 'Checking GitHub for a new version…'
+    : state === 'none' ? `DeviceTally ${version} is the latest`
+    : state === 'updating' && update ? `Updating to ${update.version}`
+    : state === 'available' && update ? `Version ${update.version} is ready`
+    : `DeviceTally ${version}`
 
   return (
-    <section class="section"><h2>App</h2>
-      <div class="group">
-        <div class="field"><span>DeviceTally {version}</span>
-          {state === 'available' || state === 'updating' ? null
-            : <button class="btn" disabled={state === 'checking'} onClick={doCheck}>{state === 'checking' ? 'Checking…' : 'Check for updates'}</button>}
+    <Card span={6} label="App" take={take}
+      right={state === 'available' ? <button class="btn primary" onClick={install}>Update and restart</button>
+        : state === 'updating' ? undefined
+        : state === 'none' ? <span class="btn-row"><Chip color="var(--c-done)"><i class="dot" style={{ background: 'var(--c-done)' }} />Up to date</Chip><button class="btn" onClick={doCheck}>Check again</button></span>
+        : <button class="btn" disabled={state === 'checking'} onClick={doCheck}>{state === 'checking' ? <span class="num">Checking… {secs} s</span> : 'Check for updates'}</button>}>
+      {state === 'checking' && secs >= 8 && <span class="quiet" role="status">Still checking: the connection may be slow. It gives up after 30 s.</span>}
+      {state === 'available' && update?.body && <p class="notes" tabIndex={0}>{update.body.replace(/```[\s\S]*?```/g, '').slice(0, 600)}</p>}
+      {state === 'updating' && (
+        <div class="upd" role="status" aria-live="polite">
+          <Steps steps={['Download', 'Install', 'Restart']} at={at} />
+          <PaceBar used={at > 0 ? 1 : step?.total ? step.got / step.total : 0} color="var(--c-work)" />
+          <div class="upd-foot"><b class="num">{stepText}</b><span class="quiet">Keep DeviceTally open; it restarts by itself.</span></div>
         </div>
-        {state === 'checking' && (
-          <div class="field" role="status" aria-live="polite"><span class="checking"><span class="spinner" aria-hidden="true" />
-            {secs < 8 ? `Checking GitHub for a new version… ${secs} s` : `Still checking (${secs} s): the connection may be slow. It gives up after 30 s.`}</span></div>
-        )}
-        {state === 'none' && <div class="field"><span class="val">✓ You have the latest version.</span></div>}
-        {(state === 'available' || state === 'updating') && update && (
-          <>
-            <div class="field"><span><b>Version {update.version} is available</b></span>
-              {state === 'available' && <button class="btn primary" onClick={install}>Update and restart</button>}
-            </div>
-            {state === 'updating' && (
-              <div class="field col" role="status" aria-live="polite">
-                <span>{stepText}</span>
-                <div class="track update-track"><div class={!step?.total && step?.phase === 'downloading' ? 'indeterminate' : ''} style={{ width: step?.phase === 'downloading' ? (step.total ? `${(step.got / step.total) * 100}%` : '35%') : '100%' }} /></div>
-                <span class="hint" style={{ margin: 0 }}>Keep DeviceTally open; it restarts by itself when the update is installed.</span>
-              </div>
-            )}
-            {update.body && state !== 'updating' && <p class="hint" style={{ whiteSpace: 'pre-wrap', maxHeight: 120, overflow: 'auto', margin: '0 0 8px' }} tabIndex={0}>{update.body.replace(/```[\s\S]*?```/g, '').slice(0, 600)}</p>}
-          </>
-        )}
-        <AutoUpdateToggle />
-        <DockToggle />
-      </div>
-      {err && <p class="err" role="alert">{update ? "The update didn't work" : "Couldn't check for updates"}: {/timed out|timeout/i.test(err) ? 'GitHub didn\'t answer within 30 seconds. Check the internet connection and try again.' : updateErrorText(err)} <CopyLog /> <span class="hint">and send it to your DeviceTally admin.</span></p>}
-      {!err && lastFailed && lastFailed !== version && state !== 'updating' && <p class="hint">The last update (to {lastFailed}) didn't work. <CopyLog /></p>}
-    </section>
+      )}
+      <div class="rows"><AutoUpdateToggle /><DockToggle /></div>
+      {err && <div class="notice bad" role="alert"><span><b>{update ? "The update didn't work." : "Couldn't check for updates."}</b> {/timed out|timeout/i.test(err) ? 'GitHub didn\'t answer within 30 seconds. Check the internet connection and try again.' : updateErrorText(err)}</span><CopyLog /></div>}
+      {!err && lastFailed && lastFailed !== version && state !== 'updating' && <div class="notice"><span>The last update, to {lastFailed}, didn't work.</span><CopyLog /></div>}
+    </Card>
   )
 }
 
@@ -110,7 +131,7 @@ function AutoUpdateToggle() {
     invoke<boolean>('get_auto_update').then(setOn, () => {})
   }, [])
   return (
-    <div class="field"><label for="dt-auto">Update automatically<div class="hint" style={{ margin: 0 }}>Installs new versions when DeviceTally isn't in use, then tells you. Off: it asks first.</div></label>
+    <div class="field"><label for="dt-auto" title="Installs new versions when DeviceTally isn't in use, then tells you. Off: it asks first.">Update automatically<span class="quiet">When DeviceTally isn't in use; off, it asks first</span></label>
       <input id="dt-auto" type="checkbox" checked={on} onChange={(e) => { const v = e.currentTarget.checked; setOn(v); invoke('set_auto_update', { on: v }) }} /></div>
   )
 }
@@ -121,7 +142,7 @@ export function DockToggle() {
   useEffect(() => { invoke<boolean>('get_dock').then(setShow, () => {}) }, [])
   if (show === null || !navigator.userAgent.includes('Mac')) return null
   return (
-    <div class="field"><label for="dt-dock">Hide from the Dock<div class="hint" style={{ margin: 0 }}>Open DeviceTally from its menu-bar item.</div></label>
+    <div class="field"><label for="dt-dock">Hide from the Dock<span class="quiet">Open DeviceTally from its menu-bar item</span></label>
       <input id="dt-dock" type="checkbox" checked={!show} onChange={(e) => { const s = !e.currentTarget.checked; setShow(s); invoke('set_dock', { show: s }) }} /></div>
   )
 }
@@ -180,7 +201,7 @@ export const updateErrorText = (msg: string) =>
 /** Copies the last update attempt's log, to send to the admin. */
 export function CopyLog() {
   const [done, setDone] = useState(false)
-  return <button class="link-btn" onClick={() => navigator.clipboard.writeText(ls.get('dt-update-log') ?? 'No update log.').then(() => { setDone(true); setTimeout(() => setDone(false), 2000) })}>{done ? '✓ Copied' : 'Copy details'}</button>
+  return <button class="link-btn" onClick={() => navigator.clipboard.writeText(ls.get('dt-update-log') ?? 'No update log.').then(() => { setDone(true); setTimeout(() => setDone(false), 2000) })}>{done ? 'Copied' : 'Copy details'}</button>
 }
 
 
