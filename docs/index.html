@@ -3,37 +3,96 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DeviceTally: Claude Code usage tracker, agent status and system monitor for Mac, Windows and Linux</title>
-<meta name="description" content="Free, open-source Claude Code usage and cost tracker for all your Mac, Windows and Linux computers: a menu-bar and tray app plus a terminal (CLI). Codex, OpenCode and Kimi usage, AI agent status alerts, system monitor, storage cleanup. Self-hosted.">
-<meta name="keywords" content="Claude Code usage tracker, Claude Code plan limits, Claude Code Telegram notifications, Claude Code ntfy, approve Claude Code from phone, Claude Code cost, Claude Code token usage, ccusage alternative, Codex usage, OpenCode, AI agent status, Claude Code notifications, menu bar app, tray app, CLI, macOS system monitor, Windows, Linux, disk space cleaner, developer cache cleanup, self-hosted, Cloudflare Workers">
-<link rel="canonical" href="https://bipul0525.github.io/devicetally/">
+<title>DeviceTally: Claude Code usage tracker, agent status and plan limits for Mac, Windows and Linux</title>
+<meta name="description" content="Free, open-source Claude Code usage tracker for all your computers: tokens, cost and 5-hour and weekly limits, a notification when your agent is done (with whether tests passed), stuck-agent alerts and quality signals. Menu-bar, tray and CLI for macOS, Windows and Linux. Self-hosted.">
+<meta name="keywords" content="Claude Code usage monitor, Claude Code 5-hour limit, Claude Code weekly limit, Claude Code notification when done, is Claude Code getting worse, Claude Code permission prompts, Claude Code stuck, monitor multiple Claude Code agents, Claude Code usage tracker, Claude Code plan limits, Claude Code Telegram notifications, Claude Code ntfy, approve Claude Code from phone, Claude Code cost, Claude Code token usage, ccusage alternative, Codex usage, OpenCode, AI agent status, Claude Code notifications, menu bar app, tray app, CLI, macOS system monitor, Windows, Linux, disk space cleaner, developer cache cleanup, self-hosted, Cloudflare Workers">
+<link rel="canonical" href="https://bipul0525.github.io/DeviceTally/">
 <meta property="og:type" content="website">
 <meta property="og:title" content="DeviceTally: Claude Code usage and agent status on every computer">
-<meta property="og:description" content="Track Claude Code, Codex and OpenCode tokens and cost on all your Mac, Windows and Linux computers, know when your agent is done, and watch your system: menu bar, tray and terminal. Free and self-hosted.">
-<meta property="og:url" content="https://bipul0525.github.io/devicetally/">
-<meta property="og:image" content="https://bipul0525.github.io/devicetally/assets/social-preview.png">
+<meta property="og:description" content="Track Claude Code tokens, cost and plan limits on all your Mac, Windows and Linux computers, and know when your agent is done, stuck or needs you. Menu bar, tray and terminal. Free and self-hosted.">
+<meta property="og:url" content="https://bipul0525.github.io/DeviceTally/">
+<meta property="og:image" content="https://bipul0525.github.io/DeviceTally/assets/social-preview.png">
+<meta property="og:site_name" content="DeviceTally">
+<meta property="og:image:alt" content="DeviceTally: Claude Code usage and agent status in the menu bar">
 <meta property="og:image:width" content="1280"><meta property="og:image:height" content="640">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="DeviceTally: Claude Code usage and agent status on every computer">
-<meta name="twitter:description" content="Track Claude Code, Codex and OpenCode tokens and cost on all your Mac, Windows and Linux computers, know when your agent is done, and watch your system: menu bar, tray and terminal. Free and self-hosted.">
-<meta name="twitter:image" content="https://bipul0525.github.io/devicetally/assets/social-preview.png">
+<meta name="twitter:description" content="Track Claude Code tokens, cost and plan limits on all your Mac, Windows and Linux computers, and know when your agent is done, stuck or needs you. Menu bar, tray and terminal. Free and self-hosted.">
+<meta name="twitter:image" content="https://bipul0525.github.io/DeviceTally/assets/social-preview.png">
 <link rel="icon" href="assets/icon.png">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "name": "DeviceTally",
-  "description": "One self-hosted menu-bar app for all your computers: AI coding usage (Claude Code, Codex, OpenCode, Kimi), agent status alerts, a customizable system monitor, storage cleanup and device health.",
+  "description": "Self-hosted Claude Code usage tracker and menu-bar app for all your computers: tokens and cost (Claude Code, Codex, OpenCode, Kimi), plan limits with a forecast, agent status with proof of done, stuck-agent alerts, quality signals, a system monitor and storage cleanup.",
+  "featureList": ["Claude Code token usage and cost across computers", "5-hour and weekly plan limits with a forecast", "Notification when an AI coding agent is done or needs you", "Proof of done: tests after the last edit", "Stuck-agent and same-file alerts", "Quality signals over time", "Allow safe permission prompts in one click", "Alerts to Telegram, ntfy, Slack, Discord and webhooks", "CPU, memory, network, disk and battery in the menu bar", "Storage cleanup for AI models and developer caches"],
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "macOS, Windows, Linux",
   "softwareVersion": "2.2.0",
   "license": "https://opensource.org/licenses/MIT",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
-  "url": "https://bipul0525.github.io/devicetally/",
+  "url": "https://bipul0525.github.io/DeviceTally/",
   "downloadUrl": "https://github.com/bipul0525/devicetally/releases/latest",
   "codeRepository": "https://github.com/bipul0525/devicetally",
-  "image": "https://bipul0525.github.io/devicetally/assets/social-preview.png",
-  "screenshot": "https://bipul0525.github.io/devicetally/assets/overview-dark.png"
+  "image": "https://bipul0525.github.io/DeviceTally/assets/social-preview.png",
+  "screenshot": "https://bipul0525.github.io/DeviceTally/assets/overview-dark.png"
+}
+</script>
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@type": "FAQPage",
+ "mainEntity": [
+  {
+   "@type": "Question",
+   "name": "How do I see my Claude Code usage and cost?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "Install DeviceTally. It reads Claude Code's own transcripts on each computer, so your existing history shows up: tokens per day, model, project and computer, and the API-equivalent cost per model. In a terminal, run devicetally usage."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "How do I get a notification when Claude Code is done?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "DeviceTally's menu-bar or tray icon turns while Claude Code works, shows ! when it needs you and a check when it is done, with a notification naming the prompt, how long it took and whether the tests passed. Alerts can also go to Telegram, ntfy, Slack, Discord or a webhook."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "How do I check my Claude Code 5-hour and weekly limits?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "DeviceTally shows both limits from Claude Code's statusline, with when each resets and when you will run out at your current pace. It works with Claude Pro and Max plans."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "Is Claude Code getting worse?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "DeviceTally's Quality screen and devicetally drift show six signals per day from your own sessions (tool errors, reads per edit, interrupts, tool calls per prompt, output per reply, compactions), with Claude Code version changes marked. They are signals, not proof, and stay on your computer."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "Is DeviceTally a ccusage alternative?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "It counts cost the same way as ccusage and adds every computer in one view, a menu-bar and tray app, agent status alerts and a system monitor."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "Is DeviceTally free?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "Yes. It is MIT-licensed and runs on Cloudflare's free plan or your own server with Docker."
+   }
+  }
+ ]
 }
 </script>
 <style>
@@ -68,7 +127,7 @@
 <body>
 <main>
   <header>
-    <img class="logo" src="assets/icon.png" alt="DeviceTally logo" width="72" height="72">
+    <img class="logo" src="assets/icon.png" alt="DeviceTally logo: Tally the sheep" width="72" height="72">
     <h1>Claude Code usage, cost and agent status on every computer</h1>
     <p class="lead"><b>DeviceTally</b> brings <b>AI coding usage</b> (Claude Code, Codex, OpenCode, Kimi), <b>agent status</b>, a <b>system monitor</b> and <b>storage cleanup</b> to every Mac, Windows and Linux computer you use (x64 and ARM64): a small menu-bar or tray app, plus the same in your terminal. Free, open source, and self-hosted on your own Cloudflare account or server.</p>
     <div class="cta">
@@ -93,7 +152,11 @@
     <div class="card"><h3>Storage</h3><p>How much can be freed safely, with one button; free space over 30 days and what grew this week; what Ollama models, Hugging Face, Xcode, npm and other caches use.</p></div>
     <div class="card"><h3>In your terminal</h3><p><code>devicetally</code> shows today at a glance; <code>usage</code>, <code>agents --watch</code>, <code>storage</code> and <code>clean</code> with charts, and <code>--json</code> for scripts. One-line install, no app or server needed.</p></div>
     <div class="card"><h3>Alerts on your phone</h3><p>Telegram, ntfy, Slack, Discord or any webhook when an agent is done, needs you or nears your plan limit; per project, with quiet hours, only while you're away. Approve permission prompts from your phone (opt-in).</p></div>
-    <div class="card"><h3>Plan limits and your week</h3><p>5-hour and weekly limit rings with a "hits 100% at" forecast; today as a timeline per project; agents' hours vs the time they waited for you.</p></div>
+    <div class="card"><h3>Plan limits with a forecast</h3><p>Your 5-hour and weekly Claude limits with an even-pace marker and "at this pace it runs out Thursday about 16:00". Today as a timeline per project; agents' hours vs the time they waited for you.</p></div>
+    <div class="card"><h3>Proof of done</h3><p>Every "done" says whether the tests passed after the last edit, and what isn't committed. While you were away: one card with what every agent finished or needs.</p></div>
+    <div class="card"><h3>Stuck agents</h3><p>An alert when an agent keeps failing the same command, reads a file in a loop or goes silent, or when two agents edit the same file. Jump to its terminal in one click.</p></div>
+    <div class="card"><h3>Is Claude Code getting worse?</h3><p>Quality: six signals a day from your own sessions, with Claude Code version changes marked. Signals, not proof; on your computer only.</p></div>
+    <div class="card"><h3>Fewer permission prompts</h3><p>See which prompts keep interrupting you and always allow the safe ones in one click. Risky commands are never offered.</p></div>
     <div class="card"><h3>Light, or lighter</h3><p>"Agent alerts only" runs at about 0% CPU with an 18 MB footprint. Turn on only the modules you want.</p></div>
     <div class="card"><h3>Tracking you can trust</h3><p>A signed audit log of every change, admin approval before tracking is paused or removed, and an alert when a computer goes silent.</p></div>
     <div class="card"><h3>Private by design</h3><p>Your own Cloudflare Worker and D1 database on the free plan. Filtered and redacted on your computer before upload. Prompt text only if you turn it on.</p></div>
@@ -106,7 +169,8 @@
     <figure><img src="assets/alerts-dark.png" alt="Alerts per project and event, with Telegram, ntfy, Slack, Discord and webhooks" loading="lazy"><figcaption>Alerts your way, on your phone too</figcaption></figure>
     <figure><img src="assets/context-dark.png" alt="Context: what agents load before you type, memory files, skills, MCP servers" loading="lazy"><figcaption>What your agents load</figcaption></figure>
     <figure><img src="assets/week-dark.png" alt="Your week: agents' hours vs waiting for you" loading="lazy"><figcaption>Your week with agents</figcaption></figure>
-    <figure><img src="assets/overview-dark.png" alt="Usage: Claude Code tokens, heatmap of when you code, models and plan limits" loading="lazy"><figcaption>Usage, heatmap and plan limits</figcaption></figure>
+    <figure><img src="assets/overview-dark.png" alt="Usage: Claude Code tokens per day, when you code, models and plan limits with pace" width="1800" height="1153" loading="lazy"><figcaption>Usage and plan limits</figcaption></figure>
+    <figure><img src="assets/quality-dark.png" alt="Quality: Claude Code signals from your own sessions with version changes marked" width="1800" height="1153" loading="lazy"><figcaption>Quality over time</figcaption></figure>
     <figure><img src="assets/menubar-settings-dark.png" alt="Menu bar settings: items, size and typeface" loading="lazy"><figcaption>Design your menu bar</figcaption></figure>
     <figure><img src="assets/devices-dark.png" alt="Device health: online status, lock, disk forecast" loading="lazy"><figcaption>Device health</figcaption></figure>
     <figure><img src="assets/storage-dark.png" alt="Storage: AI model and developer cache sizes" loading="lazy"><figcaption>Storage</figcaption></figure>
@@ -120,6 +184,8 @@
     <tr><td>Several computers in one view</td><td>✅</td><td>—</td><td>—</td><td>—</td></tr>
     <tr><td>Menu bar app</td><td>✅</td><td>—</td><td>—</td><td>✅</td></tr>
     <tr><td>Agent status alerts</td><td>✅</td><td>—</td><td>—</td><td>—</td></tr>
+    <tr><td>Proof of done, stuck-agent alerts</td><td>✅</td><td>—</td><td>—</td><td>—</td></tr>
+    <tr><td>Plan limits with a forecast</td><td>✅</td><td>✅ (blocks)</td><td>—</td><td>—</td></tr>
     <tr><td>System stats in the menu bar</td><td>✅</td><td>—</td><td>—</td><td>✅</td></tr>
   </table>
 
