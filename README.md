@@ -42,7 +42,7 @@ It runs on your own free Cloudflare Worker, or on any server with Docker, so you
 
 ## Every menu-bar item opens its own panel
 
-<p align="center"><img src="docs/assets/panels.png" alt="Four DeviceTally panels: Agents with live prompts and history, Network with connectivity and public IP, CPU with top processes, Battery with health and cycles" width="100%"></p>
+<p align="center"><img src="docs/assets/panels.png" alt="DeviceTally menu-bar panels: Agents with what each one is doing, everything at once with plan limits, Network with connection checks, CPU with top processes, Battery with health" width="100%"></p>
 
 Network, CPU, memory, disk, battery, clock and your coding agents each get **their own menu-bar item**, and each opens **its own panel**, like [Stats](https://github.com/exelban/stats), next to your AI usage, agent status and storage. Prefer one item? Turn on **Combine into one item**.
 
@@ -62,8 +62,16 @@ The working animation is played by macOS itself, so it costs DeviceTally no CPU.
 </tr><tr>
 <td><img src="docs/assets/context-dark.png" alt="Context: how many tokens load into every session, memory files by size, skills, subagents, MCP servers and hooks"></td>
 <td><img src="docs/assets/alerts-dark.png" alt="Alerts: quiet hours on a 24-hour bar, where each alert goes per project, timing, sounds, and phone channels"></td>
+</tr><tr>
+<td><img src="docs/assets/quality-dark.png" alt="Quality: six small trend charts of signals from your own sessions, with the week's biggest change as the headline"></td>
+<td><img src="docs/assets/overview-dark.png" alt="Usage: tokens per day as a smooth trend with a day strip, when you code as an hour grid, models and plan limits with pace"></td>
 </tr></table>
 
+- **While you were away:** one card when you come back, with every agent that finished or needs you, what it changed, whether its tests passed, and its last sentence.
+- **Proof of done:** each finished task says whether its tests ran after the last edit and passed, ran before later edits, or failed, and what is not committed yet. On the card, in the alert and in the recap.
+- **Stuck and shared files:** a card says when an agent looks stuck (the same command failing again and again, a file read in a loop, no sign of life) or when two agents edit the same file. Click to jump to the agent's terminal or editor.
+- **Quality:** six signals per day from your own sessions (tool errors, reads per edit, interrupts, tool calls per prompt, output per reply, compactions), with Claude Code version changes marked. Signals, not proof; on this computer only. Also `devicetally drift`.
+- **Interruptions:** which permission prompts keep coming, with one click to always allow the safe ones. Also `devicetally permissions`.
 - **Agents:** a card for each running agent: the tool it is using right now and on what, its mix of tools, files changed, how full its context window is, subagents and skills used. Below, today as lanes, one per project: working, waiting for you, done.
 - **Context:** what your agents load before you type: CLAUDE.md and rules by size, skills, subagents, commands, MCP servers and hooks, per project, with an estimate of the tokens added to every session. Read and shown on this computer only.
 - **Your week:** agents' hours against the time they waited for you, per day and per project.
