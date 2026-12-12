@@ -8,13 +8,14 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { listen } from '@tauri-apps/api/event'
 import { OpenLink, Onboarding, SignIn, TOKEN_URL } from './onboarding'
 import { Mark, modelName } from './brands'
-import { AppGroup } from './updates'
+import { AppGroup, Checklist } from './updates'
 import { StorageTab, gbText } from './storage'
 import { AgentsTab, WeekTab, type Live } from './agents'
 import { AlertsTab } from './alerts'
 import { AboutMe, AuditLog, Requests, TrustSettings } from './trust'
-import { Card, Chip as StatusChip, Heat, Logo, Meter, ramp, Ring as LimitRing, Share, Stat, Strip } from './ui'
-import { DayGrid, DayStrip, RankRows, Trend } from './charts'
+import { Card, Chip as StatusChip, Heat, Logo, Meter, ramp, Ring as LimitRing, Share, short, Stat, StateMark, Strip } from './ui'
+import { DayGrid, DayStrip, PaceBar, RankRows, Trend } from './charts'
+import './screens.css'
 import { ContextTab } from './context'
 import { SystemTab } from './system'
 
@@ -70,33 +71,42 @@ function useLoad<T>(path: string | null, deps: unknown[] = []) {
   return { ...s, reload: () => setN((x) => x + 1) }
 }
 
-/** A plain explanation of an error code from the app or the server: what happened, what to do. */
+/** A plain explanation of an error code from the app or the server: what happened, then what to do. */
 export function explain(error: string): { title: string; detail: string; link?: [string, string] } {
-  if (error === 'offline') return { title: 'Can’t reach your server', detail: 'Check the internet connection. Usage keeps being recorded on each computer and uploads when the server is reachable.' }
+  if (error === 'offline') return { title: 'Can’t reach your server', detail: 'Check the internet connection. Usage keeps being recorded on each computer and uploads when the server is back.' }
   if (error === 'db_limit') {
     const reset = new Date(); reset.setUTCHours(24, 0, 0, 0)
+    const hours = Math.max(1, Math.round((reset.getTime() - Date.now()) / 3600_000))
     return {
       title: 'Your server reached today’s free limit',
-      detail: `Cloudflare’s free plan pauses the database until midnight UTC: ${reset.getDate() !== new Date().getDate() ? 'tomorrow ' : 'today '}at ${reset.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}, in about ${Math.max(1, Math.round((reset.getTime() - Date.now()) / 3600_000))} hour${Math.round((reset.getTime() - Date.now()) / 3600_000) === 1 ? '' : 's'}. Nothing is lost: each computer keeps its usage and uploads it then.`,
+      detail: `Cloudflare’s free plan pauses the database until ${reset.getDate() !== new Date().getDate() ? 'tomorrow ' : 'today '}at ${reset.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}, in about ${hours} hour${hours === 1 ? '' : 's'}. Nothing is lost: each computer uploads its usage then.`,
       link: ['Raise the limit (Workers Paid, $5/month)', 'https://dash.cloudflare.com/?to=/:account/workers/plans'],
     }
   }
-  if (error === 'server_404') return { title: 'Your server needs an update', detail: 'This screen needs a newer server. See Settings → Server.' }
-  if (/^server_5\d\d$|^server_error$/.test(error)) return { title: 'Your server had a problem', detail: 'It’s usually temporary. Try again in a minute; if it keeps happening, update the server (Settings → Server).' }
+  if (error === 'server_404') return { title: 'Your server needs an update', detail: 'This screen needs a newer server. Update it in Settings, under Server.' }
+  if (/^server_5\d\d$|^server_error$/.test(error)) return { title: 'Your server had a problem', detail: 'It’s usually temporary. Try again in a minute; if it keeps happening, update the server in Settings.' }
   return { title: 'Could not load this', detail: error }
 }
 
 /** Shown above this computer's own count when the server couldn't answer. */
 export function FallbackNote({ error }: { error: string }) {
   const e = explain(error)
-  return <div class="note fallback-note" role="status" title={e.detail}><span class="note-ic warn" aria-hidden="true" /><span><b>{e.title}.</b> Showing this computer's own count (no cost estimate) until it's back.</span></div>
+  return <div class="notice fallback-note" role="status" title={e.detail}><i class="dot" style={{ background: 'var(--c-wait)' }} /><span><b>{e.title}.</b> Showing this computer's own count, without a cost estimate, until it's back.</span></div>
 }
 
+const ERR_ICON: Record<string, ComponentChildren> = {
+  offline: <><path d="M2.8 8.4a10.2 10.2 0 0 1 14.4 0M5.6 11.3a6.2 6.2 0 0 1 8.8 0" /><circle cx="10" cy="14.6" r="1" fill="currentColor" stroke="none" /><path d="M4 3.5l12 13" /></>,
+  db_limit: <><circle cx="10" cy="10" r="7" /><path d="M10 6v4.2l2.7 1.6" /></>,
+  other: <><path d="M10 5.2v6" /><circle cx="10" cy="14.4" r="1" fill="currentColor" stroke="none" /></>,
+}
+
+/** What went wrong in one sentence, the next step, and a way to try again. */
 export function ErrorState({ error, retry }: { error: string; retry: () => void }) {
   const e = explain(error)
+  const kind = error === 'db_limit' || error === 'offline' ? error : 'other'
   return (
     <div class="state err-state" role="alert">
-      <span class={`err-ic ${error === 'db_limit' ? 'wait' : ''}`} aria-hidden="true">{error === 'db_limit' ? '⏳' : error === 'offline' ? '⚡︎' : '!'}</span>
+      <span class={`err-ic${kind === 'other' ? '' : ' wait'}`} aria-hidden="true"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">{ERR_ICON[kind]}</svg></span>
       <strong>{e.title}</strong>
       <span>{e.detail}</span>
       <span class="err-actions">
@@ -107,15 +117,28 @@ export function ErrorState({ error, retry }: { error: string; retry: () => void 
   )
 }
 
-function Load<T>({ q, children }: { q: ReturnType<typeof useLoad<T>>; children: (d: T) => ComponentChildren }) {
-  if (q.error) {
-    return (
-      <ErrorState error={q.error} retry={q.reload} />
-    )
-  }
-  if (!q.data) return <div aria-label="Loading" class="section"><div class="skel" style={{ height: 30, width: '50%' }} /><div class="skel" style={{ height: 12, width: '70%' }} /></div>
+/** A still placeholder in the shape of what is loading: a card with its headline and a graphic,
+ *  then two cards of rows (`stack`: one). Inside a card only the lines show (screens.css). */
+function Skeleton({ shape }: { shape?: 'page' | 'stack' }) {
+  const rows = <><i class="sk-line" /><i class="sk-line big" /><i class="sk-row" /><i class="sk-row" /><i class="sk-row" /></>
+  return (
+    <div class="sk" aria-label="Loading" aria-busy="true">
+      <div class="sk-card wide"><i class="sk-line" /><i class="sk-line big" /><i class="sk-block" /><i class="sk-row in-card" /><i class="sk-row in-card" /><i class="sk-row in-card" /></div>
+      {shape === 'stack' ? <div class="sk-card wide">{rows}</div> : <><div class="sk-card">{rows}</div><div class="sk-card">{rows}</div></>}
+    </div>
+  )
+}
+
+function Load<T>({ q, children, shape }: { q: ReturnType<typeof useLoad<T>>; children: (d: T) => ComponentChildren; shape?: 'page' | 'stack' }) {
+  if (q.error) return <ErrorState error={q.error} retry={q.reload} />
+  if (!q.data) return <Skeleton shape={shape} />
   return <>{children(q.data)}</>
 }
+
+/** The way back from a detail page, first in its page head. */
+const Back = ({ to, onClick }: { to: string; onClick: () => void }) => (
+  <button class="btn back" onClick={onClick}><svg width="7" height="11" viewBox="0 0 7 11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 1L1.5 5.5l4 4.5" /></svg>{to}</button>
+)
 
 function Bars({ items, max }: { items: { key: string; label: ComponentChildren; value: number; text: string }[]; max?: number }) {
   if (!items.length) return <p class="hint">Nothing in this range.</p>
@@ -430,15 +453,31 @@ function SessionsTab({ admin }: { admin: boolean }) {
   )
 }
 
+const turnTokens = (t: Detail['turns'][number]) => t.in_tok + t.out_tok + t.cache_write_tok + t.cache_read_tok
+
+/** One session: its numbers, tokens per reply as a trend, then each prompt (time only) with the
+ *  replies that followed it. Models, subagents and cost are the admin's. */
 function SessionDetail({ id, admin, back, project, devices }: { id: string; admin: boolean; back: () => void; project: (k: string) => string; devices: { id: string; name: string }[] }) {
   const q = useLoad<Detail>(`/sessions/${encodeURIComponent(id)}`)
+  // Long runs of replies under one prompt are folded until asked for.
+  const [all, setAll] = useState<Record<number, boolean>>({})
+  const head = q.data?.session
   return (
     <div class="page">
-      <div class="toolbar"><button class="btn" onClick={back}>‹ Sessions</button></div>
-      <Load q={q}>
+      <div class="page-head" data-tauri-drag-region>
+        <Back to="Sessions" onClick={back} />
+        <h1 class="clip">{head ? (admin && head.title ? head.title : project(head.project_key)) : 'Session'}</h1>
+        {head && <span class="head-meta">
+          <StatusChip>{project(head.project_key)}</StatusChip>
+          {devices.length > 1 && devices.some((x) => x.id === head.device_id) && <StatusChip><Chip i={devices.findIndex((x) => x.id === head.device_id)} />{devices.find((x) => x.id === head.device_id)!.name}</StatusChip>}
+        </span>}
+      </div>
+      <Load q={q} shape="stack">
         {(d) => {
           const s = d.session
-          const tok = d.turns.reduce((a, t) => a + t.in_tok + t.out_tok + t.cache_write_tok + t.cache_read_tok, 0)
+          const per = d.turns.map(turnTokens)
+          const tok = per.reduce((a, n) => a + n, 0)
+          const peak = Math.max(1, ...per)
           const cost = d.turns.reduce((a, t) => a + (t.cost ?? 0), 0)
           // Group replies under the prompt (time only) that preceded them.
           const steps: { at?: number; turns: Detail['turns'] }[] = []
@@ -448,28 +487,63 @@ function SessionDetail({ id, admin, back, project, devices }: { id: string; admi
             if (!steps.length) steps.push({ turns: [] })
             steps.at(-1)!.turns.push(t)
           }
+          const byModel = new Map<string, number>()
+          for (const t of d.turns) if (t.model) byModel.set(t.model, (byModel.get(t.model) ?? 0) + turnTokens(t))
+          const models = [...byModel].sort((a, b) => b[1] - a[1])
+          const prompts = steps.filter((st) => st.at).length
+          const plural = (n: number, one: string, many: string) => `${short(n)} ${n === 1 ? one : many}`
           return (
             <>
-              <h2 class="title">{admin && s.title ? s.title : project(s.project_key)}</h2>
-              <p class="hint" style={{ marginTop: 0 }}>{project(s.project_key)}{devices.length > 1 ? ` · ${devices.find((x) => x.id === s.device_id)?.name ?? ''}` : ''} · {when(s.started_at)}</p>
-              <div class="stats num">
-                <span><b>{fmt(tok)}</b> tokens</span>{admin && <span><b>{usd(cost)}</b></span>}
-                <span><b>{dur(s.active_seconds)}</b> active</span><span><b>{dur((s.ended_at - s.started_at) / 1000)}</b> total</span>
-              </div>
-              <ol class="timeline">
-                {steps.map((st, i) => {
-                  const g = st.turns
-                  const sum = g.reduce((a, t) => a + t.in_tok + t.out_tok + t.cache_write_tok + t.cache_read_tok, 0)
-                  const models = [...new Set(g.map((t) => t.model).filter(Boolean))].join(', ')
-                  return (
-                    <li key={i}>
-                      <span class="num">{st.at ? time(st.at) : time(g[0]?.ts ?? s.started_at)}</span>
-                      <span>{g.length} {g.length === 1 ? 'reply' : 'replies'}{admin ? `${g.some((t) => t.is_subagent) ? ' (incl. subagents)' : ''} · ${models}` : ''}</span>
-                      <span class="num val">{fmt(sum)}</span>
-                    </li>
-                  )
-                })}
-              </ol>
+              <Card label={`${when(s.started_at)} to ${time(s.ended_at)}`} take={`${plural(d.turns.length, 'reply', 'replies')} to ${plural(prompts, 'prompt', 'prompts')}`}>
+                <div class="sd-top">
+                  <div class="strip-stats">
+                    <Stat value={fmt(tok)} label="Tokens" />
+                    <Stat value={dur(s.active_seconds)} label="Active" />
+                    <Stat value={dur((s.ended_at - s.started_at) / 1000)} label="Start to end" />
+                    {admin && <Stat value={usd(cost)} label="At API prices" title="What this session would cost at API prices. Subscriptions are a flat fee." />}
+                  </div>
+                  {admin && models.length > 0 && <Share parts={[...models.slice(0, 4).map(([m, n], i) => ({ label: modelName(m), value: n, color: ramp(i) })), ...(models.length > 4 ? [{ label: 'Other', value: models.slice(4).reduce((a, x) => a + x[1], 0), color: 'var(--c-other)' }] : [])]} />}
+                </div>
+                {per.length > 1 && <div class="chart-foot">
+                  <Trend values={per} height={104} label="Tokens per reply over the session" format={(v, i) => `${time(d.turns[i].ts)} · ${short(v)} tokens`} />
+                  <div class="ends"><span>{time(d.turns[0].ts)}</span><span>Tokens per reply</span><span>{time(d.turns.at(-1)!.ts)}</span></div>
+                </div>}
+              </Card>
+              <Card label="Timeline" take={d.turns.length ? `The biggest reply used ${short(peak)} tokens` : 'No replies were recorded'}
+                right={<span class="legend"><span><i class="tl-node ring" />Prompt</span><span><i class="tl-node" style={{ background: 'var(--c-work)' }} />Reply</span>{admin && d.turns.some((t) => t.is_subagent) && <span><i class="tl-node" style={{ background: 'var(--c-alt)' }} />Subagent</span>}</span>}>
+                <div class="tl">
+                  {steps.map((st, i) => {
+                    const g = st.turns
+                    const shown = all[i] || g.length <= 8 ? g : g.slice(0, 6)
+                    const rest = g.slice(shown.length)
+                    return (
+                      <Fragment key={i}>
+                        <div class="tl-row prompt">
+                          <span class="tl-time num">{time(st.at ?? g[0]?.ts ?? s.started_at)}</span>
+                          <i class="tl-node ring" />
+                          <span class="fill-cell"><span class="clip"><b>{st.at ? 'Prompt' : 'Before the first prompt'}</b><span class="quiet">{plural(g.length, 'reply', 'replies')}</span></span><b class="num">{short(g.reduce((a, t) => a + turnTokens(t), 0))}</b></span>
+                        </div>
+                        {shown.map((t) => {
+                          const n = turnTokens(t)
+                          const sub = admin && !!t.is_subagent
+                          const color = sub ? 'var(--c-alt)' : 'var(--c-work)'
+                          return (
+                            <div class="tl-row" key={t.id} title={`In ${short(t.in_tok)} · out ${short(t.out_tok)} · cache written ${short(t.cache_write_tok)} · cache read ${short(t.cache_read_tok)}`}>
+                              <span class="tl-time num">{time(t.ts)}</span>
+                              <i class="tl-node" style={{ background: color }} />
+                              <span class="fill-cell"><i class="rank-fill" style={{ width: `${(n / peak) * 100}%`, background: color }} />
+                                <span class="clip">{admin && t.model ? <StatusChip title={t.model}>{modelName(t.model)}</StatusChip> : <span>Reply</span>}{sub && <StatusChip color="var(--c-alt)">Subagent</StatusChip>}</span>
+                                <b class="num">{short(n)}</b></span>
+                            </div>
+                          )
+                        })}
+                        {rest.length > 0 && <div class="tl-row"><span /><i class="tl-node" style={{ background: 'var(--c-other)' }} />
+                          <span><button class="link-btn" onClick={() => setAll({ ...all, [i]: true })}>{plural(rest.length, 'more reply', 'more replies')} · {short(rest.reduce((a, t) => a + turnTokens(t), 0))} tokens</button></span></div>}
+                      </Fragment>
+                    )
+                  })}
+                </div>
+              </Card>
             </>
           )
         }}
@@ -487,7 +561,14 @@ type DeviceEvent = { at: number; kind: string; text: string }
 /** Events worth the admin's attention (a lost internet connection isn't). */
 const notable = (e: DeviceEvent) => !e.text.includes('no internet connection')
 
-/** Under each computer in Devices: tracking health, disk, and the projects it's meant for. */
+const TONE: Record<string, string> = { ok: 'var(--c-done)', warn: 'var(--c-wait)', bad: 'var(--c-bad)' }
+/** A chip with its state as a dot: green fine, amber look at it, red a problem; none is neutral. */
+const Flag = ({ kind, children, title }: { kind?: string; children: ComponentChildren; title?: string }) => (
+  <StatusChip color={kind ? TONE[kind] : undefined} title={title}>{kind && <i class="dot" style={{ background: TONE[kind] }} />}{children}</StatusChip>
+)
+
+/** Under each computer in Devices: tracking health, what happened there, the projects it's meant
+ *  for, its version and its disk, each as a small section. */
 function DeviceDetails({ d, settings, saved }: { d: Device; settings: SettingRow[]; saved: () => void }) {
   const h = d.health
   const own = JSON.parse(settings.find((r) => r.scope === 'device' && r.scope_id === d.id)?.json ?? '{}') as { allowed_projects?: string[]; app_updates?: string; update_now?: number }
@@ -510,50 +591,71 @@ function DeviceDetails({ d, settings, saved }: { d: Device; settings: SettingRow
   }
   const badges: [string, string, string][] = [] // [kind, text, title]
   if (h) {
-    badges.push(h.locked ? ['ok', '🔒 Locked', 'Tracking is in Claude Code\'s system-wide settings'] : ['', 'Not locked', 'Settings → Lock this computer, on that computer'])
+    badges.push(h.locked ? ['ok', 'Locked', 'Tracking is in Claude Code\'s system-wide settings'] : ['', 'Not locked', 'Settings → Lock this computer, on that computer'])
     if (h.hooks === 'missing') badges.push(['bad', 'Tracking hooks missing', 'Claude Code isn\'t reporting to DeviceTally on this computer'])
     if (h.paused) badges.push(['warn', 'Tracking paused', 'Someone ran "devicetally pause"'])
     const lines = h.hosts_lines?.length ? `\n\nLines:\n${h.hosts_lines.join('\n')}${h.hosts_changed_at ? `\n\nHosts file last changed ${new Date(h.hosts_changed_at).toLocaleString()}` : ''}` : ''
-    if (h.server_blocked) badges.push(['bad', 'DeviceTally blocked in the hosts file', 'Someone added a line to this computer\'s hosts file (/etc/hosts) that sends the DeviceTally server\'s address nowhere. Usage still gets through, because DeviceTally routes around it. To remove it, delete the line with the server\'s address from /etc/hosts on that computer (needs its admin password).' + lines])
+    if (h.server_blocked) badges.push(['bad', 'Blocked in the hosts file', 'Someone added a line to this computer\'s hosts file (/etc/hosts) that sends the DeviceTally server\'s address nowhere. Usage still gets through, because DeviceTally routes around it. To remove it, delete the line with the server\'s address from /etc/hosts on that computer (needs its admin password).' + lines])
     else if (h.hosts_lines?.length) badges.push(['bad', 'Server redirected in the hosts file', 'This computer\'s hosts file sends the DeviceTally server\'s name to another address. DeviceTally tries the real address when that one fails.' + lines])
     if (h.dns_routed && !h.server_blocked) badges.push(['bad', 'DNS blocks DeviceTally', 'This computer\'s DNS (or a blocker such as NextDNS, AdGuard or Pi-hole, or the network\'s) gives the server a wrong address or none. Usage still gets through: DeviceTally asks 1.1.1.1 for the real address and checks the server\'s certificate.'])
     if (h.proxy) badges.push(['', 'Uses a proxy', h.proxy])
     if (recentRemoved.length) badges.push(['bad', `${recentRemoved.length} transcript${recentRemoved.length > 1 ? 's' : ''} deleted`, recentRemoved.map((r) => r.path).join('\n')])
     if (h.config_dirs?.length) badges.push([h.locked ? '' : 'warn', `Other Claude settings folder${h.config_dirs.length > 1 ? 's' : ''}${h.locked ? ' (covered by the lock)' : ''}`, h.config_dirs.join('\n')])
   } else badges.push(['', 'No health report yet', 'Reports come from DeviceTally 0.10 or newer on that computer'])
-  if (outside.length) badges.push(['bad', `Used outside its projects: ${outside.map((p) => name(p.key)).join(', ')}`, 'In the last 7 days'])
+  const eventWhen = (t: number) => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
   return (
-    <div class="device-details">
-      <div class="badges">{badges.map(([k, t, title]) => <span key={t} class={`badge ${k}`} title={title}>{t}</span>)}</div>
+    <div class="dd">
+      <section>
+        <div class="sub-head">Tracking</div>
+        <div class="dd-chips">{badges.map(([k, t, title]) => <Flag key={t} kind={k} title={title}>{t}</Flag>)}</div>
+      </section>
       {!!h?.events?.length && (
-        <details class="events">
-          <summary class="hint">Events ({h.events.length}) · last {ago(h.events[h.events.length - 1].at)}</summary>
-          <ul>{[...h.events].reverse().map((e) => <li key={e.at + e.kind}><span class="muted">{new Date(e.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span> <span class={notable(e) ? '' : 'muted'}>{e.text}</span></li>)}</ul>
-        </details>
+        <section>
+          <div class="sub-head">Events<span class="quiet">{h.events.length}, the last {ago(h.events[h.events.length - 1].at)}</span></div>
+          <ol class="ev">{[...h.events].reverse().map((e) => (
+            <li key={e.at + e.kind} class={notable(e) ? '' : 'minor'}><i aria-hidden="true" /><span>{e.text}<span class="quiet num">{eventWhen(e.at)}</span></span></li>
+          ))}</ol>
+        </section>
       )}
-      <div class="hint" style={{ margin: 0 }}>
-        {h?.disk_total ? <>Disk {gbText(h.disk_free ?? 0)} free of {gbText(h.disk_total)}{d.disk_full_in_days != null && <b class={d.disk_full_in_days < 30 ? 'warn' : ''}> · full in about {d.disk_full_in_days < 14 ? `${d.disk_full_in_days} days` : `${Math.round(d.disk_full_in_days / 7)} weeks`}</b>}</> : null}
-        {d.health_at ? <> · reported {ago(d.health_at)}</> : null}
-        {' · '}Projects: {allowed.length ? allowed.map(name).join(', ') : 'any'} <button class="link-btn" onClick={() => setEditing(allowed)}>Change</button>
-      </div>
-      <div class="dev-updates">
-        <span class={`badge ${behind ? 'warn' : 'ok'}`} title={`App ${h?.app ?? 'unknown'} · tracker ${h?.agent ?? d.agent_version ?? 'unknown'}`}>{h?.app ? `Version ${h.app}${behind ? ` · ${mine} available` : ' · up to date'}` : 'Version unknown'}</span>
-        <label class="hint" style={{ margin: 0 }}>Updates <select value={own.app_updates ?? ''} onChange={(e) => { const v = e.currentTarget.value; setDevice({ app_updates: v || undefined }) }}>
-          <option value="">Default ({globalUpdates === 'auto' ? 'automatic' : 'ask'})</option><option value="ask">Ask the user</option><option value="auto">Automatic</option></select></label>
-        {behind && <button class="btn" disabled={!!asked} title="It updates at its next check-in (within about 5 minutes), when DeviceTally isn't in use there" onClick={() => setDevice({ update_now: Date.now() })}>{asked ? 'Update requested' : 'Update now'}</button>}
-        {h?.update_error && <span class="badge bad" title={h.update_error}>Couldn't update: {/permission|denied|not permitted|read-only/i.test(h.update_error) ? 'needs admin rights on that computer' : 'hover for details'}</span>}
-      </div>
-      {editing && (
-        <div class="allowed-editor">
-          <span class="hint" style={{ margin: 0 }}>Projects this computer is meant for (used in the last 30 days). Others are flagged; none ticked = any.</span>
-          <div class="checks">
-            {(month.data?.by.project ?? []).map((p) => (
-              <label key={p.key}><input type="checkbox" checked={editing.includes(p.key)} onChange={(e) => setEditing(e.currentTarget.checked ? [...editing, p.key] : editing.filter((x) => x !== p.key))} /> {name(p.key)}</label>
-            ))}
-            {!month.data?.by.project.length && <span class="hint" style={{ margin: 0 }}>No projects used on this computer yet.</span>}
+      <section>
+        <div class="sub-head">Projects{!editing && <button class="link-btn" onClick={() => setEditing(allowed)}>Change</button>}</div>
+        {!editing ? (
+          <div class="dd-chips">
+            {allowed.length ? allowed.map((k) => <Flag key={k}>{name(k)}</Flag>) : <Flag title="No list of projects: nothing is flagged">Any project</Flag>}
+            {outside.length > 0 && <Flag kind="bad" title="In the last 7 days">Used outside: {outside.map((p) => name(p.key)).join(', ')}</Flag>}
           </div>
-          <span><button class="btn primary" onClick={save}>Save</button> <button class="btn" onClick={() => setEditing(null)}>Cancel</button></span>
+        ) : (
+          <>
+            <div class="dd-chips" role="group" aria-label="Projects this computer is meant for">
+              {(month.data?.by.project ?? []).map((p) => (
+                <button key={p.key} class="chip" aria-pressed={editing.includes(p.key)} onClick={() => setEditing(editing.includes(p.key) ? editing.filter((x) => x !== p.key) : [...editing, p.key])}>{name(p.key)}</button>
+              ))}
+              {!month.data?.by.project.length && <span class="quiet">No projects used on this computer yet.</span>}
+            </div>
+            <span class="quiet">Used here in the last 30 days. Use outside the chosen ones is flagged; none chosen means any.</span>
+            <span class="btn-row"><button class="btn primary" onClick={save}>Save</button><button class="btn" onClick={() => setEditing(null)}>Cancel</button></span>
+          </>
+        )}
+      </section>
+      <section>
+        <div class="sub-head">App
+          <select aria-label="Updates" title="How this computer gets new versions" value={own.app_updates ?? ''} onChange={(e) => { const v = e.currentTarget.value; setDevice({ app_updates: v || undefined }) }}>
+            <option value="">Updates: default ({globalUpdates === 'auto' ? 'automatic' : 'ask'})</option><option value="ask">Updates: ask the user</option><option value="auto">Updates: automatic</option></select></div>
+        <div class="dd-chips">
+          <Flag kind={h?.app ? (behind ? 'warn' : 'ok') : ''} title={`App ${h?.app ?? 'unknown'} · tracker ${h?.agent ?? d.agent_version ?? 'unknown'}`}>{h?.app ? `Version ${h.app}${behind ? `, ${mine} is out` : ', up to date'}` : 'Version unknown'}</Flag>
+          {h?.update_error && <Flag kind="bad" title={h.update_error}>Couldn't update{/permission|denied|not permitted|read-only/i.test(h.update_error) ? ': needs admin rights there' : ''}</Flag>}
+          {behind && <button class="btn" disabled={!!asked} title="It updates at its next check-in (within about 5 minutes), when DeviceTally isn't in use there" onClick={() => setDevice({ update_now: Date.now() })}>{asked ? 'Update requested' : 'Update now'}</button>}
         </div>
+      </section>
+      {(!!h?.disk_total || !!d.health_at) && (
+        <section>
+          <div class="sub-head">Disk</div>
+          <dl class="kv">
+            {!!h?.disk_total && <><dt>Free</dt><dd class="num">{gbText(h.disk_free ?? 0)} of {gbText(h.disk_total)}</dd></>}
+            {d.disk_full_in_days != null && <><dt>Full in about</dt><dd class="num">{d.disk_full_in_days < 30 && <i class="dot" style={{ background: 'var(--c-wait)' }} />}{d.disk_full_in_days < 14 ? `${d.disk_full_in_days} days` : `${Math.round(d.disk_full_in_days / 7)} weeks`}</dd></>}
+            {!!d.health_at && <><dt>Reported</dt><dd>{ago(d.health_at)}</dd></>}
+          </dl>
+        </section>
       )}
     </div>
   )
@@ -685,36 +787,49 @@ function DevicesTab({ server }: { server: string }) {
 type Person = { uuid: string; email: string | null; display_name: string | null; plan: string | null; status: 'approved' | 'ignored' | 'pending'; today: number; week: number; month: number; last_active: number | null; devices: { id: string; name: string }[] }
 
 // Shown under Devices: most people use one account, so it doesn't need its own tab.
+const ACCOUNT: Record<Person['status'], [string, string, string]> = {
+  pending: ['Waiting', 'warn', 'Not tracked until you approve it'],
+  approved: ['Tracked', 'ok', 'Its usage is uploaded and counted'],
+  ignored: ['Ignored', '', 'Its usage stays on the computers and is not counted'],
+}
+
 function AccountsSection() {
   const q = useLoad<Person[]>('/people')
   const set = async (uuid: string, status: string) => { await api(`/accounts/${uuid}`, 'PATCH', { status }); q.reload() }
+  const n = q.data?.length ?? 0
+  const waiting = q.data?.filter((p) => p.status === 'pending').length ?? 0
+  const tracked = q.data?.filter((p) => p.status === 'approved').length ?? 0
+  const top = Math.max(1, ...(q.data ?? []).map((p) => p.month))
   return (
-    <section class="section"><h2>Claude accounts</h2>
+    <Card label="Claude accounts" take={!q.data || !n ? undefined : `${n} ${n === 1 ? 'account' : 'accounts'}, ${waiting ? `${waiting} waiting for you` : tracked === n ? (n === 1 ? 'tracked' : 'all tracked') : `${tracked} tracked`}`}
+      right={waiting > 0 ? <span class="stat-label">A new account is not tracked until you approve it</span> : undefined}>
       <Load q={q}>
-        {(list) => !list.length ? <p class="hint">No accounts yet. They appear after a computer's first sync.</p> : (
-          <>
-            {list.some((p) => p.status === 'pending') && <p class="hint" style={{ marginTop: 0 }}>New accounts are not tracked until you choose <b>Track</b>.</p>}
-            <table class="list">
-              <thead><tr><th>Account</th><th class="r">Today</th><th class="r">7 days</th><th class="r">30 days</th><th>Last active</th><th /></tr></thead>
-              <tbody>
-                {list.map((p) => (
-                  <tr key={p.uuid} style={p.status === 'ignored' ? { opacity: 0.5 } : undefined}>
-                    <td>{p.email ?? p.display_name ?? p.uuid}<div class="hint" style={{ margin: 0 }}>{p.devices.length ? p.devices.map((d) => d.name).join(', ') : p.status === 'pending' ? 'Waiting for you' : p.status === 'ignored' ? 'Ignored' : 'No recent use'}</div></td>
-                    <td class="r num">{fmt(p.today)}</td><td class="r num">{fmt(p.week)}</td><td class="r num">{fmt(p.month)}</td>
-                    <td>{ago(p.last_active)}</td>
-                    <td class="r">
-                      {p.status !== 'approved' && <button class="btn primary" onClick={() => set(p.uuid, 'approved')}>Track</button>}
-                      {p.status === 'approved' && <button class="link-btn" onClick={() => set(p.uuid, 'ignored')}>Stop tracking</button>}
-                      {p.status === 'pending' && <button class="link-btn" onClick={() => set(p.uuid, 'ignored')}>Ignore</button>}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </>
+        {(list) => !list.length ? <div class="empty">No accounts yet. They appear after a computer's first sync.</div> : (
+          <div class="rows">
+            {list.map((p) => {
+              const [label, kind, hint] = ACCOUNT[p.status]
+              return (
+                <div class={`acct${p.status === 'ignored' ? ' off' : ''}`} key={p.uuid}>
+                  <span class="acct-who"><b class="clip">{p.email ?? p.display_name ?? p.uuid}</b>
+                    <span class="quiet clip">{p.devices.length ? p.devices.map((d) => d.name).join(', ') : p.status === 'approved' ? 'No recent use' : 'No computer yet'}</span></span>
+                  <span><Flag kind={kind} title={hint}>{label}</Flag></span>
+                  <span class="fill-cell" title={`Today ${fmt(p.today)} · 7 days ${fmt(p.week)} · 30 days ${fmt(p.month)}`}>
+                    <i class="rank-fill" style={{ width: `${(p.month / top) * 100}%`, background: 'var(--c-work)' }} />
+                    <span class="clip num">{fmt(p.today)} today</span><b class="num">{fmt(p.month)} in 30 days</b></span>
+                  <span class="quiet num" title="Last active">{ago(p.last_active)}</span>
+                  <span class="btn-row">
+                    {p.status === 'pending' && <button class="btn" onClick={() => set(p.uuid, 'ignored')}>Ignore</button>}
+                    {p.status === 'pending' && <button class="btn primary" onClick={() => set(p.uuid, 'approved')}>Approve</button>}
+                    {p.status === 'approved' && <button class="btn" onClick={() => set(p.uuid, 'ignored')}>Stop tracking</button>}
+                    {p.status === 'ignored' && <button class="btn" onClick={() => set(p.uuid, 'approved')}>Track</button>}
+                  </span>
+                </div>
+              )
+            })}
+          </div>
         )}
       </Load>
-    </section>
+    </Card>
   )
 }
 
@@ -746,6 +861,7 @@ function Highlight({ text }: { text: string }) {
 
 // Admin only, reached from Settings: prompts by device and day, newest first.
 const PROMPT_RANGES = [['1', 'Today'], ['7', '7 days'], ['30', '30 days'], ['90', '90 days'], ['365', 'Year'], ['custom', 'Dates']] as const
+const RANGES_TEXT: Record<string, string> = { 1: 'Today', 7: 'Last 7 days', 30: 'Last 30 days', 90: 'Last 90 days', 365: 'Last 12 months', custom: 'Chosen dates' }
 
 function PromptsView({ back }: { back: () => void }) {
   // Prompts opened in full (the list has the first 400 characters).
@@ -787,36 +903,65 @@ function PromptsView({ back }: { back: () => void }) {
     groups.at(-1)![1].push(p)
   }
   const filtered = !!(device || project || q2 || range !== '30')
+  const clear = () => { setDevice(''); setProject(''); setText(''); setRange('30') }
+  // Prompts per day, from what is loaded: back to the oldest one shown while there is more to
+  // load, and over the whole range once everything is here (so quiet days show as quiet).
+  const iso = (t: number) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
+  const counts = new Map<string, number>()
+  for (const p of rows) counts.set(iso(p.ts), (counts.get(iso(p.ts)) ?? 0) + 1)
+  const today = new Date(); today.setHours(0, 0, 0, 0)
+  const oldest = rows.length ? new Date(rows.at(-1)!.ts).setHours(0, 0, 0, 0) : today.getTime()
+  const rangeStart = range === 'custom' ? (dates.from ? new Date(`${dates.from}T00:00:00`).getTime() : oldest) : new Date(today.getFullYear(), today.getMonth(), today.getDate() - (Number(range) - 1)).getTime()
+  const first = new Date(state.more || state.loading ? oldest : Math.min(oldest, rangeStart))
+  const perDay: { day: string; value: number }[] = []
+  for (let i = 0; ; i++) {
+    const t = new Date(first.getFullYear(), first.getMonth(), first.getDate() + i).getTime()
+    if (t > today.getTime() || i > 3660) break
+    perDay.push({ day: iso(t), value: counts.get(iso(t)) ?? 0 })
+  }
+  const busiest = [...counts].sort((a, b) => b[1] - a[1])[0]
+  const count = (n: number) => `${fmt(n)} ${n === 1 ? 'prompt' : 'prompts'}`
+  const scope = [RANGES_TEXT[range], device ? dev(device)?.name : 'All devices', project ? projectName(project) : '', q2 ? `“${q2}”` : ''].filter(Boolean).join(' · ')
   return (
     <div class="page">
-      <div class="toolbar"><button class="btn" onClick={back}>‹ Settings</button>
-        <input type="search" placeholder="Search prompt text" aria-label="Search prompts" value={text} onInput={(e) => setText(e.currentTarget.value)} style={{ flex: 1 }} /></div>
-      <div class="prompt-filters">
-        <Seg label="When" value={range} options={PROMPT_RANGES} onChange={setRange} />
-        {range === 'custom' && <span class="dates">
-          <input type="date" aria-label="From" value={dates.from} onInput={(e) => setDates({ ...dates, from: e.currentTarget.value })} /> to
-          <input type="date" aria-label="To" value={dates.to} onInput={(e) => setDates({ ...dates, to: e.currentTarget.value })} />
-        </span>}
+      <div class="page-head" data-tauri-drag-region>
+        <Back to="Settings" onClick={back} /><h1>Prompts</h1>
+        <input class="pr-search" type="search" placeholder="Search prompt text" aria-label="Search prompts" value={text} onInput={(e) => setText(e.currentTarget.value)} />
         <select aria-label="Project" value={project} onChange={(e) => setProject(e.currentTarget.value)}>
           <option value="">All projects</option>
           {projects.map((p) => <option key={p.key} value={p.key}>{p.display_name ?? p.key}</option>)}
         </select>
-        {filtered && <button class="link-btn" onClick={() => { setDevice(''); setProject(''); setText(''); setRange('30') }}>Clear filters</button>}
+        {range === 'custom' && <span class="head-meta">
+          <input type="date" aria-label="From" value={dates.from} onInput={(e) => setDates({ ...dates, from: e.currentTarget.value })} /><span class="stat-label">to</span>
+          <input type="date" aria-label="To" value={dates.to} onInput={(e) => setDates({ ...dates, to: e.currentTarget.value })} />
+        </span>}
+        <Seg label="When" value={range} options={PROMPT_RANGES} onChange={setRange} />
       </div>
-      <div class="chips" role="group" aria-label="Device">
-        <button class="chip-btn" aria-pressed={!device} onClick={() => setDevice('')}>All devices</button>
-        {devices.map((d) => (
-          <button key={d.id} class="chip-btn" aria-pressed={device === d.id} onClick={() => setDevice(d.id)}>
-            <Chip i={d.chip} /> {d.name}{usage.data && <span class="hint" style={{ margin: 0 }}> · last prompt {ago(d.last_prompt)}</span>}
-          </button>
-        ))}
-      </div>
-      {state.error && <p class="err" role="alert">{state.error}</p>}
-      {!state.loading && !rows.length && !state.error && <p class="hint">No prompts found{device ? ' on this device' : ''}{project ? ` in ${projectName(project)}` : ''}{q2 ? ` for "${q2}"` : ''} in this time range.</p>}
-      {groups.map(([label, list]) => (
-        <section key={label} class="section">
-          <h2 class="sticky-day">{label}</h2>
-          <ol class="prompts">
+      <Card label={scope} take={state.loading && !rows.length ? 'Loading…' : !rows.length ? 'No prompts' : `${state.more ? `The latest ${count(rows.length)}` : count(rows.length)} on ${counts.size} ${counts.size === 1 ? 'day' : 'days'}${busiest && counts.size > 1 ? `, ${busiest[1]} on ${new Date(`${busiest[0]}T00:00:00`).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' })}` : ''}`}
+        right={filtered ? <button class="btn" onClick={clear}>Clear filters</button> : undefined}>
+        {rows.length > 0 && (perDay.length <= 100
+          ? <DayStrip days={perDay} format={count} />
+          : <DayGrid days={perDay} format={count} />)}
+        <div class="pr-devices" role="group" aria-label="Device">
+          <button class="chip" aria-pressed={!device} onClick={() => setDevice('')}>All devices</button>
+          {devices.map((d) => (
+            <button key={d.id} class="chip" aria-pressed={device === d.id} onClick={() => setDevice(d.id)}>
+              <Chip i={d.chip} />{d.name}{usage.data && <span class="quiet">last prompt {ago(d.last_prompt)}</span>}
+            </button>
+          ))}
+        </div>
+      </Card>
+      {state.error && <ErrorState error={state.error} retry={() => load()} />}
+      {state.loading && !rows.length && <Skeleton shape="stack" />}
+      {!state.loading && !rows.length && !state.error && (
+        <div class="state frame">
+          <span>No prompts{device ? ' on this device' : ''}{project ? ` in ${projectName(project)}` : ''}{q2 ? ` for “${q2}”` : ''} in this time range.</span>
+          {filtered && <button class="btn" onClick={clear}>Clear filters</button>}
+        </div>
+      )}
+      {groups.map(([label, list], gi) => (
+        <Card key={label} label={label} take={`${count(list.length)}${state.more && gi === groups.length - 1 ? ' so far' : ''}`}>
+          <div class="rows">
             {list.map((p) => {
               const d = dev(p.device_id)
               const allowed = allowedOn(p.device_id)
@@ -824,42 +969,46 @@ function PromptsView({ back }: { back: () => void }) {
               // Notes the editor adds by itself (e.g. which file is open), not typed by anyone.
               const notice = /^\s*<ide_/.test(p.text ?? '')
               return (
-                <li key={p.id} class={`${outside ? 'outside' : ''} ${notice ? 'notice' : ''}`}>
-                  <span class="prompt-meta num">
-                    <b title={new Date(p.ts).toLocaleString()}>{promptWhen(p.ts)}</b>
-                    {d && <button class="meta-pill" title="Show only this device" onClick={() => setDevice(d.id)}><Chip i={d.chip} /> {d.name}</button>}
-                    <button class="meta-pill" title={`Project: ${p.project_key} (show only this project)`} onClick={() => setProject(p.project_key)}>📁 {projectName(p.project_key)}</button>
-                    <span class="meta-pill static" title="Coding agent"><Mark of="claude" />Claude Code</span>
-                    {outside && <span class="badge bad" title="Not in this computer's allowed projects (Devices)">Outside its projects</span>}
-                    {notice && <span class="badge" title="Added automatically by the editor, not typed">Editor notice</span>}
-                    {p.title && <span class="hint" style={{ margin: 0 }} title="Session">{p.title}</span>}
-                  </span>
-                  {/* Without a search the list shows the first 400 characters of each prompt. */}
-                  {full[p.id] != null ? <div>{full[p.id]} <button class="link-btn" onClick={() => setFull(({ [p.id]: _, ...rest }) => rest)}>Show less</button></div>
-                    : <div><Highlight text={p.text ?? ''} />{!q2 && (p.text?.length ?? 0) >= 400 && <>… <button class="link-btn" onClick={() => api<{ text: string }>(`/prompts/${encodeURIComponent(p.id)}`).then((r) => setFull((f) => ({ ...f, [p.id]: r.text })), () => {})}>Show full prompt</button></>}</div>}
-                </li>
+                <div key={p.id} class={`pr-row${notice ? ' auto' : ''}`}>
+                  <span class="pr-time num" title={promptWhen(p.ts)}>{time(p.ts)}</span>
+                  <div class="pr-body">
+                    <div class="pr-meta">
+                      {d && <button class="chip" title="Show only this device" onClick={() => setDevice(d.id)}><Chip i={d.chip} />{d.name}</button>}
+                      <button class="chip" title={`Project: ${p.project_key} (show only this project)`} onClick={() => setProject(p.project_key)}>{projectName(p.project_key)}</button>
+                      {outside && <StatusChip color="var(--c-bad)" title="Not in this computer's allowed projects (Devices)"><i class="dot" style={{ background: 'var(--c-bad)' }} />Outside its projects</StatusChip>}
+                      {notice && <StatusChip title="Added automatically by the editor, not typed">Editor notice</StatusChip>}
+                      {p.title && <span class="quiet clip" title="Session">{p.title}</span>}
+                    </div>
+                    {/* Without a search the list shows the first 400 characters of each prompt. */}
+                    {full[p.id] != null ? <div class="pr-text">{full[p.id]} <button class="link-btn" onClick={() => setFull(({ [p.id]: _, ...rest }) => rest)}>Show less</button></div>
+                      : <div class="pr-text"><Highlight text={p.text ?? ''} />{!q2 && (p.text?.length ?? 0) >= 400 && <>… <button class="link-btn" onClick={() => api<{ text: string }>(`/prompts/${encodeURIComponent(p.id)}`).then((r) => setFull((f) => ({ ...f, [p.id]: r.text })), () => {})}>Show full prompt</button></>}</div>}
+                  </div>
+                </div>
               )
             })}
-          </ol>
-        </section>
+          </div>
+        </Card>
       ))}
       <div class="actions" style={{ justifyContent: 'center' }}>
-        {state.loading ? <span class="hint">Loading…</span>
+        {state.loading ? (rows.length ? <span class="stat-label">Loading…</span> : null)
           : state.more ? <button class="btn" onClick={() => load(rows.at(-1)!.ts)}>Load more</button>
-          : rows.length ? <span class="hint">{rows.length} prompt{rows.length > 1 ? 's' : ''} · that's all in this range</span> : null}
+          : rows.length ? <span class="stat-label">{count(rows.length)} · that's all in this range</span> : null}
       </div>
     </div>
   )
 }
 
 // ---------- Settings ----------
+// One form look (screens.css): a card per subject, rows with a short label and one quiet line, the
+// control on the right. Longer explanations are tooltips.
 const TOGGLES = [
-  ['tracking', 'Tracking', 'Pause everything when off.'],
-  ['prompt_text', 'Collect prompt text', 'Off sends that a prompt happened, without its words.'],
-  ['redact_secrets', 'Redact secrets', 'Keys, tokens and passwords are removed before upload.'],
+  ['tracking', 'Tracking', 'Off pauses everything'],
+  ['prompt_text', 'Collect prompt text', 'Off: only that a prompt happened, not its words'],
+  ['redact_secrets', 'Redact secrets', 'Keys, tokens and passwords are removed before upload'],
   ['subagents', 'Subagent usage', ''],
-  ['auto_update', 'Automatic agent updates', ''],
+  ['auto_update', 'Automatic tracker updates', ''],
 ] as const
+const host = (url: string) => url.replace(/^https?:\/\//, '')
 
 function ConnectionGroup({ st, refresh }: { st: Status; refresh: () => void }) {
   const [busy, setBusy] = useState(false)
@@ -880,22 +1029,21 @@ function ConnectionGroup({ st, refresh }: { st: Status; refresh: () => void }) {
   }
   const server = f.server || st.agent_server
   return (
-    <section class="section">
-      <h2>Connection</h2>
-      <div class="group">
-        <div class="field"><span>This computer</span><span class="val">{st.this_device_connected ? `Connected to ${st.agent_server.replace(/^https?:\/\//, '')}` : 'Not connected'}</span></div>
+    <Card span={6} label="Connection" take={st.this_device_connected ? `This computer reports to ${host(st.agent_server)}` : 'This computer is not connected'}
+      right={<Flag kind={st.this_device_connected ? 'ok' : ''}>{st.this_device_connected ? 'Connected' : 'Not connected'}</Flag>}>
+      <div class="rows">
         {!st.this_device_connected && !st.signed_in && (
-          <form onSubmit={run(() => invoke('connect_with_code', conn))}>
+          <form class="rows" onSubmit={run(() => invoke('connect_with_code', conn))}>
             <div class="field"><label for="cs">Server</label><input id="cs" type="url" placeholder="Paste the server address" required value={conn.server} onInput={(e) => setConn({ ...conn, server: e.currentTarget.value })} /></div>
             <div class="field"><label for="cc">Code</label><input id="cc" type="text" placeholder="6 letters" required maxLength={6} value={conn.code} onInput={(e) => setConn({ ...conn, code: e.currentTarget.value })} /></div>
             {/* Disclosure, shown once when connecting (owner's prompt collection is their choice; people are told). */}
-            <p class="hint">Usage from this computer, including prompt text if the admin collects it, is sent to this server's admin.</p>
-            <div class="name-row" style={{ justifyContent: 'flex-end' }}><button class="btn primary" disabled={busy}>{busy ? 'Connecting…' : 'Connect'}</button></div>
+            <div class="field"><span class="quiet">Usage from this computer, including prompt text if the admin collects it, is sent to this server's admin.</span>
+              <button class="btn primary" disabled={busy}>{busy ? 'Connecting…' : 'Connect'}</button></div>
           </form>
         )}
         {!st.this_device_connected && st.signed_in && (
-          <div class="name-row">
-            <input aria-label="Name for this computer" value={name} onInput={(e) => setName(e.currentTarget.value)} />
+          <div class="field">
+            <input type="text" aria-label="Name for this computer" value={name} onInput={(e) => setName(e.currentTarget.value)} />
             <button class="btn primary" disabled={busy || !name.trim()} onClick={run(() => invoke('add_this_device', { name }))}>{busy ? 'Connecting…' : 'Add this computer'}</button>
           </div>
         )}
@@ -904,35 +1052,48 @@ function ConnectionGroup({ st, refresh }: { st: Status; refresh: () => void }) {
         {st.signed_in && mode === 'none' ? (
           <div class="field">
             {saved.length > 1 ? (
-              <label>Admin of <select aria-label="Server" value={st.server} onChange={(e) => run(() => invoke('switch_server', { server: e.currentTarget.value }))()}>
-                {saved.map((x) => <option key={x} value={x}>{x.replace(/^https?:\/\//, '')}</option>)}
+              <label class="inline">Admin of <select aria-label="Server" value={st.server} onChange={(e) => run(() => invoke('switch_server', { server: e.currentTarget.value }))()}>
+                {saved.map((x) => <option key={x} value={x}>{host(x)}</option>)}
               </select></label>
-            ) : <span>Admin · {st.server.replace(/^https?:\/\//, '')}</span>}
-            <span><button class="btn" onClick={() => setMode('signin')}>Add server</button> <button class="btn" disabled={busy} onClick={run(() => invoke('sign_out'))}>Sign out</button></span>
+            ) : <span>Admin of {host(st.server)}</span>}
+            <span class="btn-row"><button class="btn" onClick={() => setMode('signin')}>Add server</button><button class="btn" disabled={busy} onClick={run(() => invoke('sign_out'))}>Sign out</button></span>
           </div>
         ) : mode === 'none' ? (
-          <div class="field"><span class="val">Admin</span><span><button class="btn" onClick={() => setMode('signin')}>Sign in</button> <button class="btn" onClick={() => setMode('create')}>New server</button></span></div>
+          <div class="field"><span>Admin</span><span class="btn-row"><button class="btn" onClick={() => setMode('signin')}>Sign in</button><button class="btn" onClick={() => setMode('create')}>New server</button></span></div>
         ) : (
-          <form onSubmit={run(() => mode === 'signin' ? invoke('sign_in', { server, email: f.email, password: f.password })
+          <form class="rows" onSubmit={run(() => mode === 'signin' ? invoke('sign_in', { server, email: f.email, password: f.password })
             : invoke('create_admin', { server, token: f.token, email: f.email, password: f.password, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }))}>
             <div class="field"><label for="s">Server</label><input id="s" type="url" required placeholder="Paste the server address" value={server} onInput={(e) => setF({ ...f, server: e.currentTarget.value })} /></div>
             {mode === 'create' && <div class="field"><label for="t">Setup token</label><input id="t" type="password" required value={f.token} onInput={(e) => setF({ ...f, token: e.currentTarget.value })} /></div>}
             <div class="field"><label for="e">Email</label><input id="e" type="email" required value={f.email} onInput={(e) => setF({ ...f, email: e.currentTarget.value })} /></div>
             <div class="field"><label for="p">Password</label><input id="p" type="password" required minLength={mode === 'create' ? 10 : 1} value={f.password} onInput={(e) => setF({ ...f, password: e.currentTarget.value })} /></div>
-            <div class="name-row" style={{ justifyContent: 'flex-end' }}>
+            <div class="field end">
               <button type="button" class="btn" onClick={() => setMode('none')}>Cancel</button>
               <button class="btn primary" disabled={busy}>{busy ? 'Working…' : mode === 'signin' ? 'Sign in' : 'Create admin login'}</button>
             </div>
           </form>
         )}
       </div>
-      {err && <p class="err" role="alert">{err}</p>}
-    </section>
+      {err && <div class="notice bad" role="alert"><span>{err}</span></div>}
+    </Card>
   )
 }
 
 type SettingRow = { scope: string; scope_id: string; json: string }
 type ToolInfo = { tool: string; label: string; enabled: boolean; devices: unknown[] }
+
+/** A padlock, closed on a green tile when locked, open on a plain one when not (amber: needs a look). */
+function LockMark({ locked, warn }: { locked: boolean; warn?: boolean }) {
+  return (
+    <span class="lockmark" style={{ '--c': warn ? 'var(--c-wait)' : locked ? 'var(--c-done)' : 'var(--c-other)' } as never} role="img" aria-label={locked ? 'Locked' : 'Not locked'}>
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="5" y="10.5" width="14" height="10" rx="2.6" />
+        {locked ? <path d="M8.3 10.5V7.7a3.7 3.7 0 0 1 7.4 0v2.8" /> : <path d="M8.3 10.5V7.2a3.7 3.7 0 0 1 7.2-1.2" />}
+        <path d="M12 14.6v2" />
+      </svg>
+    </span>
+  )
+}
 
 // Admin, on a connected computer: put tracking where only an administrator can change it.
 function LockGroup() {
@@ -947,25 +1108,25 @@ function LockGroup() {
     setBusy(true); setMsg('')
     try { await invoke(cmd, args); setMsg(cmd === 'lock_computer' ? 'Locked.' : 'Unlocked.') } catch (x) { setMsg(String(x)) } finally { setBusy(false); load() }
   }
+  const ask = 'Best on a standard (not administrator) account. The system asks for an administrator.'
   return (
-    <section class="section"><h2>Lock this computer</h2>
-      <div class="group">
-        <div class="field"><span>{st.locked ? '🔒 Locked' : 'Not locked'}<div class="hint" style={{ margin: 0 }}>
-          {st.locked ? 'Only an administrator of this computer can turn tracking off.' : 'Tracking can only be turned off by an administrator of this computer.'}</div></span>
-          {st.supported && (st.locked
-            ? <span>{st.outdated && <button class="btn primary" disabled={busy} onClick={run('lock_computer', opts)}>Update lock</button>} <button class="btn" disabled={busy} onClick={run('unlock_computer')}>Unlock</button></span>
-            : <button class="btn primary" disabled={busy} onClick={run('lock_computer', opts)}>{busy ? 'Waiting for the administrator…' : 'Lock'}</button>)}
-        </div>
-        {st.outdated && <div class="field"><span class="warn">The locked tracker is older than this app. Update the lock to use the new one.</span></div>}
-        {!st.locked && st.supported && <>
-          <div class="field"><label for="lk1">Block "skip permissions" mode<div class="hint" style={{ margin: 0 }}>Claude Code won't start with --dangerously-skip-permissions.</div></label>
-            <input id="lk1" type="checkbox" checked={opts.block_skip} onChange={(e) => setOpts({ ...opts, block_skip: e.currentTarget.checked })} /></div>
-          <div class="field"><label for="lk2">Only DeviceTally's hooks<div class="hint" style={{ margin: 0 }}>Hooks the person adds themselves won't run.</div></label>
-            <input id="lk2" type="checkbox" checked={opts.only_ours} onChange={(e) => setOpts({ ...opts, only_ours: e.currentTarget.checked })} /></div>
-        </>}
+    <section class="card s6">
+      <div class="card-head">
+        <LockMark locked={st.locked} warn={st.outdated} />
+        <div class="lead"><span class="card-label">Lock this computer</span>
+          <span class="card-take">{st.locked ? (st.outdated ? 'Locked, with an older tracker' : 'Locked') : 'Not locked'}</span>
+          <span class="quiet">{st.locked ? 'Only an administrator of this computer can turn tracking off.' : 'Lock it and only an administrator of this computer can turn tracking off.'}</span></div>
+        {st.supported && (st.locked
+          ? <span class="btn-row">{st.outdated && <button class="btn primary" disabled={busy} title={ask} onClick={run('lock_computer', opts)}>Update lock</button>}<button class="btn" disabled={busy} title={ask} onClick={run('unlock_computer')}>Unlock</button></span>
+          : <button class="btn primary" disabled={busy} title={ask} onClick={run('lock_computer', opts)}>{busy ? 'Waiting for the administrator…' : 'Lock'}</button>)}
       </div>
-      <p class="hint">Best on a standard (not administrator) account. The system asks for an administrator.</p>
-      {msg && <p class="hint" role="status">{msg}</p>}
+      {!st.locked && st.supported && <div class="rows">
+        <div class="field"><label for="lk1">Block "skip permissions" mode<span class="quiet">Claude Code won't start with --dangerously-skip-permissions</span></label>
+          <input id="lk1" type="checkbox" checked={opts.block_skip} onChange={(e) => setOpts({ ...opts, block_skip: e.currentTarget.checked })} /></div>
+        <div class="field"><label for="lk2">Only DeviceTally's hooks<span class="quiet">Hooks the person adds themselves won't run</span></label>
+          <input id="lk2" type="checkbox" checked={opts.only_ours} onChange={(e) => setOpts({ ...opts, only_ours: e.currentTarget.checked })} /></div>
+      </div>}
+      <span class="quiet" role="status">{msg || ask}</span>
     </section>
   )
 }
@@ -985,65 +1146,71 @@ function AdminSettings({ openPrompts }: { openPrompts: () => void }) {
   const doDelete = async () => {
     try { const r = await api<{ deleted: boolean }>('/data/delete', 'POST', del); setMsg(r.deleted ? 'Deleted.' : 'Nothing matched.'); setDelConfirm(null) } catch (x) { setMsg(String(x)) }
   }
+  // "Saved" goes away by itself; a file path or an error stays until dismissed.
+  useEffect(() => { if (msg !== 'Saved') return; const t = setTimeout(() => setMsg(''), 2500); return () => clearTimeout(t) }, [msg])
   const zones = (Intl as any).supportedValuesOf?.('timeZone') as string[] | undefined
+  const on = (k: string) => global[k] ?? true
+  const tracked = (tools.data ?? []).filter((t) => t.enabled).length
   return (
     <>
-      <section class="section"><h2>Tracking (all devices)</h2>
-        <div class="group">
+      <Card span={6} label="Tracking, on every computer" take={!on('tracking') ? 'Tracking is paused everywhere' : `Tracking is on, ${on('prompt_text') ? 'with' : 'without'} prompt text`}>
+        <div class="rows">
           {TOGGLES.map(([k, l, h]) => (
-            <div class="field" key={k}><label for={`g-${k}`}>{l}{h && <div class="hint" style={{ margin: 0 }}>{h}</div>}</label>
-              <input id={`g-${k}`} type="checkbox" checked={global[k] ?? true} onChange={(e) => save({ [k]: e.currentTarget.checked })} /></div>
+            <div class="field" key={k}><label for={`g-${k}`}>{l}{h && <span class="quiet">{h}</span>}</label>
+              <input id={`g-${k}`} type="checkbox" checked={on(k)} onChange={(e) => save({ [k]: e.currentTarget.checked })} /></div>
           ))}
-          <div class="field"><label for="g-upd">Updates on joined computers<div class="hint" style={{ margin: 0 }}>Ask: a "new version" card with Update now / Later. Automatic: installs when DeviceTally isn't in use, then says so. Each device can override it (Devices).</div></label>
+          <div class="field"><label for="g-upd" title={'Ask: a "new version" card with Update now and Later. Automatic: installs when DeviceTally isn\'t in use, then says so.'}>App updates on joined computers<span class="quiet">Each computer can have its own, in Devices</span></label>
             <select id="g-upd" value={global.app_updates === 'ask' ? 'ask' : 'auto'} onChange={(e) => save({ app_updates: e.currentTarget.value })}><option value="auto">Automatic</option><option value="ask">Ask the user</option></select></div>
           <div class="field"><label for="keep">Keep prompt text for</label>
             <select id="keep" value={String(global.keep_prompts_days === null ? 'forever' : global.keep_prompts_days ?? 90)} onChange={(e) => save({ keep_prompts_days: e.currentTarget.value === 'forever' ? null : Number(e.currentTarget.value) })}>
               {[30, 90, 180, 365].map((d) => <option key={d} value={d}>{d} days</option>)}<option value="forever">Forever</option>
             </select></div>
         </div>
-      </section>
-      <section class="section"><h2>Other AI tools</h2>
-        <div class="group">
-          {(tools.data ?? []).map((t) => (
-            <div class="field" key={t.tool}><label for={`t-${t.tool}`}>{t.label}<div class="hint" style={{ margin: 0 }}>{t.devices.length ? `Found on ${t.devices.length} device${t.devices.length > 1 ? 's' : ''}` : 'Not found yet'}</div></label>
+      </Card>
+      {!!tools.data?.length && <Card span={6} label="Other AI tools" take={`${tracked} of ${tools.data.length} tracked`}>
+        <div class="rows">
+          {tools.data.map((t) => (
+            <div class="field" key={t.tool}><label for={`t-${t.tool}`}><span class="with-mark"><Mark of={t.tool} />{t.label}</span><span class="quiet">{t.devices.length ? `Found on ${t.devices.length} ${t.devices.length > 1 ? 'computers' : 'computer'}` : 'Not found yet'}</span></label>
               <input id={`t-${t.tool}`} type="checkbox" checked={t.enabled} onChange={(e) => save({ tools: { ...(global.tools ?? {}), [t.tool]: e.currentTarget.checked } })} /></div>
           ))}
         </div>
-      </section>
-      <section class="section"><h2>Data</h2>
-        <div class="group">
-          <div class="field"><label for="tz">Time zone</label>
+      </Card>}
+      <Card span={6} label="Data">
+        <div class="rows">
+          <div class="field"><label for="tz">Time zone<span class="quiet">Where a day starts and ends</span></label>
             <select id="tz" value={me.data?.timezone} onChange={async (e) => { await api('/owner/timezone', 'PUT', { timezone: e.currentTarget.value }); me.reload(); setMsg('Saved') }}>
               {[...new Set([me.data?.timezone ?? 'UTC', ...(zones ?? [])])].map((z) => <option key={z} value={z}>{z}</option>)}
             </select></div>
-          <div class="field"><span>Export</span><span>
-            <button class="btn" onClick={async () => setMsg(`Saved to ${await invoke<string>('save_export', { format: 'json' })}`)}>JSON</button>{' '}
+          <div class="field"><span>Export<span class="quiet">Everything, or a row per day</span></span><span class="btn-row">
+            <button class="btn" onClick={async () => setMsg(`Saved to ${await invoke<string>('save_export', { format: 'json' })}`)}>JSON</button>
             <button class="btn" onClick={async () => setMsg(`Saved to ${await invoke<string>('save_export', { format: 'csv' })}`)}>Daily CSV</button></span></div>
-          <div class="field"><span>Delete</span><span style={{ display: 'flex', gap: 6 }}>
-            <select aria-label="Delete what" value={del.scope} onChange={(e) => setDel({ ...del, scope: e.currentTarget.value })}><option value="device">Device</option><option value="range">Dates</option></select>
-            {del.scope === 'device' ? (
-              <select aria-label="Device" value={del.id} onChange={(e) => setDel({ ...del, id: e.currentTarget.value })}>
-                <option value="">Choose…</option>{(devices.data ?? []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-              </select>
-            ) : (
-              <><input type="date" aria-label="From" value={del.from} onInput={(e) => setDel({ ...del, from: e.currentTarget.value })} /><input type="date" aria-label="To" value={del.to} onInput={(e) => setDel({ ...del, to: e.currentTarget.value })} /></>
-            )}
-            <button class="btn" disabled={del.scope === 'device' ? !del.id : !(del.from && del.to)} onClick={() => setDelConfirm('')}>Delete</button></span></div>
-          {delConfirm !== null && <div class="field"><span>This permanently deletes the selected data. Type DELETE to confirm.</span><span class="inline-confirm">
-            <input aria-label="Type DELETE" value={delConfirm} onInput={(e) => setDelConfirm(e.currentTarget.value)} />
-            <button class="btn danger" disabled={delConfirm !== 'DELETE'} onClick={doDelete}>Delete</button><button class="btn" onClick={() => setDelConfirm(null)}>Cancel</button></span></div>}
-          <div class="field"><span>Prompts</span><button class="btn" onClick={openPrompts}>View prompts</button></div>
+          <div class="field"><span>Prompts<span class="quiet">By day and computer, with search</span></span><button class="btn" onClick={openPrompts}>View prompts</button></div>
           <div class="field"><span>Sign out on every computer</span><button class="btn" onClick={async () => { await api('/auth/logout-everywhere', 'POST', {}); location.reload() }}>Sign out everywhere</button></div>
         </div>
-      </section>
-      <DeleteEverything />
-      {msg && <p class="hint" role="status">{msg}</p>}
+      </Card>
+      <DeleteEverything>
+        <div class="field"><span>Delete usage data<span class="quiet">Of one computer, or between two dates</span></span><span class="btn-row">
+          <select aria-label="Delete what" value={del.scope} onChange={(e) => setDel({ ...del, scope: e.currentTarget.value })}><option value="device">Device</option><option value="range">Dates</option></select>
+          {del.scope === 'device' ? (
+            <select aria-label="Device" value={del.id} onChange={(e) => setDel({ ...del, id: e.currentTarget.value })}>
+              <option value="">Choose…</option>{(devices.data ?? []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            </select>
+          ) : (
+            <><input type="date" aria-label="From" value={del.from} onInput={(e) => setDel({ ...del, from: e.currentTarget.value })} /><input type="date" aria-label="To" value={del.to} onInput={(e) => setDel({ ...del, to: e.currentTarget.value })} /></>
+          )}
+          <button class="btn" disabled={del.scope === 'device' ? !del.id : !(del.from && del.to)} onClick={() => setDelConfirm('')}>Delete…</button></span></div>
+        {delConfirm !== null && <div class="field"><span>This permanently deletes the selected data.<span class="quiet">Type DELETE to confirm</span></span><span class="btn-row">
+          <input class="in confirm" aria-label="Type DELETE" placeholder="DELETE" value={delConfirm} onInput={(e) => setDelConfirm(e.currentTarget.value)} />
+          <button class="btn danger" disabled={delConfirm !== 'DELETE'} onClick={doDelete}>Delete</button><button class="btn" onClick={() => setDelConfirm(null)}>Cancel</button></span></div>}
+      </DeleteEverything>
+      {msg && <div class="toast" role="status"><span>{msg}</span>{msg !== 'Saved' && <button class="link-btn" aria-label="Dismiss" onClick={() => setMsg('')}>OK</button>}</div>}
     </>
   )
 }
 
-/** Admin, stopping DeviceTally: delete the server and database in Cloudflare and the tracking here. */
-function DeleteEverything() {
+/** Admin, stopping DeviceTally: delete the server and database in Cloudflare and the tracking here.
+ *  The card is the danger zone: deleting usage data (its rows come from AdminSettings) sits in it too. */
+function DeleteEverything({ children }: { children?: ComponentChildren }) {
   const meta = useLoad<{ host?: string }>('/meta')
   const [open, setOpen] = useState(false)
   const [token, setToken] = useState('')
@@ -1059,33 +1226,32 @@ function DeleteEverything() {
     e.preventDefault(); setBusy(true); setErr(''); setLog([])
     try { await invoke('delete_server', { cfToken: token }); location.reload() } catch (x) { setErr(String(x)) } finally { setBusy(false) }
   }
-  if (meta.data?.host === 'node') return (
-    <section class="section"><h2>Stop using DeviceTally</h2>
-      <p class="hint">Your server runs on your own machine. Export your data first if you want a copy, then stop it and delete its data there: <code>docker compose down -v</code></p>
-    </section>
-  )
   return (
-    <section class="section"><h2>Stop using DeviceTally</h2>
-      <div class="group">
-        {!open ? (
-          <div class="field"><span>Delete your server, its database and all usage in Cloudflare, and remove tracking from this computer.</span><button class="btn danger" onClick={() => setOpen(true)}>Delete DeviceTally</button></div>
+    <Card span={12} class="danger" label="Danger zone" take="Deleting can't be undone">
+      <div class="rows">
+        {children}
+        {meta.data?.host === 'node' ? (
+          <div class="field"><span>Stop using DeviceTally<span class="quiet">Your server runs on your own machine. Export first if you want a copy, then stop it and delete its data there.</span></span><code class="mono">docker compose down -v</code></div>
+        ) : !open ? (
+          <div class="field"><span>Stop using DeviceTally<span class="quiet">Deletes your server, its database and all usage in Cloudflare, and removes tracking from this computer</span></span><button class="btn danger" onClick={() => setOpen(true)}>Delete DeviceTally…</button></div>
         ) : (
-          <form onSubmit={go} style={{ padding: '8px 0' }}>
-            <p style={{ marginTop: 0 }}>This can't be undone. Export your data first if you want a copy. Other computers stop syncing; remove the app from them by dragging it to the Bin.</p>
-            <ol class="ob-list">
-              <li>Open Cloudflare's token page, signed in to the account where DeviceTally runs.<OpenLink url={TOKEN_URL} label="Open Cloudflare's token page" /></li>
-              <li>Click <b>Continue to summary</b>, <b>Create Token</b>, then <b>Copy</b> and paste it here. It's used once and not stored.</li>
+          <form class="guide" onSubmit={go}>
+            <span><b>Delete DeviceTally.</b> Export your data first if you want a copy. Other computers stop syncing; remove the app from them by dragging it to the Bin.</span>
+            <ol class="guide-steps">
+              <li><span>Open Cloudflare's token page, signed in to the account where DeviceTally runs.</span><OpenLink url={TOKEN_URL} label="Open Cloudflare's token page" /></li>
+              <li><span>Choose <b>Continue to summary</b>, <b>Create Token</b>, then <b>Copy</b>, and paste it here. It's used once and not stored.</span>
+                <input class="in" type="password" aria-label="Cloudflare token" placeholder="Paste the token" required value={token} onInput={(e) => setToken(e.currentTarget.value)} disabled={busy} /></li>
+              <li><span>Type DELETE to confirm.</span>
+                <input class="in confirm" aria-label="Type DELETE to confirm" placeholder="DELETE" value={confirmText} onInput={(e) => setConfirm(e.currentTarget.value)} disabled={busy} /></li>
             </ol>
-            <input class="ob-input" type="password" aria-label="Cloudflare token" placeholder="Paste the token" required value={token} onInput={(e) => setToken(e.currentTarget.value)} disabled={busy} />
-            <input class="ob-input" aria-label="Type DELETE to confirm" placeholder="Type DELETE to confirm" value={confirmText} onInput={(e) => setConfirm(e.currentTarget.value)} disabled={busy} />
-            {busy && <ul class="ob-progress" aria-live="polite">{log.map((l, i) => <li key={i}>{i < log.length - 1 ? '✓' : '…'} {l}</li>)}</ul>}
-            {err && <p class="err" role="alert">{err}</p>}
-            <div class="actions"><button type="button" class="btn" onClick={() => setOpen(false)} disabled={busy}>Cancel</button><button class="btn danger" disabled={busy || !token.trim() || confirmText !== 'DELETE'}>{busy ? 'Deleting…' : 'Delete everything'}</button></div>
-            <p class="hint">Afterwards, drag DeviceTally from Applications to the Bin to remove the app itself.</p>
+            {busy && <Checklist log={log} />}
+            {err && <div class="notice bad" role="alert"><span>{err}</span></div>}
+            <div class="field end"><span class="quiet">Afterwards, drag DeviceTally from Applications to the Bin to remove the app itself.</span>
+              <button type="button" class="btn" onClick={() => setOpen(false)} disabled={busy}>Cancel</button><button class="btn danger" disabled={busy || !token.trim() || confirmText !== 'DELETE'}>{busy ? 'Deleting…' : 'Delete everything'}</button></div>
           </form>
         )}
       </div>
-    </section>
+    </Card>
   )
 }
 
@@ -1105,23 +1271,23 @@ function DeviceSettings({ st, refresh }: { st: Status; refresh: () => void }) {
   }
   const remove = run(async () => { await invoke('disconnect_this_computer'); refresh() })
   return (
-    <section class="section"><h2>This computer</h2>
-      <div class="group">
-        <div class="field"><span>Connected to</span><span class="val">{st.agent_server.replace(/^https?:\/\//, '')}</span></div>
-        <div class="field"><label for="a">Open at login<div class="hint" style={{ margin: 0 }}>Required while this computer is connected. Ask your DeviceTally admin.</div></label>
-          <input id="a" type="checkbox" checked={autostart} disabled title="Required while this computer is connected" /></div>
+    <Card span={6} label="This computer" take={req === 'approved' ? 'Disconnected by the admin' : `Reports to ${host(st.agent_server)}`}
+      right={req === 'approved' ? <Flag>Disconnected</Flag> : req.requested_at ? <Flag kind="warn">Asked to disconnect</Flag> : <Flag kind="ok">Connected</Flag>}>
+      <div class="rows">
+        <div class="field"><label for="a">Open at login<span class="quiet">Required while this computer is connected</span></label>
+          <input id="a" type="checkbox" checked={autostart} disabled title="Required while this computer is connected. Ask your DeviceTally admin." /></div>
         {req === 'approved' ? (
-          <div class="field"><span>The admin disconnected this computer.<div class="hint" style={{ margin: 0 }}>Removing tracking deletes DeviceTally's hooks here. Usage already sent stays on the server.</div></span>
-            {confirmRemove ? <span class="inline-confirm"><button class="btn danger" disabled={busy} onClick={remove}>Remove</button><button class="btn" onClick={() => setConfirmRemove(false)}>Cancel</button></span>
+          <div class="field"><span>Remove tracking<span class="quiet">Deletes DeviceTally's hooks here. Usage already sent stays on the server.</span></span>
+            {confirmRemove ? <span class="btn-row"><button class="btn danger" disabled={busy} onClick={remove}>Remove</button><button class="btn" onClick={() => setConfirmRemove(false)}>Cancel</button></span>
               : <button class="btn" onClick={() => setConfirmRemove(true)}>Remove tracking…</button>}</div>
         ) : req.requested_at ? (
-          <div class="field"><span>✓ Request sent {ago(req.requested_at)}.<div class="hint" style={{ margin: 0 }}>The admin sees it under Devices. This computer keeps tracking until they approve.</div></span><button class="btn" disabled={busy} onClick={run(() => api('/disconnect-request', 'DELETE'))}>Cancel request</button></div>
+          <div class="field"><span>Request sent {ago(req.requested_at)}<span class="quiet">The admin sees it under Devices. This computer keeps tracking until they approve.</span></span><button class="btn" disabled={busy} onClick={run(() => api('/disconnect-request', 'DELETE'))}>Cancel request</button></div>
         ) : (
-          <div class="field"><span>Stop tracking<div class="hint" style={{ margin: 0 }}>The admin approves this from their Devices list.</div></span><button class="btn" disabled={busy} onClick={run(() => api('/disconnect-request', 'POST', {}))}>Ask the admin to disconnect</button></div>
+          <div class="field"><span>Stop tracking<span class="quiet">The admin approves this from their Devices list</span></span><button class="btn" disabled={busy} onClick={run(() => api('/disconnect-request', 'POST', {}))}>Ask the admin to disconnect</button></div>
         )}
       </div>
-      {err && <p class="err" role="alert">{err}</p>}
-    </section>
+      {err && <div class="notice bad" role="alert"><span>{err}</span></div>}
+    </Card>
   )
 }
 
@@ -1144,15 +1310,15 @@ function UpdateServerForm({ close, done }: { close: () => void; done: () => void
     try { await invoke('update_server', { cfToken: token }); setToken(''); done() } catch (x) { setErr(String(x)) } finally { setBusy(false) }
   }
   return (
-    <form onSubmit={update} style={{ padding: '8px 0' }}>
-      <ol class="ob-list">
-        <li>Open Cloudflare's token page, signed in to the account where DeviceTally runs.<OpenLink url={TOKEN_URL} label="Open Cloudflare's token page" /></li>
-        <li>Click <b>Continue to summary</b>, <b>Create Token</b>, then <b>Copy</b> and paste it here. It's used once and not stored.</li>
+    <form class="guide" onSubmit={update}>
+      <ol class="guide-steps">
+        <li><span>Open Cloudflare's token page, signed in to the account where DeviceTally runs.</span><OpenLink url={TOKEN_URL} label="Open Cloudflare's token page" /></li>
+        <li><span>Choose <b>Continue to summary</b>, <b>Create Token</b>, then <b>Copy</b>, and paste it here. It's used once and not stored.</span>
+          <input class="in" type="password" aria-label="Cloudflare token" placeholder="Paste the token" required value={token} onInput={(e) => setToken(e.currentTarget.value)} disabled={busy} /></li>
       </ol>
-      <input class="ob-input" type="password" aria-label="Cloudflare token" placeholder="Paste the token" required value={token} onInput={(e) => setToken(e.currentTarget.value)} disabled={busy} />
-      {busy && <ul class="ob-progress" aria-live="polite">{log.map((l, i) => <li key={i}>{i < log.length - 1 ? '✓' : '…'} {l}</li>)}</ul>}
-      {err && <p class="err" role="alert">{err}</p>}
-      <div class="actions" style={{ marginTop: 8 }}><button type="button" class="btn" onClick={close} disabled={busy}>Cancel</button><button class="btn primary" disabled={busy || !token.trim()}>{busy ? 'Updating…' : 'Update server'}</button></div>
+      {busy && <Checklist log={log} />}
+      {err && <div class="notice bad" role="alert"><span>{err}</span></div>}
+      <div class="field end"><button type="button" class="btn" onClick={close} disabled={busy}>Cancel</button><button class="btn primary" disabled={busy || !token.trim()}>{busy ? 'Updating…' : 'Update server'}</button></div>
     </form>
   )
 }
@@ -1169,15 +1335,15 @@ function ServerGroup() {
   // A server too old to answer /meta is outdated too.
   const outdated = !!bundled && (meta.error ? true : !!meta.data && newer(bundled, meta.data.version))
   return (
-    <section class="section"><h2>Server</h2>
-      <div class="group">
-        <div class="field"><span>Server version</span><span class="val">{meta.data?.version ?? (meta.error ? 'older version' : '…')}{outdated ? ` · ${bundled} available` : meta.data ? ' · up to date' : ''}</span></div>
-        {meta.data?.host === 'node' ? <div class="field"><span>{outdated ? `Update to ${bundled}` : 'Update'}</span><span class="val">{SELF_HOSTED_UPDATE}</span></div>
-        : !open && <div class="field"><span>{outdated ? `Update to ${bundled}` : 'Reinstall the server code'}</span><button class={outdated ? 'btn primary' : 'btn'} onClick={() => { setOpen(true); setMsg('') }}>Update server</button></div>}
+    <Card span={6} label="Server" take={meta.data ? `Version ${meta.data.version}${outdated ? `, ${bundled} is ready` : ', up to date'}` : meta.error ? `An older version${bundled ? `, ${bundled} is ready` : ''}` : 'Checking the version…'}
+      right={(meta.data || meta.error) ? <Flag kind={outdated ? 'warn' : 'ok'}>{outdated ? 'Update ready' : 'Up to date'}</Flag> : undefined}>
+      <div class="rows">
+        {meta.data?.host === 'node' ? <div class="field"><span>{outdated ? `Update to ${bundled}` : 'Update'}<span class="quiet">{SELF_HOSTED_UPDATE.split(': ')[0]}</span></span><code class="mono">{SELF_HOSTED_UPDATE.split(': ')[1]}</code></div>
+        : !open && <div class="field"><span>{outdated ? `Update to ${bundled}` : 'Reinstall the server code'}<span class="quiet">Needs a Cloudflare token once; it isn't stored</span></span><button class={outdated ? 'btn primary' : 'btn'} onClick={() => { setOpen(true); setMsg('') }}>Update server</button></div>}
         {open && <UpdateServerForm close={() => setOpen(false)} done={() => { setOpen(false); setMsg('Server updated.'); meta.reload(); window.dispatchEvent(new Event('dt:server-updated')) }} />}
       </div>
-      {msg && <p class="hint" role="status">{msg}</p>}
-    </section>
+      {msg && <span class="quiet" role="status">{msg}</span>}
+    </Card>
   )
 }
 
@@ -1189,7 +1355,8 @@ type MenuBarCfg = { items: string[]; layout: 'row' | 'stacked' | 'top'; size: st
   gap_pt: number | null; weight: 'regular' | 'medium' | 'bold'; font: string; label_color: string; value_color: string
   styles: Record<string, ItemStyle>; clock: ClockCfg; max_width: number; status_dot: boolean; combined: boolean; ring_color: boolean; agent_motion: string; agent_animate: boolean; agent_done: string
   alerts: { done_banner: boolean; done_sound: string; done_sound_on: boolean; wait_banner: boolean; wait_sound: string; wait_sound_on: boolean; min_seconds: number; disk_alert: boolean } }
-const COLORS: [string, string][] = [['', 'Menu bar colour'], ['#ffffff', 'White'], ['#34c759', 'Green'], ['#0a84ff', 'Blue'], ['#ff9f0a', 'Orange'], ['#ff453a', 'Red'], ['#bf5af2', 'Purple'], ['#ffd60a', 'Yellow']]
+// The menu bar's own colour, then the app's muted role colours (the dark-mode steps, which read on both bars) and white.
+const COLORS: [string, string][] = [['', 'Menu bar colour'], ['#4f8bd6', 'Blue'], ['#d99a1e', 'Amber'], ['#3aac83', 'Green'], ['#9a7fd1', 'Violet'], ['#c34f51', 'Red'], ['#ffffff', 'White']]
 const presetScale = (c: MenuBarCfg) => c.scale > 0 ? c.scale : c.size === 'tiny' ? 0.85 : c.size === 'normal' ? 1.2 : 1
 const presetGap = (c: MenuBarCfg) => c.gap_pt != null ? c.gap_pt : c.gap > 0 ? c.gap : c.spacing === 'tight' ? 3 : c.spacing === 'loose' ? 9 : 5.5
 const MB_ITEMS: [string, string][] = [['agent', 'Agent status'], ['limit', 'Plan limit (5 h)'], ['tokens', 'Tokens today'], ['net', 'Network ↑ ↓'], ['cpu', 'CPU'], ['temp', 'CPU temperature'], ['mem', 'Memory'], ['disk', 'Disk free'], ['battery', 'Battery'], ['clock', 'Clock']]
@@ -1204,16 +1371,20 @@ const FONTS: [string, string, string][] = [
 const NO_STYLE: ItemStyle = { label: '', color: '', label_color: '', scale: 0, layout: '' }
 
 function ColorPick({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) {
+  const cur = value.toLowerCase()
+  const custom = !COLORS.some(([c]) => c === cur)
   return (
-    <span class="swatches" role="radiogroup" aria-label={label}>
-      {COLORS.map(([c, n]) => c ? (
-        <button key={n} type="button" role="radio" aria-checked={value === c} title={n} aria-label={n} class="swatch" style={{ background: c }} onClick={() => onChange(c)} />
-      ) : (
-        <button key={n} type="button" role="radio" aria-checked={value === c} title="Follows the menu bar: black in light mode, white in dark mode" class="swatch-auto" onClick={() => onChange(c)}>Auto</button>
+    <span class="swatches2" role="radiogroup" aria-label={label}>
+      {COLORS.map(([c, n]) => (
+        <button key={n} type="button" role="radio" aria-checked={cur === c} aria-label={n} class={`swc${c ? '' : ' auto'}`}
+          title={c ? n : 'Menu bar colour: black in light mode, white in dark mode'} style={c ? { background: c } : undefined} onClick={() => onChange(c)}>
+          {!c && <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 0a9 9 0 0 0 0 18z" fill="#1d1d1f" /><path d="M9 0a9 9 0 0 1 0 18z" fill="#fff" /><circle cx="9" cy="9" r="8.5" fill="none" stroke="rgb(128 128 128 / 0.55)" /></svg>}
+        </button>
       ))}
-      {/* Any colour: a rainbow circle (filled with the colour once one is picked) over the system picker. */}
-      <label class="swatch swatch-any" data-on={String(!COLORS.some(([c]) => c === value))} title="Any colour" style={!COLORS.some(([c]) => c === value) ? { background: value } : undefined}>
-        <input type="color" aria-label={`${label}: any colour`} value={value || '#ffffff'} onChange={(e) => onChange(e.currentTarget.value)} />
+      {/* Any other colour: a plus (filled with the colour once one is picked) over the system picker. */}
+      <label class="swc any" data-on={String(custom)} title={custom ? `Another colour: ${cur}` : 'Another colour'} style={custom ? { background: value } : undefined}>
+        {!custom && <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M5 1.5v7M1.5 5h7" /></svg>}
+        <input type="color" aria-label={`${label}: another colour`} value={value || '#ffffff'} onChange={(e) => onChange(e.currentTarget.value)} />
       </label>
     </span>
   )
@@ -1287,12 +1458,13 @@ function BarPreview({ cfg, sel, select }: { cfg: MenuBarCfg; sel: string; select
   useEffect(() => { want.current = cfg; pump() }, [cfg])
   useEffect(() => { alive.current = true; const t = setInterval(() => document.visibilityState === 'visible' && pump(), 2000); return () => { alive.current = false; clearInterval(t) } }, [])
   const total = (imgs ?? []).reduce((a, x) => a + x.w / 2, 0)
+  const n = cfg.items.length
   return (
-    <div class="bar-preview">
+    <Card label="Your menu bar, at real size" take={n ? `${n} ${n === 1 ? 'item' : 'items'}${cfg.combined && n > 1 ? ' in one' : ''}, ${Math.round(total)} pt wide` : 'Only the DeviceTally icon'}
+      right={<Seg label="Menu bar" value={dark ? 'dark' : 'light'} options={[['light', 'Light'], ['dark', 'Dark']] as const} onChange={(v) => setDark(v === 'dark')} />}>
       <div class={`fake-bar ${dark ? 'dark' : 'light'}`}>
-        <span class="fake-menus"><b></b><b>Finder</b><span>File</span><span>Edit</span><span>View</span></span>
+        <span class="fake-menus"><b>Finder</b><span>File</span><span>Edit</span><span>View</span></span>
         <span class={`fake-items ${cfg.combined ? '' : 'sep'}`}>
-          {!imgs?.length && <span class="hint" style={{ margin: 0 }}>{cfg.items.length ? '' : 'Only the DeviceTally icon. Turn on an item on the left.'}</span>}
           {(imgs ?? []).map((x) => (
             <button key={x.k} class={`fake-item ${sel === x.k || (x.k === 'all' && sel === 'general') ? 'sel' : ''}`} title={x.k === 'all' ? 'Combined item' : `${MB_ITEMS.find((m) => m[0] === x.k)?.[1]}: click to change`} onClick={() => select(x.k === 'all' ? 'general' : x.k)}>
               <img alt="" src={dark ? x.dark : x.light} style={{ width: `${x.w / 2}px`, height: `${x.h / 2}px` }} />
@@ -1302,24 +1474,27 @@ function BarPreview({ cfg, sel, select }: { cfg: MenuBarCfg; sel: string; select
           <span class="fake-clock">Sat 9:41</span>
         </span>
       </div>
-      <div class="bar-caption">
-        <span class="hint" style={{ margin: 0 }}>Real size · {Math.round(total)} pt{cfg.combined ? '' : ' · click an item to change it'}
-          {hidden > 0 && <b class="warn"> · {hidden} left out to fit the maximum width</b>}</span>
-        <Seg label="Menu bar" value={dark ? 'dark' : 'light'} options={[['light', 'Light'], ['dark', 'Dark']] as const} onChange={(v) => setDark(v === 'dark')} />
-      </div>
-    </div>
+      <span class="legend">
+        <span>{!n ? 'Turn on an item in the list.' : cfg.combined ? 'One item that opens everything.' : 'Click an item to change it.'}</span>
+        {hidden > 0 && <Flag kind="warn" title="General, Maximum width">{hidden} left out to fit the maximum width</Flag>}
+      </span>
+    </Card>
   )
 }
 
-/** Visual choices: each option shows a small example instead of a plain word. */
+/** Visual choices: each option shows a small example instead of a plain word. A name written
+ *  "Title · detail" gets a wider tile with the detail as a quiet second line. */
 function Tiles<T extends string>({ value, options, onChange, label }: { value: T; options: [T, ComponentChildren, string][]; onChange: (v: T) => void; label: string }) {
   return (
-    <div class="tiles" role="radiogroup" aria-label={label}>
-      {options.map(([v, sample, name]) => (
-        <button key={v} type="button" role="radio" aria-checked={value === v} class={`tile ${value === v ? 'on' : ''}`} onClick={() => onChange(v)}>
-          <span class="tile-sample">{sample}</span><span class="tile-name">{name}</span>
-        </button>
-      ))}
+    <div class={`opts${options.some(([, , name]) => name.includes(' · ')) ? ' wide' : ''}`} role="radiogroup" aria-label={label}>
+      {options.map(([v, sample, name]) => {
+        const [title, detail] = name.split(' · ')
+        return (
+          <button key={v} type="button" role="radio" aria-checked={value === v} class="opt" onClick={() => onChange(v)}>
+            <span class="opt-sample">{sample}</span><span class="opt-name">{title}{detail && <span class="quiet">{detail}</span>}</span>
+          </button>
+        )
+      })}
     </div>
   )
 }
@@ -1327,7 +1502,18 @@ function Tiles<T extends string>({ value, options, onChange, label }: { value: T
 // Example values for the tiles (what each item looks like with a label, an icon, or neither).
 const SAMPLE: Record<string, [string, string]> = { limit: ['5H', '62%'], tokens: ['T', '48M'], net: ['↑', '2.4M'], cpu: ['CPU', '23%'], temp: ['TEMP', '47°'], mem: ['MEM', '61%'], disk: ['SSD', '212G'], battery: ['BAT', '82%'], clock: ['', '9:41'] }
 const SampleIcon = ({ k }: { k: string }) => <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{NAV_ICON[k]}</svg>
-const Ring = ({ word }: { word?: boolean }) => <span class="ring-sample"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="currentColor" /><path d="M4.8 8.3l2 2 4.3-4.6" fill="none" stroke="var(--bg-tile, #fff)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>{word && <span>Done</span>}</span>
+// The agent mark as still samples, in ink: done (a check, a badge, a check in a ring) and the three ways of working.
+const MARK = { width: 16, height: 16, viewBox: '0 0 12 12', fill: 'none', stroke: 'currentColor', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': true } as const
+const DONE_MARK: Record<string, ComponentChildren> = {
+  check: <svg {...MARK} stroke-width="2"><path d="M1.6 6.6l3 3L10.6 3" /></svg>,
+  badge: <svg {...MARK} stroke="none"><circle cx="6" cy="6" r="6" fill="currentColor" /><path d="M3.2 6.2l1.9 1.9 3.6-4" stroke="var(--card)" stroke-width="1.6" /></svg>,
+  ring: <svg {...MARK}><circle cx="6" cy="6" r="5.3" stroke-width="1.1" /><path d="M3.6 6.2l1.6 1.6 3.2-3.5" stroke-width="1.4" /></svg>,
+}
+const WORK_MARK: Record<string, ComponentChildren> = {
+  ring: <svg {...MARK} stroke-width="2"><circle cx="6" cy="6" r="4.6" stroke-opacity=".28" /><path d="M6 1.4a4.6 4.6 0 0 1 4.6 4.6" /></svg>,
+  pulse: <svg {...MARK} stroke-width="1.4"><circle cx="6" cy="6" r="5" stroke-opacity=".3" /><circle cx="6" cy="6" r="2.4" fill="currentColor" stroke="none" /></svg>,
+  dots: <svg {...MARK} stroke="none" fill="currentColor"><circle cx="2" cy="6.6" r="1.4" opacity=".4" /><circle cx="6" cy="5" r="1.4" /><circle cx="10" cy="6.6" r="1.4" opacity=".4" /></svg>,
+}
 
 const SIZE_PRESETS: [number, string][] = [[70, 'Small'], [100, 'Normal'], [140, 'Large'], [200, 'Max']]
 function SizeControl({ id, value, live, save }: { id: string; value: number; live: (v: number) => void; save: (v: number) => void }) {
@@ -1342,7 +1528,8 @@ function SizeControl({ id, value, live, save }: { id: string; value: number; liv
   )
 }
 
-const MbCard = ({ title, children }: { title: string; children: ComponentChildren }) => <section class="mb-card"><h3>{title}</h3><div class="group">{children}</div></section>
+/** A card of setting rows in the Menu bar tab. */
+const MbCard = ({ title, children, span = 12 }: { title: string; children: ComponentChildren; span?: number }) => <Card label={title} span={span}><div class="rows">{children}</div></Card>
 
 /** A slider row: shows the value while dragging, calls `live` on every move and `save` on release. */
 function Slider({ id, label, hint, min, max, step, value, fmt, live, save, reset }: {
@@ -1350,7 +1537,7 @@ function Slider({ id, label, hint, min, max, step, value, fmt, live, save, reset
   live: (v: number) => void; save: (v: number) => void; reset?: () => void
 }) {
   return (
-    <div class="field"><label for={id}>{label}{hint && <div class="hint" style={{ margin: 0 }}>{hint}</div>}</label>
+    <div class="field"><label for={id}>{label}{hint && <span class="quiet">{hint}</span>}</label>
       <span class="slider"><input id={id} type="range" min={min} max={max} step={step} value={value}
         onInput={(e) => live(Number(e.currentTarget.value))} onChange={(e) => save(Number(e.currentTarget.value))} />
         <b class="num">{fmt(value)}</b>{reset && <button class="link-btn" onClick={reset}>Reset</button>}</span></div>
@@ -1375,6 +1562,17 @@ const ITEM_HINT: Record<string, string> = {
   clock: 'Time, and optionally the day and date.',
 }
 
+/** The head of a pane: what it is in one line, and its one control. */
+const PaneHead = ({ k, name, hint, children }: { k: string; name: string; hint: string; children?: ComponentChildren }) => (
+  <section class="card s12">
+    <div class="card-head">
+      <span class="mb-title-icon"><NavIcon k={k} /></span>
+      <div class="lead"><span class="card-take">{name}</span><span class="quiet">{hint}</span></div>
+      {children}
+    </div>
+  </section>
+)
+
 /** One item's settings, in cards: what it shows, its size, its colours (and the clock's format). */
 function ItemPane({ k, cfg, save, live }: { k: string; cfg: MenuBarCfg; save: (c: MenuBarCfg) => void; live: (c: MenuBarCfg) => void }) {
   const name = MB_ITEMS.find((x) => x[0] === k)![1]
@@ -1387,7 +1585,7 @@ function ItemPane({ k, cfg, save, live }: { k: string; cfg: MenuBarCfg; save: (c
   const insideBattery = k === 'battery' && st.label === 'inside'
   const [lab, val] = SAMPLE[k] ?? ['', '']
   const labelTiles: [ItemStyle['label'], ComponentChildren, string][] = k === 'agent'
-    ? [['', <Ring />, 'Ring'], ['text', <Ring word />, 'Ring + word']]
+    ? [['', DONE_MARK.check, 'Mark'], ['text', <>{DONE_MARK.check}<span>Done</span></>, 'Mark and word']]
     : k === 'clock'
       ? [['', <span>{val}</span>, 'Digital'], ['icon', <SampleIcon k="clock" />, 'Analog']]
       : k === 'net'
@@ -1400,57 +1598,58 @@ function ItemPane({ k, cfg, save, live }: { k: string; cfg: MenuBarCfg; save: (c
     ['stacked', <span class="stack2"><span><small>{lab || 'CPU'}</small> {val}</span><span><small>MEM</small> 61%</span></span>, 'Stacked'],
     ['top', <span class="stack2 center"><small>{lab || 'CPU'}</small><span>{val}</span></span>, 'Label on top'],
   ]
+  const hasLayout = k !== 'net' && k !== 'agent' && !insideBattery
+  const colour = (
+    <MbCard title="Colour" span={5}>
+      {k === 'agent' && <div class="field"><label for="ringc" title="Off: the menu bar's own colour; the shapes still differ.">State colours<span class="quiet">Blue working, amber needs you, green done</span></label>
+        <input id="ringc" type="checkbox" checked={cfg.ring_color} onChange={(e) => save({ ...cfg, ring_color: e.currentTarget.checked })} /></div>}
+      {(k !== 'agent' || st.label === 'text' || st.label === 'icon') && <div class="field"><span>{k === 'agent' ? 'Word' : insideBattery ? 'Battery' : 'Number'}</span><ColorPick label="Number colour" value={st.color} onChange={(v) => save(with_({ color: v }))} /></div>}
+      {hasLayout && <div class="field"><span>{k === 'clock' ? 'Icon' : 'Label'}</span><ColorPick label="Label colour" value={st.label_color} onChange={(v) => save(with_({ label_color: v }))} /></div>}
+    </MbCard>
+  )
   return (
-    <div class="mb-pane">
-      <div class="mb-pane-head">
-        <div class="mb-title"><span class="mb-title-icon"><NavIcon k={k} /></span><div><h2>{name}</h2><span class="hint" style={{ margin: 0 }}>{ITEM_HINT[k]}</span></div></div>
-        <label class="switch"><span>{on ? 'Shown' : 'Hidden'}</span><input type="checkbox" class="toggle" checked={on} onChange={() => save({ ...cfg, items: on ? cfg.items.filter((x) => x !== k) : [...cfg.items, k] })} /></label>
-      </div>
+    <div class="grid">
+      <PaneHead k={k} name={name} hint={ITEM_HINT[k]}>
+        <label class="switch"><span class="stat-label">{on ? 'In the menu bar' : 'Hidden'}</span><input type="checkbox" class="sw" checked={on} onChange={() => save({ ...cfg, items: on ? cfg.items.filter((x) => x !== k) : [...cfg.items, k] })} /></label>
+      </PaneHead>
       {on ? <>
-        <MbCard title="Show as">
-          <div class="field col"><Tiles label="Label" value={st.label as ItemStyle['label']} options={labelTiles} onChange={(v) => save(with_({ label: v }))} /></div>
-          {k !== 'net' && k !== 'agent' && !insideBattery && <div class="field col"><span class="field-label">Layout</span><Tiles label="Layout" value={layout} options={layoutTiles} onChange={(v) => save(with_({ layout: v }))} /></div>}
-          {k === 'net' && <div class="field"><label for="mbn">Upload over download<div class="hint" style={{ margin: 0 }}>One narrow column instead of two side by side.</div></label>
-            <input id="mbn" type="checkbox" checked={cfg.net_stack} onChange={(e) => save({ ...cfg, net_stack: e.currentTarget.checked })} /></div>}
-        </MbCard>
-        {k === 'agent' && <MbCard title="Look">
-          <div class="field col"><span class="field-label">While working</span><Tiles label="While working" value={cfg.agent_motion || 'ring'} onChange={(v) => save({ ...cfg, agent_motion: v })} options={[
-            ['ring', <span class="look-demo look-ring" />, 'Ring'], ['pulse', <span class="look-demo look-pulse" />, 'Pulse'], ['dots', <span class="look-demo look-dots"><i /><i /><i /></span>, 'Dots']]} /></div>
-          <div class="field col"><span class="field-label">When done, until you look</span><Tiles label="When done" value={['check', 'badge', 'ring'].includes(cfg.agent_done) ? cfg.agent_done : 'check'} onChange={(v) => save({ ...cfg, agent_done: v })} options={[
-            ['check', <svg width="16" height="16" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1.6 6.6l3 3L10.6 3" /></svg>, 'Check'],
-            ['badge', <svg width="16" height="16" viewBox="0 0 12 12"><circle cx="6" cy="6" r="6" fill="currentColor" /><path d="M3.2 6.2l1.9 1.9 3.6-4" fill="none" stroke="var(--card)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>, 'Badge'],
-            ['ring', <svg width="16" height="16" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="5.3" stroke-width="1.1" /><path d="M3.6 6.2l1.6 1.6 3.2-3.5" stroke-width="1.4" /></svg>, 'Ring']]} /></div>
-          {IS_MAC && <div class="field"><label for="mba" title="Played by macOS itself, so it costs DeviceTally nothing. Off, or with Reduce Motion: a still mark.">Animate while working</label>
-            <input id="mba" type="checkbox" checked={cfg.agent_animate} onChange={(e) => save({ ...cfg, agent_animate: e.currentTarget.checked })} /></div>}
-        </MbCard>}
-        <MbCard title="Size">
+        <Card span={hasLayout || k === 'agent' ? 7 : 12} label={k === 'agent' ? 'Show as' : 'Label'}>
+          <Tiles label="Label" value={st.label as ItemStyle['label']} options={labelTiles} onChange={(v) => save(with_({ label: v }))} />
+          {k === 'net' && <div class="rows"><div class="field"><label for="mbn">Upload over download<span class="quiet">One narrow column instead of two side by side</span></label>
+            <input id="mbn" type="checkbox" checked={cfg.net_stack} onChange={(e) => save({ ...cfg, net_stack: e.currentTarget.checked })} /></div></div>}
+        </Card>
+        {hasLayout && <Card span={5} label="Layout"><Tiles label="Layout" value={layout} options={layoutTiles} onChange={(v) => save(with_({ layout: v }))} /></Card>}
+        {k === 'agent' && <>
+          {colour}
+          <Card span={6} label="While working"><Tiles label="While working" value={cfg.agent_motion || 'ring'} onChange={(v) => save({ ...cfg, agent_motion: v })} options={[
+            ['ring', WORK_MARK.ring, 'Ring'], ['pulse', WORK_MARK.pulse, 'Pulse'], ['dots', WORK_MARK.dots, 'Dots']]} />
+            {IS_MAC && <div class="rows"><div class="field"><label for="mba" title="Played by macOS itself, so it costs DeviceTally nothing. Off, or with Reduce Motion: a still mark.">Animate while working<span class="quiet">Played by macOS, at no cost to DeviceTally</span></label>
+              <input id="mba" type="checkbox" checked={cfg.agent_animate} onChange={(e) => save({ ...cfg, agent_animate: e.currentTarget.checked })} /></div></div>}
+          </Card>
+          <Card span={6} label="When done, until you look"><Tiles label="When done" value={['check', 'badge', 'ring'].includes(cfg.agent_done) ? cfg.agent_done : 'check'} onChange={(v) => save({ ...cfg, agent_done: v })} options={[
+            ['check', DONE_MARK.check, 'Check'], ['badge', DONE_MARK.badge, 'Badge'], ['ring', DONE_MARK.ring, 'Ring']]} /></Card>
+        </>}
+        <MbCard title="Size" span={7}>
           <div class="field"><SizeControl id={`sz-${k}`} value={Math.round((st.scale || 1) * 100)} live={(v) => live(with_({ scale: v / 100 }))} save={(v) => save(with_({ scale: v / 100 }))} /></div>
         </MbCard>
-        <MbCard title="Colour">
-          {k === 'agent' && <div class="field"><label for="ringc">State colours<div class="hint" style={{ margin: 0 }}>Blue working, amber needs you, green done. Off: the menu bar's own colour; the shapes still differ.</div></label>
-            <input id="ringc" type="checkbox" checked={cfg.ring_color} onChange={(e) => save({ ...cfg, ring_color: e.currentTarget.checked })} /></div>}
-          {(k !== 'agent' || st.label === 'text' || st.label === 'icon') && <div class="field"><span>{k === 'agent' ? 'Word' : insideBattery ? 'Battery' : 'Number'}</span><ColorPick label="Number colour" value={st.color} onChange={(v) => save(with_({ color: v }))} /></div>}
-          {k !== 'net' && k !== 'agent' && !insideBattery && <div class="field"><span>{k === 'clock' ? 'Icon' : 'Label'}</span><ColorPick label="Label colour" value={st.label_color} onChange={(v) => save(with_({ label_color: v }))} /></div>}
-        </MbCard>
+        {k !== 'agent' && colour}
         {k === 'clock' && st.label !== 'icon' && <MbCard title="Format">
           <div class="field"><span>Hours</span><Seg label="Hours" value={c.hour12 ? '12' : '24'} options={[['24', '24-hour'], ['12', '12-hour']] as const} onChange={(v) => clock({ hour12: v === '12' })} /></div>
           {c.hour12 && <div class="field"><label for="ck-ampm">Show AM/PM</label><input id="ck-ampm" type="checkbox" checked={c.ampm} onChange={(e) => clock({ ampm: e.currentTarget.checked })} /></div>}
-          <div class="field"><label for="ck-wd">Day of the week (Sat)</label><input id="ck-wd" type="checkbox" checked={c.weekday} onChange={(e) => clock({ weekday: e.currentTarget.checked })} /></div>
-          <div class="field"><label for="ck-d">Date (4)</label><input id="ck-d" type="checkbox" checked={c.day} onChange={(e) => clock({ day: e.currentTarget.checked })} /></div>
-          <div class="field"><label for="ck-m">Month (Oct)</label><input id="ck-m" type="checkbox" checked={c.month} onChange={(e) => clock({ month: e.currentTarget.checked })} /></div>
-          <Slider id="ck-sp" label="Space between parts" hint="Tightens a long date and time without changing the other items." min={0} max={3} step={1}
+          <div class="field"><label for="ck-wd">Day of the week<span class="quiet">Sat</span></label><input id="ck-wd" type="checkbox" checked={c.weekday} onChange={(e) => clock({ weekday: e.currentTarget.checked })} /></div>
+          <div class="field"><label for="ck-d">Date<span class="quiet">4</span></label><input id="ck-d" type="checkbox" checked={c.day} onChange={(e) => clock({ day: e.currentTarget.checked })} /></div>
+          <div class="field"><label for="ck-m">Month<span class="quiet">Oct</span></label><input id="ck-m" type="checkbox" checked={c.month} onChange={(e) => clock({ month: e.currentTarget.checked })} /></div>
+          <Slider id="ck-sp" label="Space between parts" hint="Tightens a long date and time" min={0} max={3} step={1}
             value={CLOCK_SPACING.indexOf(c.spacing ?? '') < 0 ? 2 : CLOCK_SPACING.indexOf(c.spacing ?? '')} fmt={(v) => ['Tight', 'Thin', 'Normal', 'Wide'][v]}
             live={(v) => live({ ...cfg, clock: { ...c, spacing: CLOCK_SPACING[v] } })} save={(v) => clock({ spacing: CLOCK_SPACING[v] })} />
         </MbCard>}
-        {k === 'agent' && <AgentAlerts cfg={cfg} save={save} live={live} />}
-        {k === 'disk' && <DiskAlert cfg={cfg} save={save} />}
-        <p class="hint">{k === 'agent' ? <>A ring turns while an agent works, ! when it needs you, ✓ when it's done. Click it in the menu bar to see each agent.</>
-          : <><b>Auto</b> colour follows the menu bar. Drag items in the list on the left to reorder them.{(k === 'battery' || k === 'clock') && " Using DeviceTally's? Hide macOS's own in System Settings → Control Center."}</>}</p>
-      </> : <>
-        <div class="empty-pane"><p>Not in your menu bar.</p><button class="btn primary" onClick={() => save({ ...cfg, items: [...cfg.items, k] })}>Add to menu bar</button></div>
-        {k === 'agent' && <AgentAlerts cfg={cfg} save={save} live={live} />}
-        {k === 'disk' && <DiskAlert cfg={cfg} save={save} />}
-      </>}
+      </> : (
+        <div class="state frame s12"><span>{name} is not in your menu bar.</span><button class="btn primary" onClick={() => save({ ...cfg, items: [...cfg.items, k] })}>Add to menu bar</button></div>
+      )}
+      {k === 'agent' && <AgentAlerts span={on ? 5 : 12} />}
+      {k === 'disk' && <DiskAlert cfg={cfg} save={save} />}
+      {on && <span class="quiet s12">{k === 'agent' ? 'In the menu bar: a turning ring while an agent works, an exclamation mark when it needs you, a check when it is done. Click it to see each agent.'
+        : <>The first colour follows the menu bar. Drag items in the list to reorder them.{(k === 'battery' || k === 'clock') && " Using DeviceTally's? Hide macOS's own in System Settings, Control Center."}</>}</span>}
     </div>
   )
 }
@@ -1458,21 +1657,23 @@ function ItemPane({ k, cfg, save, live }: { k: string; cfg: MenuBarCfg; save: (c
 /** Settings shared by every item: one item or several, size, spacing, typeface. */
 function GeneralPane({ cfg, save, live }: { cfg: MenuBarCfg; save: (c: MenuBarCfg) => void; live: (c: MenuBarCfg) => void }) {
   return (
-    <div class="mb-pane">
-      <div class="mb-pane-head"><div class="mb-title"><span class="mb-title-icon"><NavIcon k="general" /></span><div><h2>General</h2><span class="hint" style={{ margin: 0 }}>For every item. Each item's own look is under its name.</span></div></div></div>
-      <div class="field" style={{ justifyContent: 'flex-end', padding: 0, border: 0 }}>
+    <div class="grid">
+      <PaneHead k="general" name="General" hint="For every item. Each item's own look is under its name.">
         <button class="btn" title="Keeps your items and their order" onClick={() => save({ ...cfg, font: 'system', weight: 'regular', label_color: '', value_color: '', ring_color: false, labels: true, layout: 'row', scale: 0, gap_pt: null, agent_motion: 'ring', agent_animate: true, agent_done: 'check', styles: {} })}>Reset to the default look</button>
-      </div>
-      <MbCard title="Items">
-        <div class="field col"><Tiles label="Items" value={cfg.combined ? 'one' : 'separate'} onChange={(v) => save({ ...cfg, combined: v === 'one' })} options={[
-          ['separate', <span class="sep-sample"><i /><i /><i /></span>, 'Separate items · each opens its own panel'],
-          ['one', <span class="sep-sample one"><i /></span>, 'One combined item · opens everything'],
-        ]} /></div>
-        {cfg.combined && <Slider id="mbw" label="Maximum width" hint="Items past it are left out. macOS hides a whole item that doesn't fit next to the notch, so a limit keeps the first items visible." min={80} max={1000} step={10} value={cfg.max_width > 0 ? cfg.max_width : 1000} fmt={(v) => (v >= 1000 ? 'No limit' : `${v} pt`)}
-          live={(v) => live({ ...cfg, max_width: v >= 1000 ? 0 : v })} save={(v) => save({ ...cfg, max_width: v >= 1000 ? 0 : v })} />}
-      </MbCard>
-      <MbCard title="Text size">
+      </PaneHead>
+      <Card span={12} label="Items">
+        <Tiles label="Items" value={cfg.combined ? 'one' : 'separate'} onChange={(v) => save({ ...cfg, combined: v === 'one' })} options={[
+          ['separate', <span class="sep-sample"><i /><i /><i /></span>, 'Separate items · Each opens its own panel'],
+          ['one', <span class="sep-sample one"><i /></span>, 'One combined item · Opens everything'],
+        ]} />
+        {cfg.combined && <div class="rows"><Slider id="mbw" label="Maximum width" hint="Items past it are left out, so the first ones stay visible next to the notch" min={80} max={1000} step={10} value={cfg.max_width > 0 ? cfg.max_width : 1000} fmt={(v) => (v >= 1000 ? 'No limit' : `${v} pt`)}
+          live={(v) => live({ ...cfg, max_width: v >= 1000 ? 0 : v })} save={(v) => save({ ...cfg, max_width: v >= 1000 ? 0 : v })} /></div>}
+      </Card>
+      <MbCard title="Text size" span={7}>
         <div class="field"><SizeControl id="mbs" value={Math.round(presetScale(cfg) * 100)} live={(v) => live({ ...cfg, scale: v / 100 })} save={(v) => save({ ...cfg, scale: v / 100 })} /></div>
+      </MbCard>
+      <MbCard title="Spacing" span={5}>
+        <Slider id="mbg" label="Between items" hint={cfg.combined ? undefined : '0 puts them right next to each other'} min={0} max={12} step={0.5} value={presetGap(cfg)} fmt={(v) => `${v} pt`} live={(v) => live({ ...cfg, gap_pt: v })} save={(v) => save({ ...cfg, gap_pt: v })} />
       </MbCard>
       <MbCard title="Typeface">
         <div class="field"><span>Weight</span><Seg label="Weight" value={cfg.weight} options={[['regular', 'Regular'], ['medium', 'Medium'], ['bold', 'Bold']] as const} onChange={(v) => save({ ...cfg, weight: v })} /></div>
@@ -1480,22 +1681,19 @@ function GeneralPane({ cfg, save, live }: { cfg: MenuBarCfg; save: (c: MenuBarCf
           <select id="mbf" value={cfg.font} onChange={(e) => save({ ...cfg, font: e.currentTarget.value })}>
             {FONTS.map(([k, l, css]) => <option key={k} value={k} style={{ fontFamily: css }}>{l}</option>)}
           </select></div>
-        <div class="field"><label for="mbl">Labels when an item says "Default"<div class="hint" style={{ margin: 0 }}>T, CPU, MEM, arrows; spelled out with Label on top.</div></label>
+        <div class="field"><label for="mbl">Labels when an item says "Default"<span class="quiet">T, CPU, MEM, arrows; spelled out with Label on top</span></label>
           <input id="mbl" type="checkbox" checked={cfg.labels} onChange={(e) => save({ ...cfg, labels: e.currentTarget.checked })} /></div>
-      </MbCard>
-      <MbCard title="Spacing">
-        <Slider id="mbg" label="Between items" hint={cfg.combined ? undefined : "The gap between DeviceTally\u2019s menu-bar items. 0 puts them right next to each other."} min={0} max={12} step={0.5} value={presetGap(cfg)} fmt={(v) => `${v} pt`} live={(v) => live({ ...cfg, gap_pt: v })} save={(v) => save({ ...cfg, gap_pt: v })} />
       </MbCard>
     </div>
   )
 }
 
 /** Agent notifications and sounds (inside Agent status; they work whether or not the ring is shown). */
-function AgentAlerts(_: { cfg: MenuBarCfg; save: (c: MenuBarCfg) => void; live: (c: MenuBarCfg) => void }) {
+function AgentAlerts({ span }: { span: number }) {
   return (
-    <MbCard title="Notifications and sounds">
-      <div class="field"><span>Per project and event, with sounds, quiet hours and your phone</span>
-        <button class="btn primary" onClick={() => window.dispatchEvent(new CustomEvent('dt:tab', { detail: 'alerts' }))}>Alerts →</button></div>
+    <MbCard title="Notifications and sounds" span={span}>
+      <div class="field"><span>Alerts<span class="quiet">Per project and event, with sounds, quiet hours and your phone</span></span>
+        <button class="btn" onClick={() => window.dispatchEvent(new CustomEvent('dt:tab', { detail: 'alerts' }))}>Open Alerts</button></div>
     </MbCard>
   )
 }
@@ -1504,7 +1702,7 @@ function AgentAlerts(_: { cfg: MenuBarCfg; save: (c: MenuBarCfg) => void; live: 
 function DiskAlert({ cfg, save }: { cfg: MenuBarCfg; save: (c: MenuBarCfg) => void }) {
   return (
     <MbCard title="Alert">
-      <div class="field"><label for="mbdk">Notify when the disk is filling up<div class="hint" style={{ margin: 0 }}>At 80% and 90% full.</div></label>
+      <div class="field"><label for="mbdk">Notify when the disk is filling up<span class="quiet">At 80% and 90% full</span></label>
         <input id="mbdk" type="checkbox" checked={cfg.alerts.disk_alert} onChange={(e) => save({ ...cfg, alerts: { ...cfg.alerts, disk_alert: e.currentTarget.checked } })} /></div>
     </MbCard>
   )
@@ -1543,18 +1741,14 @@ function OtherOsPane({ cfg }: { cfg: MenuBarCfg }) {
     return () => clearInterval(t)
   }, [cfg])
   return (
-    <div class="mb-pane">
-      <MbCard title={IS_LINUX ? 'In the top bar' : 'In the system tray'}>
-        <div class="field col"><span class="hint" style={{ margin: 0 }}>{IS_LINUX ? 'Next to the DeviceTally icon:' : 'When you point at the DeviceTally icon:'}</span>
-          <div class="os-preview num">{text || 'Only the DeviceTally icon'}</div></div>
-        <p class="hint" style={{ margin: 0 }}>Turn items on or off and drag them into order on the left. Colours, fonts, sizes and separate items are macOS-only.</p>
-      </MbCard>
-      <MbCard title="Opening DeviceTally">
-        <p class="hint" style={{ margin: 0 }}>{IS_LINUX
-          ? 'Click the DeviceTally icon to open its menu, then Open DeviceTally. (Linux trays open the menu on click.)'
-          : 'Click the DeviceTally icon, or right-click it for its menu.'}</p>
-        {IS_LINUX && <p class="hint" style={{ margin: 0 }}>Don't see the icon on GNOME (e.g. Debian or Fedora)? Install and turn on the "AppIndicator and KStatusNotifierItem Support" extension. Ubuntu has it on already.</p>}
-      </MbCard>
+    <div class="grid">
+      <Card span={12} label={IS_LINUX ? 'In the top bar, next to the DeviceTally icon' : 'When you point at the DeviceTally icon'} take={cfg.items.length ? `${cfg.items.length} ${cfg.items.length === 1 ? 'item' : 'items'} shown as text` : 'Only the DeviceTally icon'}>
+        <div class="os-preview num">{text || 'Only the DeviceTally icon'}</div>
+        <span class="quiet">Turn items on or off and drag them into order in the list. Colours, fonts, sizes and separate items are macOS-only.</span>
+      </Card>
+      <Card span={12} label="Opening DeviceTally" take={IS_LINUX ? 'Click the icon, then Open DeviceTally' : 'Click the icon, or right-click it for its menu'}>
+        {IS_LINUX && <span class="quiet">Linux trays open the menu on click. No icon on GNOME (Debian, Fedora)? Install and turn on the "AppIndicator and KStatusNotifierItem Support" extension; Ubuntu has it on already.</span>}
+      </Card>
     </div>
   )
 }
@@ -1615,7 +1809,8 @@ function MenuBarTab() {
     window.addEventListener('pointerup', up)
     window.addEventListener('pointercancel', up)
   }
-  if (!cfg) return null
+  const title = IS_MAC ? 'Menu bar' : 'Tray'
+  if (!cfg) return <div class="page"><div class="page-head" data-tauri-drag-region><h1>{title}</h1></div></div>
   const save = (next: MenuBarCfg) => { setCfg(next); liveWant.current = null; invoke('set_menubar', { cfg: next }) }
   // While dragging: the real menu bar follows too (not saved until release), one update at a time.
   const live = (next: MenuBarCfg) => {
@@ -1635,26 +1830,27 @@ function MenuBarTab() {
   saveRef.current = save
   const navItem = (k: string, l: string, on?: boolean) => (
     <div key={k} data-reorder={on ? k : undefined} class={`mb-nav-item ${sel === k ? 'active' : ''} ${on === false ? 'off' : ''} ${drag?.k === k ? 'dragging' : ''} ${drag && drag.over === k && drag.k !== k ? 'drop-here' : ''}`}>
-      {on === true && <span class="grip" title="Drag to reorder" onPointerDown={(e) => { e.preventDefault(); startDrag(k) }}>⋮⋮</span>}
+      {on === true && <span class="grip" title="Drag to reorder" onPointerDown={(e) => { e.preventDefault(); startDrag(k) }}><svg width="6" height="12" viewBox="0 0 6 12" fill="currentColor" aria-hidden="true"><circle cx="1.2" cy="2" r="1.1" /><circle cx="4.8" cy="2" r="1.1" /><circle cx="1.2" cy="6" r="1.1" /><circle cx="4.8" cy="6" r="1.1" /><circle cx="1.2" cy="10" r="1.1" /><circle cx="4.8" cy="10" r="1.1" /></svg></span>}
       <button class="mb-nav-btn" onClick={() => setSel(k)}><NavIcon k={k} /><span>{l}</span></button>
-      {on !== undefined && <input type="checkbox" class="toggle" aria-label={`Show ${l}`} title={on ? 'Shown in the menu bar' : 'Not shown'} checked={on} onChange={() => toggle(k)} />}
+      {on !== undefined && <input type="checkbox" class="sw" aria-label={`Show ${l}`} title={on ? 'Shown in the menu bar' : 'Not shown'} checked={on} onChange={() => toggle(k)} />}
     </div>
   )
   return (
-    <div class="mb-split">
-      <nav class="mb-side" aria-label="Menu bar sections">
-        {navItem('general', 'General')}
-        <div class="mb-nav-h">In the menu bar <span class="mb-nav-sub">drag to reorder</span></div>
-        {shown.map(([k, l]) => navItem(k, l, true))}
-        {!shown.length && <div class="hint" style={{ margin: '2px 10px' }}>Nothing yet</div>}
-        {hidden.length > 0 && <div class="mb-nav-h">More</div>}
-        {hidden.map(([k, l]) => navItem(k, l, false))}
-      </nav>
-      <div class="mb-main">
-        {!IS_MAC ? <OtherOsPane cfg={cfg} /> : <>
-          <div class="mb-top"><BarPreview cfg={cfg} sel={sel} select={setSel} /></div>
-          {sel === 'general' ? <GeneralPane cfg={cfg} save={save} live={live} />
-            : <ItemPane k={sel} cfg={cfg} save={save} live={live} />}</>}
+    <div class="page">
+      <div class="page-head" data-tauri-drag-region><h1>{title}</h1></div>
+      {IS_MAC && <div class="mbx-top"><BarPreview cfg={cfg} sel={sel} select={setSel} /></div>}
+      <div class={`mbx-cols${IS_MAC ? '' : ' plain'}`}>
+        <nav class="card mbx-list" aria-label="Menu bar sections">
+          {IS_MAC && navItem('general', 'General')}
+          <div class="mbx-h">{IS_MAC ? 'In the menu bar' : 'Shown'}<span class="quiet">drag to reorder</span></div>
+          {shown.map(([k, l]) => navItem(k, l, true))}
+          {!shown.length && <div class="quiet mbx-none">Nothing yet</div>}
+          {hidden.length > 0 && <div class="mbx-h">More</div>}
+          {hidden.map(([k, l]) => navItem(k, l, false))}
+        </nav>
+        {!IS_MAC ? <OtherOsPane cfg={cfg} />
+          : sel === 'general' ? <GeneralPane cfg={cfg} save={save} live={live} />
+          : <ItemPane k={sel} cfg={cfg} save={save} live={live} />}
       </div>
     </div>
   )
@@ -1668,30 +1864,28 @@ function SettingsTab({ st, refresh, signIn }: { st: Status; refresh: () => void;
     return (
       <div class="page">
         <div class="page-head" data-tauri-drag-region><h1>Settings</h1></div>
-        {st.local && !adminSignIn ? null : adminSignIn ? <div class="embedded-signin"><SignIn back={() => setAdminSignIn(false)} done={refresh} /></div> : (
-          <section class="section"><h2>Admin</h2>
-            <div class="group"><div class="field">
-              <span>Not signed in. This window shows this computer only.</span>
-              <button class="btn primary" onClick={() => setAdminSignIn(true)}>Sign in as admin</button>
-            </div></div>
-          </section>
-        )}
-        {st.this_device_connected && <DeviceSettings st={st} refresh={refresh} />}
-        {st.local && <LocalGroup refresh={refresh} />}
-        <ModulesGroup />
-        <AppGroup />
+        {adminSignIn && <div class="embedded-signin"><SignIn back={() => setAdminSignIn(false)} done={refresh} /></div>}
+        <div class="grid">
+          {!st.local && !adminSignIn && <Card span={6} label="Admin" take="This window shows this computer only" right={<button class="btn primary" onClick={() => setAdminSignIn(true)}>Sign in as admin</button>} />}
+          {st.this_device_connected && <DeviceSettings st={st} refresh={refresh} />}
+          {st.local && <LocalGroup refresh={refresh} />}
+          <ModulesGroup />
+          <AppGroup />
+        </div>
       </div>
     )
   }
   return (
     <div class="page">
       <div class="page-head" data-tauri-drag-region><h1>Settings</h1></div>
-      <ConnectionGroup st={st} refresh={refresh} />
-      <ServerGroup />
-      {st.this_device_connected && <LockGroup />}
-      <ModulesGroup />
-      <AppGroup />
-      <AdminSettings openPrompts={() => setPrompts(true)} />
+      <div class="grid">
+        <ConnectionGroup st={st} refresh={refresh} />
+        <ServerGroup />
+        {st.this_device_connected && <LockGroup />}
+        <AppGroup />
+        <ModulesGroup />
+        <AdminSettings openPrompts={() => setPrompts(true)} />
+      </div>
     </div>
   )
 }
@@ -1701,10 +1895,12 @@ const MODULES: [keyof Modules, string, string][] = [
   ['usage', 'Usage and cost', 'Reads usage every 5 min'],
   ['system', 'System monitor', 'Network, CPU, memory, battery, clock'],
   ['storage', 'Storage', 'Free space once a day, disk alerts'],
-  ['devices', 'Devices', 'Other computers\' health (admin)'],
+  ['devices', 'Devices', 'Other computers\' health, for the admin'],
 ]
+// What DeviceTally allows itself with everything on.
+const SELF_BUDGET = { mb: 150, cpu: 1 }
 
-/** DeviceTally's own footprint right now, so "light" is something you can check. */
+/** DeviceTally's own footprint right now against its budget, so "light" is something you can check. */
 function SelfUsage() {
   const [u, setU] = useState<[number, number] | null>(null)
   useEffect(() => {
@@ -1714,10 +1910,11 @@ function SelfUsage() {
     return () => clearInterval(t)
   }, [])
   if (!u) return null
+  const mb = Math.round(u[0] / 1e6)
   return (
-    <div class="field" title="This window adds its own web view while it is open; with it closed, only the menu bar part runs.">
-      <span>DeviceTally right now<div class="hint" style={{ margin: 0 }}>Memory and CPU of the app itself</div></span>
-      <span class="strip-stats" style={{ gridAutoColumns: 'auto' }}><Stat value={Math.round(u[0] / 1e6)} unit="MB" label="Memory" /><Stat value={u[1].toFixed(1)} unit="%" label="CPU" /></span>
+    <div class="self" title="DeviceTally itself, right now. This window adds its own web view while it is open; with it closed, only the menu bar part runs.">
+      <span class="stat-label">Memory</span><PaceBar used={mb / SELF_BUDGET.mb} /><span class="num">{mb} MB of {SELF_BUDGET.mb}</span>
+      <span class="stat-label">CPU</span><PaceBar used={u[1] / SELF_BUDGET.cpu} /><span class="num">{u[1].toFixed(1)}% of {SELF_BUDGET.cpu}%</span>
     </div>
   )
 }
@@ -1728,22 +1925,21 @@ function ModulesGroup() {
   useEffect(() => { invoke<Modules>('get_modules').then(setM, () => {}) }, [])
   if (!m) return null
   const set = (n: Modules) => { setM(n); invoke('set_modules', { modules: n }).then(() => window.dispatchEvent(new Event('dt:modules'))) }
-  const light = !m.usage && !m.system && !m.storage && !m.devices
+  const count = MODULES.filter(([k]) => m[k]).length
   return (
-    <section class="section"><h2>What DeviceTally does</h2>
-      <div class="group">
-        <SelfUsage />
-        <div class="field"><span>Agent alerts<div class="hint" style={{ margin: 0 }}>Always on</div></span><span class="val">On</span></div>
+    <Card span={6} label="What DeviceTally does" take={count ? `Agent alerts and ${count} of ${MODULES.length} modules` : 'Agent alerts only'}
+      right={<span class="btn-row">
+        <button class="btn" disabled={!count} onClick={() => set({ usage: false, system: false, storage: false, devices: false })} title="Only the agent ring and its alerts: no timers, no sampling">Alerts only</button>
+        <button class="btn" disabled={count === MODULES.length} onClick={() => set({ usage: true, system: true, storage: true, devices: true })}>Everything</button></span>}>
+      <SelfUsage />
+      <div class="rows">
+        <div class="field"><span>Agent alerts<span class="quiet">The mark in the menu bar and its alerts</span></span><Flag kind="ok">Always on</Flag></div>
         {MODULES.map(([k, label, hint]) => (
-          <div class="field" key={k}><label for={`mod-${k}`}>{label}<div class="hint" style={{ margin: 0 }}>{hint}</div></label>
+          <div class="field" key={k}><label for={`mod-${k}`}>{label}<span class="quiet">{hint}</span></label>
             <input id={`mod-${k}`} type="checkbox" checked={m[k]} onChange={(e) => set({ ...m, [k]: e.currentTarget.checked })} /></div>
         ))}
-        <div class="field">
-          <button class="btn" disabled={light} onClick={() => set({ usage: false, system: false, storage: false, devices: false })} title="Only the agent ring and its alerts: no timers, no sampling">Agent alerts only</button>
-          <button class="btn" disabled={m.usage && m.system && m.storage && m.devices} onClick={() => set({ usage: true, system: true, storage: true, devices: true })}>Everything</button>
-        </div>
       </div>
-    </section>
+    </Card>
   )
 }
 
@@ -1751,13 +1947,12 @@ function ModulesGroup() {
 function LocalGroup({ refresh }: { refresh: () => void }) {
   const [open, setOpen] = useState(false)
   return (
-    <section class="section"><h2>Just this computer</h2>
-      <div class="group">
-        <div class="field"><span>DeviceTally runs without a server: usage is counted on this computer and nothing leaves it.<div class="hint" style={{ margin: 0 }}>Cost estimates and other computers need a server. Connecting later uploads the history kept here.</div></span>
-          {!open && <button class="btn" onClick={() => setOpen(true)}>Connect to a server</button>}</div>
-      </div>
-      {open && <div class="embedded-signin"><Onboarding done={() => { setOpen(false); refresh() }} /></div>}
-    </section>
+    <>
+      <Card span={6} label="Just this computer" take="Nothing leaves this computer" right={!open ? <button class="btn" onClick={() => setOpen(true)}>Connect to a server</button> : undefined}>
+        <span class="quiet">Usage is counted here, without a server. Cost estimates and other computers need one; connecting later uploads the history kept here.</span>
+      </Card>
+      {open && <div class="embedded-signin s12"><Onboarding done={() => { setOpen(false); refresh() }} /></div>}
+    </>
   )
 }
 
@@ -1775,16 +1970,15 @@ function ServerBanner() {
     window.addEventListener('dt:server-updated', hide)
     return () => window.removeEventListener('dt:server-updated', hide)
   }, [])
-  if (done) return <div class="banner" role="status"><span>✓ Server updated. Reopen a tab to load it.</span><button class="btn" onClick={() => location.reload()}>Reload</button></div>
+  if (done) return <div class="notice top good" role="status"><StateMark state="done" /><span><b>Server updated.</b> Reload to use it.</span><button class="btn" onClick={() => location.reload()}>Reload</button></div>
   if (!state || (state.server && !newer(state.bundled, state.server))) return null
   return (
-    <div class="banner" role="status">
-      <div style={{ flex: 1 }}>
-        <span>{state.server ? `Your server is version ${state.server}; this app needs ${state.bundled}.` : `Your server is older than this app (${state.bundled}).`} Some screens can't load until it's updated.</span>
-        {state.host === 'node' && <span> {SELF_HOSTED_UPDATE}</span>}
-        {open && <UpdateServerForm close={() => setOpen(false)} done={() => setDone(true)} />}
-      </div>
+    <div class={`notice top${open ? ' col' : ''}`} role="status">
+      <i class="dot" style={{ background: 'var(--c-wait)' }} />
+      <span><b>{state.server ? `Your server is on ${state.server}; this app needs ${state.bundled}.` : `Your server is older than this app (${state.bundled}).`}</b> Some screens can't load until it's updated.
+        {state.host === 'node' && <span class="quiet"> {SELF_HOSTED_UPDATE}</span>}</span>
       {!open && state.host !== 'node' && <button class="btn primary" onClick={() => setOpen(true)}>Update server</button>}
+      {open && <UpdateServerForm close={() => setOpen(false)} done={() => setDone(true)} />}
     </div>
   )
 }
