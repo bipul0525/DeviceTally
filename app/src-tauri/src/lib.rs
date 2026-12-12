@@ -2831,12 +2831,14 @@ async fn current_panel(state: State<'_, AppState>) -> Result<String, String> {
 /// Popover height per panel: the full summary is tall, a module's panel shorter.
 fn panel_height(panel: &str) -> f64 {
     match panel {
-        "all" | "tokens" => 600.0,
-        "agent" => 540.0,
-        "net" => 640.0,
-        "clock" => 380.0,
-        "disk" => 340.0,
-        _ => 460.0,
+        "all" | "net" => 620.0,
+        "agent" => 600.0,
+        "tokens" => 520.0,
+        "mem" => 460.0,
+        "clock" => 430.0,
+        "disk" => 360.0,
+        "battery" => 340.0,
+        _ => 440.0, // cpu, temp
     }
 }
 
