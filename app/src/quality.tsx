@@ -25,7 +25,7 @@ export function QualityTab() {
   const [err, setErr] = useState('')
   const [days, setDays] = useState(30)
   const [model, setModel] = useState('')
-  useEffect(() => { setD(null); invoke<Drift>('quality_drift', { days }).then(setD, (e) => setErr(String(e))) }, [days])
+  useEffect(() => { setD(null); setErr(''); invoke<Drift>('quality_drift', { days }).then(setD, (e) => setErr(String(e))) }, [days])
   const head = (
     <div class="page-head" data-tauri-drag-region><h1>Quality</h1>
       {d && d.models.length > 1 && <select aria-label="Model" value={model} onChange={(e) => setModel(e.currentTarget.value)}><option value="">All models</option>{d.models.map((m) => <option key={m} value={m}>{modelName(m)}</option>)}</select>}

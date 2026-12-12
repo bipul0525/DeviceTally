@@ -94,7 +94,7 @@ impl Receipt {
     pub fn of(session: &serde_json::Value) -> Option<Receipt> {
         let d = session.get("detail")?.as_object()?;
         let n = |k: &str| d.get(k).and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-        let git = session.get("git").and_then(|g| g.as_object());
+        let git = d.get("git").and_then(|g| g.as_object()); // inside detail, as the tracker writes it
         Some(Receipt {
             tool_calls: n("tool_calls"),
             files: d.get("files").and_then(|f| f.as_array()).map_or(0, |f| f.len() as u32),
@@ -292,7 +292,7 @@ mod tests {
 
     #[test]
     fn receipt_from_the_trackers_detail() {
-        let s = serde_json::json!({"id": "a", "git": {"changed": 2, "untracked": 1}, "detail": {"tool_calls": 40, "files": [{"path": "a.ts", "edits": 3}], "lines_added": 30, "lines_removed": 4, "cost_usd": 1.5,
+        let s = serde_json::json!({"id": "a", "detail": {"git": {"changed": 2, "untracked": 1}, "tool_calls": 40, "files": [{"path": "a.ts", "edits": 3}], "lines_added": 30, "lines_removed": 4, "cost_usd": 1.5,
             "proof": {"tests": "stale", "command": "npm test", "edits_after": 3}, "said": "All done."}});
         let r = Receipt::of(&s).unwrap();
         assert_eq!((r.files, r.uncommitted, r.proof().as_str(), r.said.as_str()), (1, Some(3), "tests ran before 3 more edits", "All done."));

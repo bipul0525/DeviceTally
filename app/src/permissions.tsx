@@ -6,7 +6,7 @@ import { useEffect, useState } from 'preact/hooks'
 import { Card, Chip } from './ui'
 import { DayStrip } from './charts'
 
-type Rule = { rule: string; tool: string; count: number; projects: string[]; last: number; risky: boolean; allowed: boolean }
+type Rule = { rule: string; tool: string; count: number; projects: string[]; last: number; risky: boolean; allowed: boolean; allowed_in?: string }
 type Stats = { days: number; asked: number; per_day: { day: string; count: number }[]; rules: Rule[]; would_save: number }
 
 export function Interruptions() {
@@ -18,7 +18,7 @@ export function Interruptions() {
   if (!st || !st.asked) return null
   const set = (r: Rule, allow: boolean) => {
     setBusy(r.rule); setErr('')
-    invoke('permission_rule', { rule: r.rule, project: null, allow }).then(load, (e) => setErr(String(e))).finally(() => setBusy(''))
+    invoke('permission_rule', { rule: r.rule, project: !allow && r.allowed_in ? r.allowed_in : null, allow }).then(load, (e) => setErr(String(e))).finally(() => setBusy(''))
   }
   const offered = st.rules.filter((r) => !r.risky && !r.allowed && r.count >= 3)
   const max = Math.max(1, ...st.rules.map((r) => r.count))

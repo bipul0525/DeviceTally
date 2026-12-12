@@ -644,8 +644,18 @@ fn alert_tick(app: &AppHandle, sessions: &[activity::Session]) {
         let midnight = now.date_naive().and_hms_opt(0, 0, 0).and_then(|t| t.and_local_timezone(chrono::Local).single()).map_or(now_ms() - 86_400_000, |t| t.timestamp_millis());
         let done = state.agent_log.lock().unwrap().iter().filter(|f| f.at >= midnight).count();
         let (worked, waited) = alerting::totals(&state.timeline.lock().unwrap(), sessions, midnight, now_ms());
-        if let Some(e) = alerting::digest(&studio, &mut state.said.lock().unwrap(), &day, &hm, done, worked, waited) {
+        // The day it was last sent survives a restart (an update relaunch would send it again).
+        let mark = app.path().app_config_dir().unwrap_or_default().join("digest-day");
+        let mut said = state.said.lock().unwrap();
+        if said.digest_day.is_empty() {
+            said.digest_day = std::fs::read_to_string(&mark).unwrap_or_default().trim().to_string();
+        }
+        let before = said.digest_day.clone();
+        if let Some(e) = alerting::digest(&studio, &mut said, &day, &hm, done, worked, waited) {
             events.push(e);
+        }
+        if said.digest_day != before {
+            let _ = std::fs::write(&mark, &said.digest_day);
         }
     }
     for e in events.drain(..) {
@@ -1898,10 +1908,13 @@ async fn run_tracker(args: Vec<String>) -> Result<Value, String> {
             cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         }
         cmd.output()
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| e.to_string())?;
+    });
+    // A tracker run that hangs must not hold up what waits on it (a "done" alert, a screen).
+    let out = tokio::time::timeout(std::time::Duration::from_secs(60), out)
+        .await
+        .map_err(|_| "DeviceTally's tracker took too long to answer.".to_string())?
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
     if !out.status.success() {
         // "devicetally: needs an administrator…" reads as "Needs an administrator…" in the app.
         let msg = String::from_utf8_lossy(&out.stderr);
