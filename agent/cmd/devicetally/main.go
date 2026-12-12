@@ -23,6 +23,7 @@ import (
 	"devicetally/agent/internal/filter"
 	"devicetally/agent/internal/hooks"
 	"devicetally/agent/internal/local"
+	"devicetally/agent/internal/permissions"
 	"devicetally/agent/internal/schedule"
 	"devicetally/agent/internal/spawn"
 	"devicetally/agent/internal/state"
@@ -38,7 +39,11 @@ const usage = `DeviceTally: AI coding usage, agent status and storage on this co
   devicetally                         Today at a glance: usage, agents, disk, tracking
   devicetally usage [days]            Tokens by tool, model and project (default: 30 days)
   devicetally agents [--watch]        What Claude Code and Codex are doing now
-  devicetally agents --detail         ... and what each did in its current task: tools, files, skills
+  devicetally agents --detail [--git] ... and what each did in its current task: tools, files, tests,
+                                      looks stuck, files another session edits too (--git: branch, changes)
+  devicetally permissions [--days N]  What Claude Code keeps asking permission for (default: 7 days)
+  devicetally permissions allow|remove <rule> [--project <dir>] [--force]
+                                      Stop being asked: add the rule to your settings (or take it out)
   devicetally context                 What your agents load before you type: instructions, skills,
                                       subagents, MCP servers, hooks (read here, never uploaded)
   devicetally drift [--days N]        How your sessions went, day by day: tool errors, reads per edit, interrupts
@@ -67,7 +72,7 @@ Plan limits, alerts and the audit log
   devicetally audit [--verify]        What was paused, removed or changed here, with its chain check
   devicetally audit add --actor user|admin|app|tracker --action WORD [--detail JSON]
 
-Add --json to usage, agents, context, storage, clean, status, audit or devicetally alone for output scripts can read.
+Add --json to usage, agents, permissions, context, storage, clean, status, audit or devicetally alone for output scripts can read.
 `
 
 func main() {
@@ -119,6 +124,8 @@ func main() {
 		err = contextCmd(os.Args[2:])
 	case "drift":
 		err = driftCmd(os.Args[2:])
+	case "permissions":
+		err = permissionsCmd(os.Args[2:])
 	case "clean":
 		err = cleanCmd(os.Args[2:])
 	case "status":
@@ -157,7 +164,12 @@ func hook() {
 	// What this session is doing now, for the app's menu-bar status dot.
 	var h activity.Hook
 	json.Unmarshal(b, &h)
-	activity.Record(activity.Dir(state.Dir()), h, time.Now().UnixMilli())
+	h.App = hostApp()
+	now := time.Now().UnixMilli()
+	s := activity.Record(activity.Dir(state.Dir()), h, now)
+	if in.Event == "PermissionRequest" { // what keeps being asked (`devicetally permissions`): the rule only
+		permissions.Record(state.Dir(), b, s.Project, s.Cwd, now)
+	}
 	if in.Event == "Notification" || in.Event == "PermissionRequest" || local.On() {
 		return // local mode: nothing to upload; usage is read from the transcripts directly
 	}
@@ -172,6 +184,16 @@ func hook() {
 		return
 	}
 	spawn.Detached("sync")
+}
+
+// hostApp is the app Claude Code runs in, from the hook's environment, so the app can bring its
+// window forward: on macOS the bundle id every app passes to what it starts (com.apple.Terminal,
+// com.microsoft.VSCode), elsewhere the terminal's own name.
+func hostApp() string {
+	if id := os.Getenv("__CFBundleIdentifier"); id != "" && runtime.GOOS == "darwin" {
+		return id
+	}
+	return os.Getenv("TERM_PROGRAM")
 }
 
 // codexNotify records a finished Codex turn for the menu-bar Agent status. Codex passes a JSON

@@ -103,7 +103,7 @@ func overview(args []string) error {
 	fmt.Printf("%s %s\n\n", bold("DeviceTally"), dim("· "+host))
 	fmt.Printf("  %s  %s tokens\n", pad("Today", 9), tokens(today))
 	fmt.Printf("  %s  %s tokens  %s\n", pad("7 days", 9), tokens(totalTokens(week)), paint("38;5;33", spark(dailyTokens(week))))
-	lines := agentLines(recent(sessions, time.Now()), time.Now(), 5, false)
+	lines := agentLines(recent(sessions, time.Now()), time.Now(), 5, nil)
 	if len(lines) == 0 {
 		lines = []string{dim("none working")}
 	}
@@ -161,9 +161,10 @@ func recent(list []activity.Session, now time.Time) []activity.Session {
 	return out
 }
 
-// agentLines: one line per session, most urgent first, at most max; with detail, a second line
-// under each Claude Code session saying what it did in its current task.
-func agentLines(list []activity.Session, now time.Time, max int, detail bool) []string {
+// agentLines: one line per session, most urgent first, at most max; with details (by session id),
+// a second line under each Claude Code session saying what it did in its current task, and
+// warnings in yellow when it looks stuck or another session edits its files.
+func agentLines(list []activity.Session, now time.Time, max int, details map[string]*activity.Detail) []string {
 	rank := map[string]int{"waiting": 0, "working": 1, "done": 2}
 	ordered := append([]activity.Session(nil), list...)
 	for i := 1; i < len(ordered); i++ { // stable: newest first within a state
@@ -201,13 +202,56 @@ func agentLines(list []activity.Session, now time.Time, max int, detail bool) []
 			}
 		}
 		out = append(out, fmt.Sprintf("%s  %s  %s%s", mark, pad(place(s), width), when, prompt))
-		if detail && s.Transcript != "" {
-			if l := detailLine(activity.ReadDetail(s.Transcript)); l != "" {
+		if d := details[s.ID]; d != nil {
+			if l := detailLine(d); l != "" {
 				out = append(out, "             "+dim(l))
+			}
+			for _, w := range warnings(d) {
+				out = append(out, "             "+yellow(w))
 			}
 		}
 	}
 	return out
+}
+
+// warnings: "! looks stuck: Bash · npm test failed 4 times in a row", "! also being edited by api: src/db.ts".
+func warnings(d *activity.Detail) []string {
+	var out []string
+	if s := d.Stuck; s != nil {
+		switch s.Reason {
+		case "same_failure":
+			out = append(out, fmt.Sprintf("! looks stuck: %s failed %d times in a row", s.What, s.Count))
+		case "loop":
+			out = append(out, fmt.Sprintf("! looks stuck: %s %d times, nothing edited since", s.What, s.Count))
+		case "silent":
+			out = append(out, "! looks stuck: nothing written for "+span(time.Since(time.UnixMilli(s.Since))))
+		}
+	}
+	by := map[string][]string{}
+	var with []string
+	for _, c := range d.Conflicts {
+		if by[c.With] == nil {
+			with = append(with, c.With)
+		}
+		by[c.With] = append(by[c.With], c.Path)
+	}
+	for _, w := range with {
+		out = append(out, "! also being edited by "+w+": "+strings.Join(by[w], ", "))
+	}
+	return out
+}
+
+// proofText says what backs a "done": "tests passed", "tests ran before 3 edits", "tests failed: npm test".
+func proofText(p activity.Proof) string {
+	switch p.Tests {
+	case "passed":
+		return "tests passed"
+	case "stale":
+		return "tests ran before " + plural(p.EditsAfter, "edit")
+	case "failed":
+		return "tests failed: " + p.Command
+	}
+	return ""
 }
 
 // detailLine is a task in one line: "Bash 41 · Edit 12 · Read 9 · 3 files · skills: dataviz · 2 subagents · todo 3/6".
@@ -241,6 +285,12 @@ func detailLine(d *activity.Detail) string {
 	if d.ContextTokens > 0 {
 		parts = append(parts, "context about "+tokens(d.ContextTokens))
 	}
+	if p := proofText(d.Proof); p != "" {
+		parts = append(parts, p)
+	}
+	if g := d.Git; g != nil {
+		parts = append(parts, fmt.Sprintf("%s: %d changed, %d new", g.Branch, g.Changed, g.Untracked))
+	}
 	return strings.Join(parts, " · ")
 }
 
@@ -270,15 +320,31 @@ func place(s activity.Session) string {
 }
 
 // agentsCmd: what Claude Code and Codex are doing now; --watch redraws every 2 seconds; --detail adds
-// what each Claude Code session did in its current task, from its transcript.
+// what each Claude Code session did in its current task, from its transcript (--git: and the state
+// of the git work tree it runs in).
 func agentsCmd(args []string) error {
 	asJSON := hasFlag(&args, "--json")
 	watch := hasFlag(&args, "--watch") || hasFlag(&args, "-w")
 	detail := hasFlag(&args, "--detail")
+	git := hasFlag(&args, "--git")
 	dir := activity.Dir(state.Dir())
 	for {
 		now := time.Now()
 		list := recent(activity.List(dir), now)
+		var details map[string]*activity.Detail
+		if detail {
+			details = map[string]*activity.Detail{}
+			for i, d := range activity.Details(list, now) {
+				if d != nil && git {
+					cwd := list[i].Cwd
+					if cwd == "" {
+						cwd = activity.Cwd(list[i].Transcript)
+					}
+					d.Git = activity.GitStatus(cwd)
+				}
+				details[list[i].ID] = d
+			}
+		}
 		if asJSON {
 			type session struct {
 				activity.Session
@@ -286,11 +352,7 @@ func agentsCmd(args []string) error {
 			}
 			out := []session{}
 			for _, s := range list {
-				d := (*activity.Detail)(nil)
-				if detail && s.Transcript != "" {
-					d = activity.ReadDetail(s.Transcript)
-				}
-				out = append(out, session{s, d})
+				out = append(out, session{s, details[s.ID]})
 			}
 			if err := printJSON(out); err != nil || !watch {
 				return err
@@ -299,7 +361,7 @@ func agentsCmd(args []string) error {
 			if watch && color {
 				fmt.Print("\x1b[H\x1b[2J") // clear the screen
 			}
-			lines := agentLines(list, now, 50, detail)
+			lines := agentLines(list, now, 50, details)
 			if len(lines) == 0 {
 				fmt.Println("No agent is working, waiting or recently done.")
 			}
