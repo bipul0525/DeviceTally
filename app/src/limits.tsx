@@ -36,8 +36,8 @@ function Row({ label, w, length }: { label: string; w: Window; length: number })
 }
 
 /** Null when Claude Code hasn't shared limits (the feed is off, or not a Pro/Max plan). */
-export function PlanLimits() {
-  const [l, setL] = useState<Limits | null>(null)
+export function PlanLimits({ onEmpty }: { onEmpty?: () => void } = {}) {
+  const [l, setL] = useState<Limits | null | undefined>(undefined)
   useEffect(() => {
     const load = () => invoke<Limits | null>('plan_limits').then(setL, () => setL(null))
     load()
@@ -46,6 +46,7 @@ export function PlanLimits() {
   }, [])
   const live = (w?: Window | null) => (w && w.resets_at > Date.now() ? w : null)
   const five = live(l?.five_hour), week = live(l?.seven_day)
+  useEffect(() => { if (l !== undefined && !five && !week) onEmpty?.() }, [l])
   if (!five && !week) return null
   return (
     <div class="limits">

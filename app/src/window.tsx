@@ -17,6 +17,8 @@ import { Card, Chip as StatusChip, Heat, Logo, Meter, ramp, Ring as LimitRing, S
 import { DayGrid, DayStrip, PaceBar, RankRows, Trend } from './charts'
 import './screens.css'
 import { ContextTab } from './context'
+import { PlanLimits as Limits2 } from './limits'
+import { QualityTab } from './quality'
 import { SystemTab } from './system'
 
 const api = <T,>(path: string, method = 'GET', body?: unknown) => invoke<T>('api', { method, path, body: body ?? null })
@@ -275,30 +277,13 @@ function busiest(heat: number[][]) {
 }
 
 type Window = { used: number; resets_at: number }
-type Limits = { at: number; five_hour?: Window; seven_day?: Window }
-const resetIn = (t: number) => { const m = Math.max(0, Math.round((t - Date.now()) / 60000)); return m >= 120 ? `${Math.round(m / 60)} h` : `${m} min` }
 
-/** Plan limits from Claude Code (statusline): two rings and, at today's pace, when 5-hour runs out. */
-export function PlanLimits({ compact, bare }: { compact?: boolean; bare?: boolean }) {
-  const [l, setL] = useState<Limits | null | undefined>(undefined)
-  useEffect(() => { invoke<Limits | null>('plan_limits').then(setL, () => setL(null)) }, [])
-  if (!l) return null
-  const f = l.five_hour, w = l.seven_day
-  // Pace: the share used so far over the time gone in the 5-hour window.
-  let hits = ''
-  if (f && f.resets_at > Date.now() && f.used > 0 && f.used < 100) {
-    const start = f.resets_at - 5 * 3600_000, gone = Date.now() - start
-    const full = start + (gone * 100) / f.used
-    if (full < f.resets_at) hits = new Date(full).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-  }
-  const rings = <div style={{ display: 'flex', gap: compact ? 10 : 22, alignItems: 'center' }}>
-    <LimitRing value={f && f.resets_at > Date.now() ? f.used / 100 : 0} size={compact ? 48 : 64} label="5 hours" sub={f ? `Resets in ${resetIn(f.resets_at)}` : undefined} />
-    <LimitRing value={w && w.resets_at > Date.now() ? w.used / 100 : 0} size={compact ? 48 : 64} label="Week" sub={w ? `Resets in ${resetIn(w.resets_at)}` : undefined} />
-    {!compact && f && f.resets_at > Date.now() && (hits
-      ? <Stat value={hits} label="Plan limit reached at this pace" />
-      : <Stat value={resetIn(f.resets_at)} label="Until the 5-hour limit resets" />)}
-  </div>
-  return compact ? rings : bare ? <><div class="sub-head">Plan limits, from Claude Code</div>{rings}</> : <Card label="Plan limits">{rings}</Card>
+/** Plan limits from Claude Code (statusline): each window as a pace bar with its forecast. */
+export function PlanLimits({ bare }: { bare?: boolean }) {
+  const [on, setOn] = useState(true)
+  if (!on) return null
+  const body = <Limits2 onEmpty={() => setOn(false)} />
+  return bare ? <><div class="sub-head">Plan limits, from Claude Code</div>{body}</> : <Card label="Plan limits">{body}</Card>
 }
 
 function OverviewTab({ admin }: { admin: boolean }) {
@@ -2037,7 +2022,7 @@ export function MainWindow() {
     ['agents', 'Agents'], ['week', 'Your week'],
     ...(mods.usage ? [['overview', 'Usage'] as [string, string]] : []),
     ...(mods.usage && !st.local ? [['sessions', 'Sessions'] as [string, string]] : []),
-    ['context', 'Context'], ['alerts', 'Alerts'],
+    ['context', 'Context'], ['quality', 'Quality'], ['alerts', 'Alerts'],
     ...(mods.system ? [['system', 'System'] as [string, string]] : []),
     ...(mods.storage ? [['storage', 'Storage'] as [string, string]] : []),
     ...(admin ? [['devices', 'Devices'] as [string, string]] : []),
@@ -2062,6 +2047,7 @@ export function MainWindow() {
         {current === 'week' && <WeekTab cost={admin ? null : weekCost} />}
         {current === 'overview' && <OverviewTab admin={admin} />}
         {current === 'context' && <ContextTab />}
+        {current === 'quality' && <QualityTab />}
         {current === 'alerts' && <AlertsTab />}
         {current === 'system' && <SystemTab storage={mods.storage} />}
         {current === 'sessions' && <SessionsTab admin={admin} />}
@@ -2078,7 +2064,8 @@ export function MainWindow() {
 const SIDE_ICON: Record<string, ComponentChildren> = {
   agents: <><circle cx="8" cy="8" r="5.5" opacity=".4" /><path d="M8 2.5a5.5 5.5 0 0 1 5.5 5.5" /></>,
   week: <><rect x="2.5" y="3.5" width="11" height="10" rx="2" /><path d="M2.5 6.8h11M5.5 2v2.5M10.5 2v2.5" /></>,
-  overview: <path d="M3 13V8.5M6.3 13V4.5M9.7 13V7M13 13V3" />,
+  overview: <path d="M2 12c2.2 0 2.6-6 5-6s2.4 3.5 4.3 3.5S13 4 14 4" />,
+  quality: <><path d="M2 9.5h2.5L6 5l2.5 7L10 8h4" /></>,
   context: <><path d="M4 2.5h5.5L12.5 5.5v8H4z" /><path d="M9.5 2.5v3h3M6 8.5h4.5M6 11h3" /></>,
   alerts: <><path d="M4.5 11V7.5a3.5 3.5 0 0 1 7 0V11l1 1.2H3.5z" /><path d="M7 13.7a1.2 1.2 0 0 0 2 0" /></>,
   system: <><rect x="4.5" y="4.5" width="7" height="7" rx="1.5" /><path d="M6.5 2.5v2M9.5 2.5v2M6.5 11.5v2M9.5 11.5v2M2.5 6.5h2M2.5 9.5h2M11.5 6.5h2M11.5 9.5h2" /></>,

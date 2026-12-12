@@ -47,14 +47,14 @@ export function QualityTab() {
     }
     const total = (from: number, to: number) => { let a = 0, b = 0; for (const r of rows) { const i = dayList.indexOf(r.day); if (i >= from && i < to) { const [x, y] = m.of(r); a += x; b += y } } return b > 0 ? a / b : null }
     const n = dayList.length
-    return { m, pts, recent: total(Math.max(0, n - 7), n), before: total(0, Math.max(0, n - 7)) }
+    return { m, pts, recent: total(Math.max(0, n - 7), n), before: total(Math.max(0, n - 21), Math.max(0, n - 7)) } // the 14 days before, as `devicetally drift` says
   })
   const moved = series.filter((s) => s.recent != null && s.before != null && s.before > 0).map((s) => ({ s, change: (s.recent! - s.before!) / s.before! })).sort((a, b) => Math.abs(b.change) - Math.abs(a.change))[0]
   const versionDays = d.versions.slice(1) // the first one is just where the window starts
   return (
     <div class="page">
       {head}
-      <Card label="Signals from your own sessions, not proof" take={moved && Math.abs(moved.change) >= 0.15 ? `${moved.s.m.label} moved most: ${moved.s.m.show(moved.s.recent!)} this week, ${moved.s.m.show(moved.s.before!)} before` : 'Nothing moved much this week'}
+      <Card label="Signals from your own sessions, not proof" take={moved && Math.abs(moved.change) >= 0.15 ? `${moved.s.m.label} moved most: ${moved.s.m.show(moved.s.recent!)} this week, ${moved.s.m.show(moved.s.before!)} the two weeks before` : 'Nothing moved much this week'}
         right={<span class="stat-label" title="Counted on this computer from Claude Code's transcripts. Nothing on this screen is uploaded.">On this computer only</span>}>
         {versionDays.length > 0 && <div class="legend"><span>Claude Code changed version:</span>{versionDays.slice(-6).map((v) => <Chip key={v.version} title={`First seen ${dayText(v.first_day)}`}>{v.version} · {new Date(`${v.first_day}T00:00:00`).toLocaleDateString([], { day: 'numeric', month: 'short' })}</Chip>)}</div>}
         {d.partial && <span class="stat-label">Only the newest sessions were read this time; the rest follow.</span>}
@@ -64,7 +64,7 @@ export function QualityTab() {
           const change = recent != null && before != null && before > 0 ? Math.round(((recent - before) / before) * 100) : null
           return (
             <Card key={m.key} span={4} label={<span title={m.hint}>{m.label}</span>} take={recent != null ? m.show(recent) : '–'}
-              right={change !== null && change !== 0 ? <span class="stat-label num" title={`${m.show(before!)} in the weeks before`}>{change > 0 ? '↑' : '↓'} {Math.abs(change)}%</span> : undefined}>
+              right={change !== null && change !== 0 ? <span class="stat-label num" title={`${m.show(before!)} in the two weeks before`}>{change > 0 ? '↑' : '↓'} {Math.abs(change)}%</span> : undefined}>
               {pts.length > 1
                 ? <Trend values={pts.map((p) => p.v)} height={64} label={`${m.label} per day`} format={(v, i) => `${dayText(pts[i].day)} · ${m.show(v)}`}
                     marks={versionDays.map((v) => ({ i: pts.findIndex((p) => p.day >= v.first_day), title: `Claude Code ${v.version}` })).filter((x) => x.i > 0)} />
