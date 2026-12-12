@@ -197,6 +197,23 @@ func TestStuckOnlyWhileWorkingAndSilentByTheClock(t *testing.T) {
 			t.Errorf("%s: %s, want %s", c.name, got, c.want)
 		}
 	}
+	// Quiet while a tool call is still running (a long build or test run): not stuck. Once its
+	// result is written and nothing follows, it is.
+	dir := t.TempDir()
+	build := line(0, "user", `"message":{"content":"build it"}`) +
+		line(1, "assistant", `"message":{"model":"claude-sonnet-5-5","content":[{"type":"text","text":"Building."},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"make release","description":"Build"}}]}`)
+	for _, c := range []struct{ name, transcript, want string }{
+		{"a call still running", build, `null`},
+		{"its result written", build + line(2, "user", `"message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]},"toolUseResult":{"stdout":"ok"}`),
+			fmt.Sprintf(`{"reason":"silent","since":%d,"what":"Bash · Build","count":0}`, now.Add(-time.Hour).UnixMilli())},
+	} {
+		s := Session{ID: "b", Status: Status{State: "working", Since: now.Add(-time.Hour).UnixMilli(), Transcript: filepath.Join(dir, "b.jsonl")}}
+		os.WriteFile(s.Transcript, []byte(c.transcript), 0o600)
+		os.Chtimes(s.Transcript, now.Add(-time.Hour), now.Add(-time.Hour))
+		if got := asJSON(Details([]Session{s}, now)[0].Stuck); got != c.want {
+			t.Errorf("%s: %s, want %s", c.name, got, c.want)
+		}
+	}
 	// No transcript (Codex), or one that is gone: nothing to say.
 	gone := Session{ID: "g", Status: Status{State: "working", Since: 1, Transcript: filepath.Join(t.TempDir(), "gone.jsonl")}}
 	if d := Details([]Session{{ID: "codex-1", Status: Status{State: "working"}}, gone}, now); d[0] != nil || d[1] == nil || d[1].Stuck != nil {
@@ -210,7 +227,7 @@ func TestConflictsAreFilesAnotherLiveSessionEditsToo(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	for _, c := range []struct{ name, webProject, apiState, web, api string }{
 		{"both live", "web-app", "waiting", `[{"path":"src/db.ts","with":"api","with_id":"s-api"}]`, `[{"path":"db.ts","with":"web-app","with_id":"s-web"}]`},
-		{"the other is done", "web-app", "done", `[]`, `[{"path":"db.ts","with":"web-app","with_id":"s-web"}]`},
+		{"one is done: neither has a conflict", "web-app", "done", `[]`, `[]`},
 		{"the same project twice: told apart by title", "api", "working", `[{"path":"src/db.ts","with":"Find the config bug","with_id":"s-api"}]`, `[{"path":"db.ts","with":"Fix the login test","with_id":"s-web"}]`},
 	} {
 		dir := t.TempDir()

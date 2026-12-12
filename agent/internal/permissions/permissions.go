@@ -129,7 +129,9 @@ type Stat struct {
 	Last     int64    `json:"last"`    // ms
 	Risky    bool     `json:"risky"`   // never suggested: allowing it for good would let through commands that should ask
 	Allowed  bool     `json:"allowed"` // already in an allow list that applies where it was asked
-	cwds     []string
+	// Where: "" the user's settings, else the project folder whose .claude/settings(.local).json holds it.
+	AllowedIn string `json:"allowed_in"`
+	cwds      []string
 }
 
 // Suggest reports whether a rule is worth allowing: asked again and again, not risky, not allowed yet.
@@ -137,7 +139,7 @@ func (s Stat) Suggest() bool { return s.Count >= 3 && !s.Risky && !s.Allowed }
 
 // Summarize adds up the prompts of the last days (today included). allowed says whether a rule is
 // already allowed in one of the folders it was asked in (see Allowed).
-func Summarize(entries []Entry, days int, now time.Time, allowed func(rule string, cwds []string) bool) Report {
+func Summarize(entries []Entry, days int, now time.Time, allowed func(rule string, cwds []string) (string, bool)) Report {
 	days = max(days, 1)
 	r := Report{Days: days, Rules: []Stat{}}
 	perDay := map[string]int{}
@@ -176,7 +178,9 @@ func Summarize(entries []Entry, days int, now time.Time, allowed func(rule strin
 	for i := range r.Rules {
 		s := &r.Rules[i]
 		sort.Strings(s.Projects)
-		s.Allowed = allowed != nil && allowed(s.Rule, s.cwds)
+		if allowed != nil {
+			s.AllowedIn, s.Allowed = allowed(s.Rule, s.cwds)
+		}
 		if s.Suggest() {
 			r.WouldSave += s.Count
 		}
@@ -200,12 +204,12 @@ func contains(list []string, s string) bool {
 // allowList finds permissions.allow in settings (as hooks.Load reads them). An error when the file
 // holds something else there: it is left alone.
 func allowList(s map[string]any, path string) (perms map[string]any, list []any, err error) {
-	if v, ok := s["permissions"]; ok {
+	if v, ok := s["permissions"]; ok && v != nil { // null: none
 		if perms, ok = v.(map[string]any); !ok {
 			return nil, nil, fmt.Errorf("%s: \"permissions\" isn't an object, not touching it", path)
 		}
 	}
-	if v, ok := perms["allow"]; ok {
+	if v, ok := perms["allow"]; ok && v != nil {
 		if list, ok = v.([]any); !ok {
 			return nil, nil, fmt.Errorf("%s: \"permissions.allow\" isn't a list, not touching it", path)
 		}
@@ -225,44 +229,47 @@ func has(list []any, rule string) bool {
 // Allowed reads the allow lists: the user's (settings.json in each Claude config folder) at once,
 // a project's (.claude/settings.json and .claude/settings.local.json in the folder a session
 // started in, or above it: Claude Code keeps them at the repository's root) when first asked.
-// The function it returns says whether a rule is in the user's list or in the list of one of cwds.
-func Allowed(claudeDirs []string) func(rule string, cwds []string) bool {
-	read := func(into map[string]bool, path string) {
+// The function it returns says whether a rule is in the user's list ("") or in the list of one of
+// cwds (the folder whose .claude holds it, the nearest one), so it can be taken out of the right file.
+func Allowed(claudeDirs []string) func(rule string, cwds []string) (in string, ok bool) {
+	read := func(into map[string]string, dir, path string) {
 		if s, _, err := hooks.Load(path); err == nil {
 			if _, list, err := allowList(s, path); err == nil {
 				for _, v := range list {
 					if rule, ok := v.(string); ok {
-						into[Canon(rule)] = true
+						if _, seen := into[Canon(rule)]; !seen {
+							into[Canon(rule)] = dir
+						}
 					}
 				}
 			}
 		}
 	}
-	user := map[string]bool{}
+	user := map[string]string{}
 	for _, d := range claudeDirs {
-		read(user, filepath.Join(d, "settings.json"))
+		read(user, "", filepath.Join(d, "settings.json"))
 	}
-	projects := map[string]map[string]bool{}
-	return func(rule string, cwds []string) bool {
-		if user[Canon(rule)] {
-			return true
+	projects := map[string]map[string]string{}
+	return func(rule string, cwds []string) (string, bool) {
+		if _, ok := user[Canon(rule)]; ok {
+			return "", true
 		}
 		for _, cwd := range cwds {
 			if projects[cwd] == nil {
-				projects[cwd] = map[string]bool{}
+				projects[cwd] = map[string]string{}
 				for dir := cwd; ; dir = filepath.Dir(dir) {
-					read(projects[cwd], filepath.Join(dir, ".claude", "settings.json"))
-					read(projects[cwd], filepath.Join(dir, ".claude", "settings.local.json"))
+					read(projects[cwd], dir, filepath.Join(dir, ".claude", "settings.json"))
+					read(projects[cwd], dir, filepath.Join(dir, ".claude", "settings.local.json"))
 					if filepath.Dir(dir) == dir {
 						break
 					}
 				}
 			}
-			if projects[cwd][Canon(rule)] {
-				return true
+			if dir, ok := projects[cwd][Canon(rule)]; ok {
+				return dir, true
 			}
 		}
-		return false
+		return "", false
 	}
 }
 

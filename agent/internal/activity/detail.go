@@ -43,6 +43,7 @@ type Detail struct {
 
 	paths   map[string]string // the files edited in the task: absolute path -> as shown in Files
 	written time.Time         // when the transcript, or one of its subagents', was last written
+	running bool              // its newest tool call has no result yet (a long build or test run)
 }
 
 // Proof is what backs a "done": whether tests ran in the task, how the last run ended, and what
@@ -423,6 +424,8 @@ func (t *tally) add(r *row, main bool) {
 		t.tools[b.Name]++
 		if main && t.d.Last.Tool == "" {
 			t.d.Last = Last{Tool: b.Name, What: what(&b), At: at}
+			_, answered := t.results[b.ID] // results come after their call, so are read before it
+			t.d.running = !answered
 		}
 		edit := false
 		switch b.Name {
@@ -694,7 +697,7 @@ const silentAfter = 10 * time.Minute
 
 // Details reads what each session did in its current task (nil for one without a transcript) and
 // adds what only shows next to the session's state, the clock and the other sessions: Stuck, for a
-// session that is working, and Conflicts, the files another working or waiting session edits too
+// session that is working, and Conflicts, between two sessions that are both working or waiting: the files both edit
 // (5 at most).
 func Details(list []Session, now time.Time) []*Detail {
 	out := make([]*Detail, len(list))
@@ -708,16 +711,17 @@ func Details(list []Session, now time.Time) []*Detail {
 			d.Stuck = nil
 			continue
 		}
-		// Quiet since the last write and the last hook (a prompt just sent has written nothing yet).
+		// Quiet since the last write and the last hook (a prompt just sent has written nothing yet),
+		// with no tool call still running: a long build or test run writes nothing until it ends.
 		last := max(d.written.UnixMilli(), s.Since)
-		if d.Stuck == nil && !d.written.IsZero() && now.UnixMilli()-last >= silentAfter.Milliseconds() {
+		if d.Stuck == nil && !d.running && !d.written.IsZero() && now.UnixMilli()-last >= silentAfter.Milliseconds() {
 			d.Stuck = &Stuck{Reason: "silent", Since: last, What: label(d.Last.Tool, d.Last.What)}
 		}
 	}
 	for i, d := range out {
 		for j, other := range out {
-			live := list[j].State == "working" || list[j].State == "waiting"
-			if d == nil || other == nil || !live || list[j].ID == list[i].ID {
+			live := func(s Session) bool { return s.State == "working" || s.State == "waiting" }
+			if d == nil || other == nil || !live(list[i]) || !live(list[j]) || list[j].ID == list[i].ID { // both still at it
 				continue
 			}
 			with := list[j].Project

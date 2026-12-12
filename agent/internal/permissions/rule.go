@@ -9,6 +9,7 @@
 package permissions
 
 import (
+	"maps"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -113,7 +114,8 @@ func set(words string) map[string]bool {
 
 var (
 	// twoWords: programs whose first argument says what they do, so the rule names both (git status).
-	twoWords = set("git npm pnpm yarn bun npx cargo go docker kubectl make gh pip pip3 uv brew sh bash zsh")
+	// Interpreters are among them: their rule names the script (python3 tools/gen.py).
+	twoWords = set("git npm pnpm yarn bun npx cargo go docker kubectl make gh pip pip3 uv brew sh bash zsh python python3 node perl ruby deno")
 	// threeWords: pairs that say what they do only with the word after them (npm run build).
 	threeWords = map[string]bool{"npm run": true, "pnpm run": true, "yarn run": true, "bun run": true, "docker compose": true, "uv run": true, "uv pip": true, "python -m": true, "python3 -m": true}
 	// readOnly: commands Claude Code runs without asking inside the project (docs: Read-only
@@ -163,16 +165,32 @@ func prefix(line, root, cwd string) string {
 }
 
 var (
-	// never: programs whose commands should ask every time, whatever follows.
-	never = set("rm sudo su doas chmod chown dd mkfs kill pkill killall shutdown reboot halt poweroff eval exec xargs env")
+	// never: programs whose commands should ask every time, whatever follows: they delete, move,
+	// overwrite, stop, send or fetch anything (PowerShell's too, with their aliases; any case).
+	never = set("rm rmdir mv truncate sudo su doas chmod chown dd mkfs kill pkill killall shutdown reboot halt poweroff eval exec xargs env " +
+		"curl wget ssh scp sftp rsync nc " +
+		"remove-item ri del erase rd stop-process spps invoke-expression iex set-executionpolicy start-process saps start")
 	// neverWith: programs that should ask every time with one of these words among their arguments.
 	neverWith = map[string][]string{
-		"git": {"push", "clean", "restore", "-f"}, // and --force…, reset --hard, checkout --
-		"npm": {"publish"}, "pnpm": {"publish"}, "yarn": {"publish"}, "bun": {"publish"}, "cargo": {"publish"}, "gem": {"push"}, "twine": {"upload"},
-		"docker": {"rm", "rmi", "prune"}, "kubectl": {"delete"}, "find": {"-delete", "-exec", "-execdir"},
+		"git": {"push", "clean", "restore", "-f", "-D"}, // and --force…, reset --hard, checkout --
+		"npm": {"publish"}, "pnpm": {"publish"}, "yarn": {"publish"}, "bun": {"publish", "-e", "--eval"}, "cargo": {"publish"}, "gem": {"push"}, "twine": {"upload"},
+		"docker": {"rm", "rmi", "prune", "down"}, "kubectl": {"delete"}, "find": {"-delete", "-exec", "-execdir"},
 		"sh": {"-c"}, "bash": {"-c"}, "zsh": {"-c"},
+		"python": {"-c"}, "python3": {"-c"}, "node": {"-e", "--eval", "-p", "--print"}, "perl": {"-e", "-E"}, "ruby": {"-e"}, "deno": {"eval"},
 	}
 	shells = set("sh bash zsh")
+	// anyCode: a rule naming only one of these (Bash(python3 *)) lets through any code.
+	anyCode = set("sh bash zsh python python3 node perl ruby deno bun npx bunx php lua pwsh powershell osascript find")
+	// riskyNext: after these pairs, the next word (or any, when nil) can throw work away, change
+	// a cluster or run anything.
+	riskyNext = map[string][]string{
+		"git branch": nil, "git checkout": nil, "git reset": nil, "git stash": nil, "git rebase": nil, "git tag": nil,
+		"docker compose": {"down", "rm", "kill", "run", "exec"}, "docker system": nil, "docker volume": nil, "docker container": nil, "docker image": nil,
+		"docker network": nil, "docker exec": nil, "docker run": nil, "docker kill": nil,
+		"kubectl exec": nil, "kubectl apply": nil, "kubectl edit": nil, "kubectl patch": nil, "kubectl scale": nil, "kubectl drain": nil,
+		"npm exec": nil, "pnpm exec": nil, "pnpm dlx": nil, "yarn dlx": nil, "yarn exec": nil, "bun x": nil, "uv run": {}, "poetry run": {},
+		"bundle exec": {}, "deno run": nil, "go run": nil,
+	}
 )
 
 // Risky reports whether a command line has a part that should never be allowed for good: it
@@ -192,7 +210,7 @@ func risky(c shell.Command, root, cwd string) bool {
 	if len(w) == 0 {
 		return false
 	}
-	name, args := shell.Base(w[0]), w[1:]
+	name, args := strings.ToLower(shell.Base(w[0])), w[1:]
 	has := func(arg string) bool { return slices.Contains(args, arg) }
 	switch {
 	case never[name], strings.HasPrefix(name, "mkfs."):
@@ -253,7 +271,9 @@ func Canon(rule string) string {
 
 // RiskyRule reports whether allowing a rule for good would let through a command that should
 // always ask: every command, a wildcard before the end, a risky prefix (git push), or one that
-// risky commands start with (git, git reset).
+// risky commands start with. That is a program whose risky words could still follow (git, git
+// branch, docker compose), an interpreter alone (python3: any code), or flags or a path before
+// the subcommand (git -C x, find .). When in doubt, risky.
 func RiskyRule(rule string) bool {
 	tool, spec := parts(rule)
 	if !commandTool(tool) {
@@ -267,5 +287,23 @@ func RiskyRule(rule string) bool {
 		return false
 	}
 	w := strings.Fields(p)
-	return (len(w) == 1 && neverWith[shell.Base(w[0])] != nil) || Risky(p+" --hard", "", "") || Risky(p+" --", "", "")
+	name := strings.ToLower(shell.Base(w[0]))
+	_, hasSubs := neverWith[name]
+	if !hasSubs && !anyCode[name] && !slices.ContainsFunc(slices.Collect(maps.Keys(riskyNext)), func(pair string) bool { return strings.HasPrefix(pair, name+" ") }) {
+		return false // a program no risky word follows
+	}
+	switch {
+	case len(w) == 1 || name == "find": // every risky word of the program can follow
+		return true
+	case strings.HasPrefix(w[1], "-"): // flags before the subcommand: python -m pytest and node --test only
+		return !((w[1] == "-m" && strings.HasPrefix(name, "python") && len(w) > 2) || (name == "node" && w[1] == "--test"))
+	}
+	next, ok := riskyNext[name+" "+w[1]]
+	switch {
+	case !ok:
+		return false
+	case len(w) == 2 || next == nil:
+		return true
+	}
+	return strings.HasPrefix(w[2], "-") || slices.Contains(next, w[2])
 }

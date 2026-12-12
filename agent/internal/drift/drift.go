@@ -121,6 +121,7 @@ func Day(now time.Time, ago int) string { return now.AddDate(0, 0, -ago).Format(
 const (
 	cacheVersion = 1  // raise when what is counted changes: every transcript is read again
 	minTurns     = 20 // replies each side of a comparison needs
+	maxDays      = 90 // the longest window shown: counts of transcripts that ended before it are dropped
 	compareDays  = 21 // the comparison's 7 + 14 days, read whatever is asked for
 )
 
@@ -182,9 +183,11 @@ func Read(dirs []string, cachePath string, days int, now time.Time) *Report {
 		return list[i].mod > list[j].mod || (list[i].mod == list[j].mod && list[i].path < list[j].path)
 	})
 	changed := false
-	for p := range c.Files {
-		if !seen[p] {
-			delete(c.Files, p) // transcript deleted
+	y0, m0, d0 := now.Date()
+	oldest := time.Date(y0, m0, d0-maxDays+1, 0, 0, 0, 0, now.Location()).UnixMilli()
+	for p, e := range c.Files {
+		if !seen[p] || e.Mod < oldest {
+			delete(c.Files, p) // deleted, or ended before the longest window: never shown again
 			changed = true
 		}
 	}
@@ -195,7 +198,8 @@ func Read(dirs []string, cachePath string, days int, now time.Time) *Report {
 	since := time.Date(y, m, d-max(days, compareDays)+1, 0, 0, 0, 0, now.Location()).UnixMilli()
 	type key struct{ day, model string }
 	sum := map[key]*Row{}
-	first := map[string]string{} // version -> its first day
+	first := map[string]string{} // version -> its first day, also before the days shown
+	used := map[string]bool{}    // versions used in the days shown
 	var spent int64
 	for _, f := range list {
 		if f.mod < since {
@@ -225,9 +229,10 @@ func Read(dirs []string, cachePath string, days int, now time.Time) *Report {
 		}
 		for day, versions := range e.Versions {
 			for _, v := range versions {
-				if day >= from && day <= today && (first[v] == "" || day < first[v]) {
+				if day <= today && (first[v] == "" || day < first[v]) {
 					first[v] = day
 				}
+				used[v] = used[v] || (day >= from && day <= today)
 			}
 		}
 	}
@@ -257,7 +262,9 @@ func Read(dirs []string, cachePath string, days int, now time.Time) *Report {
 		return turns[a] > turns[b] || (turns[a] == turns[b] && a < b)
 	})
 	for v, day := range first {
-		r.Versions = append(r.Versions, Version{v, day})
+		if used[v] { // one already in use when the days begin shows from their first day: not a change
+			r.Versions = append(r.Versions, Version{v, max(day, from)})
+		}
 	}
 	sort.Slice(r.Versions, func(i, j int) bool {
 		a, b := r.Versions[i], r.Versions[j]
