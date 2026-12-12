@@ -869,3 +869,4 @@ input.toggle, .mb-main .field input[type='checkbox'] { background: rgb(120 120 1
 .limit-row .pace { grid-column: 1 / -1; }
 .limit-row .v { color: var(--muted); font-size: 12px; }
 .limit-say { grid-column: 1 / -1; font-size: 11.5px; color: var(--muted); }
+.agent-grid { align-items: start; }

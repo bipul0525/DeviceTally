@@ -166,7 +166,7 @@ Sidebar: Agents, Your week, Usage, Sessions, Context, Alerts, System, Storage, D
 
 ### Menu bar agent status
 
-- **Idle:** the DeviceTally mark (the tally gate), template-tinted. The hollow ring is gone: it read as "loading" or "empty".
+- **Idle:** the DeviceTally mark, template-tinted (the sheep since 2.2). The hollow ring is gone: it read as "loading" or "empty".
 - **Working:** the animations stay (ring, pulse, dots) and are on by default again. They are played by Core Animation in the system's render server (a layer over the item with the frames as a discrete keyframe animation), so they cost no CPU in DeviceTally and no redraw timers; Reduce Motion gives a still frame.
 - **Needs you:** a filled disc with a knocked-out `!`, with the count beside it when more than one.
 - **Done, not yet looked at:** a bold check mark (default), or a check in a filled disc, or a check in a ring. Burst, dot and spark are removed (the sparkle family is Claude's own *working* glyph) and become the check. Once the popover is opened, done goes back to idle.
@@ -175,3 +175,27 @@ Sidebar: Agents, Your week, Usage, Sessions, Context, Alerts, System, Storage, D
 ### Logo
 
 A tally gate: four upright pills and one slash, the slash in the accent blue, with a small gap where the slash crosses the bars. Light plate (`#FBFBFC` to `#E9EAEE`), graphite bars `#26282D`, slash `#4072C5`; 1024 canvas, 824 body, radius 185. The same gate, black and clear, is the menu-bar mark and the idle state. No word "Tally" set alone beside it.
+
+## DeviceTally 2.2 (12 Dec 2026)
+
+Research: `docs/dev/RESEARCH-2.2.md`. Builds on 2.1 (palette, tokens, window); changes below.
+
+### No bar charts
+Column charts with axes and gridlines are gone everywhere. In their place (`app/src/charts.tsx`): a smooth monotone trend with a fading fill and a scrub read-out (`Trend`), a day strip or calendar grid for days (`DayStrip`, `DayGrid`), week ribbons for when agents worked (`WeekRibbons`), ranked rows with an inline fill (`RankRows`), a limit bar with an even-pace tick (`PaceBar`), dot grids for parts of a whole (`Waffle`), and a ring only for a single share. No gridlines in panels; numeric inline styles get `px` via `app/src/px.ts` (Preact 11 dropped it).
+
+### Menu-bar panels
+One kit for every panel, 340 px wide: a 44 px header (glyph, title, live value), one hero number with its takeaway, one bare chart, at most five rows, a 36 px footer (Open DeviceTally, settings). One ring per panel at most. Entrance under 400 ms; Reduce Motion shows the final state.
+
+### Agents
+- **While you were away:** one card on return with every agent that finished or needs you, what it changed, tests, and its last sentence.
+- **Proof of done:** tests passed, ran before later edits, or failed; files not committed. On the card, the alert and the recap.
+- **Stuck and same-file signs** on the card, sent as "needs you".
+- **Jump** brings the session's terminal or editor to the front.
+
+### New screens and cards
+- **Quality:** six per-day signals from local transcripts as small trends, with version-change marks. Labelled "signals, not proof"; computed and shown on this computer only.
+- **Plan limits:** 5-hour and weekly as pace bars with "at this pace it runs out …".
+- **Interruptions** (Your week): permission prompts by rule; safe ones can be allowed in one click, risky ones are marked and never offered.
+
+### Logo
+**Tally the sheep:** a white sheep face (dark face, amber ear tag `#E9A531`) on a blue plate (`#4A7CD2` to `#2C4F98`), 1024 canvas, 824 body, radius 185. The menu-bar idle mark is the whole sheep in profile, template-tinted. The tally gate is retired.

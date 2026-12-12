@@ -203,7 +203,7 @@ export function AgentsTab() {
           <Stat value={sum('waiting') ? span(sum('waiting')) : '0'} label="You kept them waiting" title="Time agents spent waiting for your answer today" />
         </div>
       </Card>
-      {(waiting.length > 0 || working.length > 0) && <div class="grid2">{[...waiting, ...working].map((l) => <AgentCard key={l.id} l={l} d={detail[l.id]} now={now} />)}</div>}
+      {(waiting.length > 0 || working.length > 0) && <div class="grid2 agent-grid">{[...waiting, ...working].map((l) => <AgentCard key={l.id} l={l} d={detail[l.id]} now={now} />)}</div>}
       <Card label="Today" take={lanes.length ? `${span(sum('working'))} of agent work in ${lanes.length} ${lanes.length === 1 ? 'project' : 'projects'}` : undefined}
         right={<span class="legend"><span><i class="dot" style={{ background: STATE_COLOR.working }} />Working</span><span><i class="dot" style={{ background: STATE_COLOR.waiting }} />Waiting for you</span><span><StateMark state="done" size={10} />&nbsp;Done</span></span>}>
         {lanes.length ? <Lanes lanes={lanes} from={from} to={now} /> : <Empty><StateMark state="idle" size={24} />No agent has run today.</Empty>}
