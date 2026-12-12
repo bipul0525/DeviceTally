@@ -4,11 +4,13 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { render } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
 import './styles.css'
-import { AppTitle, ErrorState, FallbackNote, MainWindow, PlanLimits, type Modules } from './window'
-import { ramp, Share, StateMark, span } from './ui'
+import './panels.css'
+import { ErrorState, FallbackNote, MainWindow, type Modules } from './window'
+import { Logo, ramp, Share, StateMark } from './ui'
+import { DayStrip, PaceBar, RankRows, Trend } from './charts'
 import { UpdateNote } from './updates'
 import { listen } from '@tauri-apps/api/event'
-import { ModulePanel, PANEL_TITLE } from './panels'
+import { AgentRows, Icon, ModulePanel, ModuleStrips, PANEL_TITLE, Quiet, Shell, Skel, openTab, usePoll } from './panels'
 
 type Summary = {
   scope: 'all' | 'device'
@@ -20,17 +22,25 @@ type Summary = {
   previous_tokens: number
   by_tool: { key: string; label: string; tokens: number; cost: number }[]
   by_device: { id: string; name: string; chip: number; tokens: number; last_seen: number | null }[]
+  fallback?: string
 }
 
 const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 2 })
 const whole = new Intl.NumberFormat('en')
 const fmt = (n: number) => (n < 10_000 ? whole.format(n) : compact.format(n))
+const brief = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }) // chart read-outs
 const usd = (n: number) => new Intl.NumberFormat('en', { style: 'currency', currency: 'USD' }).format(n)
 const ago = (ts: number | null) => {
   if (!ts) return 'never'
   const m = (Date.now() - ts) / 60000
-  return m < 2 ? 'now' : m < 60 ? `${Math.round(m)} min` : m < 1440 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`
+  return m < 2 ? 'now' : m < 60 ? `${Math.round(m)} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`
 }
+const HOUR = 3600_000
+const clock = (t: number) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+/** A time within a day as a clock time, further away as its weekday. */
+const soon = (t: number, now: number) => (Math.abs(t - now) < 24 * HOUR ? clock(t) : new Date(t).toLocaleDateString([], { weekday: 'short' }))
+/** "Tue 9 Dec": short enough for a read-out at the edge of a chart. */
+const dayName = (day: string) => { const d = new Date(`${day}T00:00:00`); return `${d.toLocaleDateString([], { weekday: 'short' })} ${d.toLocaleDateString([], { day: 'numeric', month: 'short' })}` }
 
 // Device chips keep the dashboard's shapes (docs/dev/DESIGN.md motif), drawn in the text colour.
 const SHAPES = [
@@ -38,99 +48,100 @@ const SHAPES = [
   <path d="M6 .8l5.2 5.2L6 11.2.8 6z" />, <circle cx="6" cy="6" r="4" fill="none" stroke="currentColor" stroke-width="2.4" />,
   <rect x="1" y="3.5" width="10" height="5" rx="1" />,
 ]
-const Chip = ({ i }: { i: number }) => <svg width="10" height="10" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">{SHAPES[i % 6]}</svg>
+const DeviceChip = ({ i }: { i: number }) => <svg width="10" height="10" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">{SHAPES[Math.max(0, i) % 6]}</svg>
 
-const RANGES = [['today', 'Today'], ['7d', '7 days'], ['30d', '30 days']] as const
+const RANGES = [['today', 'Today', 'today'], ['7d', '7 d', 'in 7 days'], ['30d', '30 d', 'in 30 days']] as const
+type Range = (typeof RANGES)[number][0]
 
-type Stats = { cpu: number; mem_used: number; mem_total: number; disk_free: number; disk_total: number; net_down: number; net_up: number; battery: number | null; charging: boolean; cpu_temp: number | null; uptime: number }
-const gb = (b: number) => `${(b / 1e9).toFixed(b >= 100e9 ? 0 : 1)} GB`
-const rate = (b: number) => (b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB/s` : b >= 1e3 ? `${Math.round(b / 1e3)} KB/s` : `${Math.round(b)} B/s`)
-const uptime = (s: number) => (s >= 86400 ? `${Math.floor(s / 86400)} d ${Math.floor((s % 86400) / 3600)} h` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`)
+type Win = { used: number; resets_at: number }
+type Limits = { at: number; five_hour?: Win; seven_day?: Win }
 
-type Session = { state: 'working' | 'waiting' | 'done'; since: number; project: string; tool: string }
-const STATE_TEXT = { working: 'Working', waiting: 'Needs you', done: 'Done' } as const
+/** Plan limits from Claude Code: how much of each window is used, against how much of its time has
+ *  gone (the mark). A headline only when the pace says something: where it ends up, or when it runs
+ *  out. `compact` is the two limits side by side, inside the usage tile of the combined panel. */
+function PlanLimits({ compact }: { compact?: boolean }) {
+  const [l, setL] = useState<Limits | null>(null)
+  usePoll(() => { invoke<Limits | null>('plan_limits').then(setL, () => {}) }, 30_000)
+  const now = Date.now()
+  const rows = ([['5 hours', '5-hour', l?.five_hour, 5 * HOUR], ['Week', 'Weekly', l?.seven_day, 7 * 24 * HOUR]] as const).flatMap(([name, adj, w, len]) => {
+    if (!w) return []
+    const live = w.resets_at > now
+    const used = live ? Math.max(0, w.used) / 100 : 0, pace = live ? Math.max(0, Math.min(1, 1 - (w.resets_at - now) / len)) : 0
+    // Where this pace ends: a share of the limit at the reset, or the time it runs out before that.
+    const end = live && pace >= 0.1 && used > 0 ? used / pace : 0
+    const out = end >= 1 && used < 1 ? w.resets_at - len + (now - (w.resets_at - len)) / used : 0
+    return [{ name, adj, used, pace, end, out, resets: live ? soon(w.resets_at, now) : '' }]
+  })
+  if (!rows.length) return null
+  const worst = rows.reduce((a, b) => (b.end > a.end ? b : a))
+  const urgent = worst.used >= 1 ? `${worst.adj} limit is used up` : worst.out ? `${worst.adj} limit runs out about ${soon(worst.out, now)}` : ''
+  const head = urgent || (worst.end >= 0.75 ? `On pace for ${Math.round(worst.end * 100)}% of the ${worst.adj.toLowerCase()} limit` : '')
+  const bars = rows.map((r) => (
+    <div class="pp-limit" key={r.name} title={compact && r.resets ? `Resets ${r.resets}` : undefined}>
+      <span>{compact ? `${r.adj} limit` : r.name}</span><span class="num"><b>{Math.round(r.used * 100)}%</b>{!compact && r.resets && ` · resets ${r.resets}`}</span>
+      <PaceBar used={r.used} pace={r.pace} />
+    </div>
+  ))
+  if (compact) return <div class="pp-limits">{urgent && <span class="pp-limits-head clip">{urgent}</span>}<div class="pp-pair">{bars}</div></div>
+  return <div class="tile wide pp-limits"><span class="tile-label">Plan limits</span>{head && <span class="pp-limits-head clip">{head}</span>}{bars}</div>
+}
 
-// Claude Code on this computer right now: each recent session and what it's doing.
-function ClaudeNow() {
-  const [list, setList] = useState<(Session & { id: string; started: number; prompt: string })[]>([])
-  useEffect(() => {
-    const load = () => document.visibilityState === 'visible' && invoke<(Session & { id: string; started: number; prompt: string })[]>('activity').then((r) => setList(r ?? []), () => {})
-    load()
-    const t = setInterval(load, 2000)
-    return () => clearInterval(t)
-  }, [])
-  const order = { waiting: 0, working: 1, done: 2 }
-  const recent = list.filter((s) => Date.now() - s.since < (s.state === 'working' ? 3 : s.state === 'done' ? 1 : 24) * 3600_000)
-    .sort((x, y) => order[x.state] - order[y.state] || y.since - x.since).slice(0, 6)
-  if (!recent.length) return null
-  return (
-    <div class="section" aria-label="Agents">
-      {recent.map((s) => (
-        <div class="agent-row" key={s.id} title={`${STATE_TEXT[s.state]} · ${s.tool === 'codex' ? 'Codex' : 'Claude Code'}`}>
-          <StateMark state={s.state} />
-          <span class="what"><b>{s.project || (s.tool === 'codex' ? 'Codex' : 'Claude Code')}</b>{s.prompt && <small>{s.prompt}</small>}</span>
-          <span class="t num">{span(Date.now() - (s.state === 'working' && s.started ? s.started : s.since))}</span>
+type DayTokens = { day: string; tokens: number }
+
+/** Usage: one number for the range, the days behind it, plan limits, and who and what used it. */
+function Usage({ full, range, setRange, data, daily }: { full: boolean; range: Range; setRange: (r: Range) => void; data: Summary | null; daily: DayTokens[] | null }) {
+  const change = data && data.previous_tokens ? Math.round(((data.tokens - data.previous_tokens) / data.previous_tokens) * 100) : null
+  const [, , words] = RANGES.find(([k]) => k === range)!
+  const before = range === 'today' ? 'yesterday' : range === '7d' ? 'the 7 days before' : 'the 30 days before'
+  const devices = data?.scope === 'all' ? data.by_device : []
+  return <>
+    {data?.fallback && <FallbackNote error={data.fallback} />}
+    <div class="tile wide pp-usage">
+      <div class="pp-usage-top">
+        {data
+          ? <span class="pp-hero num">{fmt(data.tokens)}{change !== null && <small class="pp-delta" title={`Against ${before}`}>{change >= 0 ? '↑' : '↓'}{Math.abs(change)}%</small>}</span>
+          : <Skel h={29} w="96px" />}
+        <div class="seg pp-seg" role="group" aria-label="Range">
+          {RANGES.map(([k, l]) => <button key={k} aria-pressed={range === k} onClick={() => setRange(k)}>{l}</button>)}
         </div>
-      ))}
-    </div>
-  )
-}
-
-// "This computer": live while the popover is open, nothing read while it's closed.
-// One row per reading, with a bar where a share of a whole means something.
-function ThisComputer() {
-  const [s, setS] = useState<Stats | null>(null)
-  useEffect(() => {
-    const load = () => document.visibilityState === 'visible' && invoke<Stats>('system_stats').then(setS, () => {})
-    load()
-    const t = setInterval(load, 2000)
-    return () => clearInterval(t)
-  }, [])
-  if (!s) return null
-  const memPct = s.mem_total ? (s.mem_used / s.mem_total) * 100 : 0
-  const diskUsed = s.disk_total ? ((s.disk_total - s.disk_free) / s.disk_total) * 100 : 0
-  const rows: [string, string, number | null][] = [
-    ['CPU', `${Math.round(s.cpu)}%`, s.cpu],
-    ...(s.cpu_temp ? [['CPU temperature', `${Math.round(s.cpu_temp)} °C`, Math.min(100, s.cpu_temp)] as [string, string, number]] : []),
-    ['Memory', `${gb(s.mem_used)} of ${gb(s.mem_total)} · ${Math.round(memPct)}%`, memPct],
-    ['Disk', `${gb(s.disk_free)} free of ${gb(s.disk_total)}`, diskUsed],
-    ['Network', `↓ ${rate(s.net_down)}   ↑ ${rate(s.net_up)}`, null],
-    ...(s.battery !== null ? [['Battery', `${Math.round(s.battery)}% · ${s.charging ? 'charging' : 'on battery'}`, s.battery] as [string, string, number]] : []),
-    ['Up for', uptime(s.uptime), null],
-  ]
-  return (
-    <div class="section">
-      <h2>This computer</h2>
-      <div class="sys">
-        {rows.map(([k, v, pct]) => (
-          <div key={k} class="sys-row">
-            <span>{k}</span><b class="num">{v}</b>
-            {pct !== null && <div class="track" aria-hidden="true"><div style={{ width: `${Math.max(0, Math.min(100, pct))}%` }} /></div>}
-          </div>
-        ))}
       </div>
+      <span class="pp-take num">Tokens {words}{data && data.cost > 0 ? ` · ${usd(data.cost)} at API prices` : ''}</span>
+      {daily && daily.length > 1 && <Trend values={daily.map((d) => d.tokens)} height={full ? 60 : 52} label="Tokens per day" format={(v, i) => `${dayName(daily[i].day)} · ${brief.format(v)}`} />}
+      {full && daily && daily.length > 1 && <DayStrip days={daily.map((d) => ({ day: d.day, value: d.tokens }))} format={(v) => `${fmt(v)} tokens`} />}
+      {!full && <PlanLimits compact />}
     </div>
-  )
+    {full && <PlanLimits />}
+    {full && data && data.by_tool.length > 1 && (
+      <div class="tile wide">
+        <span class="tile-label">By tool</span>
+        <Share parts={data.by_tool.map((t, i) => ({ label: t.label, value: t.tokens, color: ramp(i) }))} />
+      </div>
+    )}
+    {devices.length > 1 && (
+      <div class="tile wide">
+        <span class="tile-label">Computers</span>
+        <RankRows items={devices.slice(0, 5).map((d) => {
+          const state = !d.last_seen ? 'offline' : Date.now() - d.last_seen < 15 * 60000 ? 'online' : Date.now() - d.last_seen < 86400000 ? 'idle' : 'offline'
+          return { key: d.id, value: d.tokens, text: fmt(d.tokens), title: `${d.name}: last seen ${ago(d.last_seen)}`, label: <><DeviceChip i={d.chip} />{d.name}<i class={`pp-seen ${state}`} role="img" aria-label={state} /></> }
+        })} />
+        {devices.length > 5 && <button class="pp-more" onClick={() => openTab('devices')}>{devices.length - 5} more<Icon k="go" size={12} /></button>}
+      </div>
+    )}
+  </>
 }
 
-function Popover() {
-  // Which menu-bar item was clicked: one module's panel, "tokens", or "all" (combined item).
-  const [panel, setPanel] = useState('all')
-  useEffect(() => {
-    invoke<string>('current_panel').then(setPanel, () => {})
-    const un = listen<string>('dt:panel', (e) => setPanel(e.payload))
-    return () => { un.then((f) => f()) }
-  }, [])
-  const [mods, setMods] = useState<Modules | null>(null)
-  useEffect(() => { invoke<Modules>('get_modules').then(setMods, () => {}) }, [])
-  const [range, setRange] = useState<(typeof RANGES)[number][0]>('today')
+/** The usage panel ("tokens") and the combined one ("all": agents, usage, this computer). */
+function UsagePanel({ all, mods }: { all: boolean; mods: Modules | null }) {
+  const [range, setRange] = useState<Range>('today')
   const [data, setData] = useState<Summary | null>(null)
+  const [daily, setDaily] = useState<DayTokens[] | null>(null)
   const [error, setError] = useState('')
   const [n, setN] = useState(0)
+  const on = !!mods?.usage
 
   useEffect(() => {
     let live = true
-    if (!mods || !mods.usage) return
+    if (!on) return
     const load = () => invoke<Summary>('summary', { range }).then((d) => live && (setData(d), setError('')), (e) => live && setError(String(e)))
     load()
     // Every 30 s while the popover is open (docs/dev/DESIGN.md: freshness); also when it is shown again.
@@ -138,120 +149,89 @@ function Popover() {
     const onShow = () => document.visibilityState === 'visible' && load()
     document.addEventListener('visibilitychange', onShow)
     return () => { live = false; clearInterval(t); document.removeEventListener('visibilitychange', onShow) }
-  }, [range, n, mods?.usage])
+  }, [range, n, on])
 
+  // The days behind the number: asked once per opening (not on the 30 s tick; it is a server read).
+  const days = range === '30d' ? 30 : 7
+  useEffect(() => {
+    let live = true
+    if (!on) return
+    const load = () => document.visibilityState === 'visible' && invoke<{ daily?: DayTokens[] }>('api', { method: 'GET', path: `/overview?days=${days}`, body: null }).then((o) => live && setDaily(o?.daily ?? []), () => {})
+    load()
+    document.addEventListener('visibilitychange', load)
+    return () => { live = false; document.removeEventListener('visibilitychange', load) }
+  }, [days, n, on])
+
+  const title = all ? 'DeviceTally' : 'Usage'
+  const update = <UpdateNote open={() => invoke('open_settings')} />
+  if (error === 'signed_out' || error === 'not_set_up' || error === 'device_revoked') {
+    const gone = error === 'device_revoked'
+    return (
+      <Shell title={title} right={update}>
+        <Quiet mark={<Logo size={34} />} title={gone ? 'This computer was disconnected' : 'Connect this computer'} action={<button class="btn primary" onClick={() => invoke('open_settings')}>Connect</button>}>
+          {gone ? 'It was removed from your DeviceTally server. Connect it again to see its usage.' : 'Use a code from your DeviceTally admin (Devices, Add device).'}
+        </Quiet>
+      </Shell>
+    )
+  }
+  // The server can't answer: the usage part says so; agents and this computer are read here and stay.
+  const failed = error && <ErrorState error={error} retry={() => setN(n + 1)} />
+  return (
+    <Shell title={title} right={update}>
+      {all && <AgentRows />}
+      {failed ? (all ? <div class="tile wide">{failed}</div> : failed)
+        : on ? <Usage full={!all} range={range} setRange={setRange} data={data} daily={daily} />
+        : !all && mods && <Quiet mark={<StateMark state="idle" size={26} />} title="Usage is turned off">Turn it on in Settings to count tokens here.</Quiet>}
+      {all && mods?.system !== false && <ModuleStrips storage={!!mods?.storage} />}
+    </Shell>
+  )
+}
+
+function Popover() {
+  // Which menu-bar item was clicked: one module's panel, "tokens", or "all" (combined item).
+  const [panel, setPanel] = useState('')
+  useEffect(() => {
+    invoke<string>('current_panel').then((p) => setPanel(p || 'all'), () => setPanel('all'))
+    const un = listen<string>('dt:panel', (e) => setPanel(e.payload))
+    return () => { un.then((f) => f()) }
+  }, [])
+  const [mods, setMods] = useState<Modules | null>(null)
+  useEffect(() => { invoke<Modules>('get_modules').then(setMods, () => {}) }, [])
   useEffect(() => {
     const esc = (e: KeyboardEvent) => e.key === 'Escape' && getCurrentWindow().hide()
     window.addEventListener('keydown', esc)
     return () => window.removeEventListener('keydown', esc)
   }, [])
-
-  // Fixed at the top: who we are, the way into the app, and the range. Only the body scrolls.
-  const brand = (
-    <div class="pop-brand">
-      <div class="pop-id"><AppTitle /></div>
-      <div class="pop-actions">
-        <button class="pop-act primary" onClick={() => invoke('open_dashboard')}>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M3 9h18" /></svg>Open DeviceTally
-        </button>
-        <button class="pop-act" onClick={() => invoke('open_settings')}>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" /><circle cx="12" cy="12" r="3" /></svg>Settings
-        </button>
-        <button class="pop-act" title="Quit DeviceTally (tracking keeps working)" onClick={() => invoke('quit')}>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v10" /><path d="M18.4 6.6a9 9 0 1 1-12.77.04" /></svg>Quit
-        </button>
-      </div>
-    </div>
-  )
-  const header = <header class="pop-head">{brand}</header>
-
-  if (PANEL_TITLE[panel]) {
-    return (
-      <div class="pop">
-        <header class="pop-head">{brand}<h1 class="panel-title">{PANEL_TITLE[panel]}</h1></header>
-        <div class="pop-body">
-        {(data as { fallback?: string } | null)?.fallback && <FallbackNote error={(data as unknown as { fallback: string }).fallback} />}<ModulePanel panel={panel} /></div>
-      </div>
-    )
-  }
-
-  if (error === 'signed_out' || error === 'not_set_up' || error === 'device_revoked') {
-    return (
-      <div class="pop">
-        {header}
-        <div class="state">
-          <strong>{error === 'device_revoked' ? 'This computer was disconnected' : 'Connect this computer'}</strong>
-          <span>{error === 'device_revoked' ? 'It was removed from your DeviceTally server. Connect it again to see its usage.' : 'Use a code from your DeviceTally admin (Devices, Add device).'}</span>
-          <button class="btn primary" onClick={() => invoke('open_settings')}>Connect</button>
-        </div>
-      </div>
-    )
-  }
-  if (error) {
-    return (
-      <div class="pop">
-        {header}
-        <ErrorState error={error} retry={() => setN(n + 1)} />
-      </div>
-    )
-  }
-
-  const change = data && data.previous_tokens ? Math.round(((data.tokens - data.previous_tokens) / data.previous_tokens) * 100) : null
-
-  return (
-    <div class="pop">
-      <header class="pop-head">{brand}</header>
-      <div class="pop-body">
-      <ClaudeNow />
-      <div class="pop-today">
-        <PlanLimits compact />
-        {mods?.usage !== false && (!data ? <div class="skel" style={{ height: 34, width: '50%' }} aria-label="Loading" /> : (
-          <div class="focal" title={data.cost > 0 ? `${usd(data.cost)} at API prices` : undefined}>
-            <div class="big num">{fmt(data.tokens)}</div>
-            <div class="sub num"><span>{range === 'today' ? 'today' : range === '7d' ? '7 days' : '30 days'}</span>{data.cost > 0 && <span>{usd(data.cost)}</span>}{change !== null && <span class="trend">{change >= 0 ? '↑' : '↓'}{Math.abs(change)}%</span>}</div>
-          </div>
-        ))}
-      </div>
-      {mods?.usage !== false && data && data.by_tool.length > 1 && <Share parts={data.by_tool.map((t, i) => ({ label: t.label, value: t.tokens, color: ramp(i) }))} />}
-      {mods?.usage !== false && <div class="seg" role="group" aria-label="Range">
-        {RANGES.map(([k, l]) => <button key={k} aria-pressed={range === k} onClick={() => setRange(k)}>{l}</button>)}
-      </div>}
-      {data?.scope === 'all' && data.by_device.length > 1 && <div class="section" aria-label="Devices">
-        {data.by_device.map((d) => (
-          <div class="row" key={d.id}>
-            <span class="name"><Chip i={d.chip} />{d.name}</span>
-            <span class="val num" title={`Last seen ${ago(d.last_seen)}`}>{fmt(d.tokens)} · <span class={`health ${!d.last_seen ? 'offline' : Date.now() - d.last_seen < 15 * 60000 ? 'online' : Date.now() - d.last_seen < 86400000 ? 'idle' : 'offline'}`}><i />{ago(d.last_seen)}</span></span>
-          </div>
-        ))}
-      </div>}
-      {panel === 'all' && mods?.system !== false && <ThisComputer />}
-      <UpdateNote open={() => invoke('open_settings')} />
-      </div>
-    </div>
-  )
+  if (!panel) return <div class="pop" />
+  if (PANEL_TITLE[panel]) return <ModulePanel key={panel} panel={panel} />
+  return <UsagePanel key={panel} all={panel !== 'tokens'} mods={mods} />
 }
 
-/** DeviceTally's own notification (macOS refuses system ones for apps without a paid signature). */
+/** DeviceTally's own notification (macOS refuses system ones for apps without a paid signature):
+ *  the state's shape (or the mark), a title, one line, how long it took when the alert says so. */
 function NoticeCard() {
   const q = new URLSearchParams(location.search)
   const [n, setN] = useState<{ title: string; body: string; kind?: string } | null>(q.get('t') ? { title: q.get('t')!, body: q.get('b') ?? '', kind: q.get('k') ?? '' } : null)
   useEffect(() => { const u = listen<{ title: string; body: string; kind?: string }>('dt:card', (e) => setN(e.payload)); return () => { u.then((f) => f()) } }, [])
   if (!n) return null
+  const state = /needs you/i.test(n.title) ? 'waiting' : /finished/i.test(n.title) ? 'done' : /has worked/i.test(n.title) ? 'working' : ''
+  const took = /^(.*) · (?:took|waiting) (\d+ (?:min|s|h))\b(.*)$/.exec(n.body)
+  const text = <div class="pp-note-text"><b>{n.title}</b><span>{took ? took[1] + took[3] : n.body}</span></div>
+  const mark = state ? <span class={`pp-note-mark ${state}`}><StateMark state={state} size={17} /></span> : <Logo size={34} />
   if (n.kind === 'update') return (
-    <div class="dt-card" role="alert">
-      <img src="/icon.png" alt="" />
-      <div><b>{n.title}</b><span>{n.body}</span></div>
-      <span class="dt-card-btns">
-        <button class="dt-card-btn primary" onClick={() => invoke('card_update', { install: true })}>Update now</button>
-        <button class="dt-card-btn" onClick={() => invoke('card_update', { install: false })}>Later</button>
+    <div class="pp-note" role="alert">
+      {mark}{text}
+      <span class="pp-note-btns">
+        <button class="btn primary" onClick={() => invoke('card_update', { install: true })}>Update now</button>
+        <button class="btn" onClick={() => invoke('card_update', { install: false })}>Later</button>
       </span>
     </div>
   )
   return (
-    <div class="dt-card" role="alert" onClick={() => invoke('card_action', { open: true })}>
-      <img src="/icon.png" alt="" />
-      <div><b>{n.title}</b><span>{n.body}</span></div>
-      <button class="dt-card-x" aria-label="Close" onClick={(e) => { e.stopPropagation(); invoke('card_action', { open: false }) }}>✕</button>
+    <div class="pp-note" role="alert" onClick={() => invoke('card_action', { open: true })}>
+      {mark}{text}
+      {took && <span class="pp-note-took num">{took[2]}</span>}
+      <button class="pp-note-x" aria-label="Close" onClick={(e) => { e.stopPropagation(); invoke('card_action', { open: false }) }}><Icon k="close" size={11} /></button>
     </div>
   )
 }
