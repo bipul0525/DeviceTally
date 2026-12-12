@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.2.0
+
+What happened while you were away, whether "done" is really done, and a new face.
+
+- **While you were away:** come back to one card with every agent that finished or needs you, what it changed, whether its tests passed, and its last sentence. Across Claude Code and Codex, no model call.
+- **Proof of done.** Each finished task says whether its tests ran after the last edit and passed, ran before later edits, or failed, and what is still not committed. On the agent card, in the "done" alert and in the recap.
+- **Stuck agents and shared files.** A card says when an agent looks stuck (the same command failing again and again, the same file read in a loop, or no sign of life) and when two agents are editing the same file. Both can alert you like "needs you".
+- **Jump to the agent:** one click brings the terminal or editor that session runs in to the front.
+- **Quality** (new screen): six signals per day from your own sessions (tool errors, reads per edit, interrupts, tool calls per prompt, output per reply, compactions), with the days Claude Code changed version marked. Signals, not proof; counted and shown on this computer only. In the terminal: `devicetally drift`.
+- **Plan limits with pace:** the 5-hour and the weekly limit as bars with a marker for an even pace, and "at this pace it runs out Thursday about 16:00".
+- **Interruptions** (Your week): which permission prompts keep coming, with one click to always allow the safe ones in Claude Code's own settings (a backup is kept). Risky commands are marked and never offered. Only the rule is logged, never the command. In the terminal: `devicetally permissions`.
+- **Daily summary** at a time you pick, on any channel.
+- **Menu-bar panels rebuilt:** one idea per panel, a live value in the header, modern charts (smooth trends you can scrub, a mirrored network chart, connection checks as dots, ranked rows) and the same footer everywhere.
+- **No more bar charts.** Usage, Sessions, Your week, Storage and the panels use trends, calendar strips, ribbons and ranked rows instead of columns with axes.
+- **Every screen redone in the new look:** sessions, prompts, devices, settings, menu bar, storage, trust, onboarding and updates.
+- **New logo: Tally the sheep.** Counting sheep is the oldest tally. The whole sheep is the menu-bar mark when nothing runs.
+- Fixed: spacing and widths set in code were silently ignored since 2.0 (Preact 11 no longer adds "px").
+
 ## 2.1.0
 
 A calmer look, a full-page window, and a view into what your agents are doing.
