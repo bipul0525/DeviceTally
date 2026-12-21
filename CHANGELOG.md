@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (2.4.0)
+## 2.4.0
 
 See the proof, go to the agent, and a permission prompt that follows you
 
