@@ -61,12 +61,15 @@ pub struct Sampler {
     temps: Option<sysinfo::Components>, // read only when the menu bar shows the temperature
     procs: Option<System>,              // only while a CPU or Memory panel is open
     last: Instant,
+    /// Free and total disk space, and when they were read: asked at most every 30 s (macOS works
+    /// out what it could free each time, which cost about 3% CPU when asked every 2 s).
+    disk: Option<(u64, u64, Instant)>,
 }
 
 impl Sampler {
     pub fn new() -> Self {
         let sys = System::new_with_specifics(RefreshKind::nothing().with_cpu(CpuRefreshKind::nothing().with_cpu_usage()).with_memory(MemoryRefreshKind::nothing().with_ram()));
-        Sampler { sys, nets: Networks::new_with_refreshed_list(), temps: None, procs: None, last: Instant::now() }
+        Sampler { sys, nets: Networks::new_with_refreshed_list(), temps: None, procs: None, last: Instant::now(), disk: None }
     }
 
     /// CPU temperature: the hottest CPU die sensor (Apple Silicon "PMU tdie…", Intel/AMD "CPU…",
@@ -126,18 +129,22 @@ impl Sampler {
                 }
             }
         }
-        let disks = Disks::new_with_refreshed_list();
-        let root = disks.iter().find(|d| {
-            let m = d.mount_point().to_string_lossy();
-            m == "/" || m == "/System/Volumes/Data" || m.eq_ignore_ascii_case("C:\\")
-        });
+        if !self.disk.is_some_and(|d| d.2.elapsed().as_secs() < 30) {
+            let disks = Disks::new_with_refreshed_list();
+            let root = disks.iter().find(|d| {
+                let m = d.mount_point().to_string_lossy();
+                m == "/" || m == "/System/Volumes/Data" || m.eq_ignore_ascii_case("C:\\")
+            });
+            self.disk = Some((free_as_finder_counts().or(root.map(|d| d.available_space())).unwrap_or(0), root.map(|d| d.total_space()).unwrap_or(0), Instant::now()));
+        }
+        let (disk_free, disk_total, _) = self.disk.unwrap_or((0, 0, Instant::now()));
         let b = battery();
         Stats {
             cpu: self.sys.global_cpu_usage(),
             mem_used: self.sys.used_memory(),
             mem_total: self.sys.total_memory(),
-            disk_free: free_as_finder_counts().or(root.map(|d| d.available_space())).unwrap_or(0),
-            disk_total: root.map(|d| d.total_space()).unwrap_or(0),
+            disk_free,
+            disk_total,
             net_down: down as f64 / secs,
             net_up: up as f64 / secs,
             net_total_down: tdown,

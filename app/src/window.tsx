@@ -1968,22 +1968,19 @@ function ServerBanner() {
   )
 }
 
-export function AppTitle({ big }: { big?: boolean }) {
+/** The sidebar's head: the name and version, and a clear mark on a build made on this computer. */
+function SideBrand() {
   const [v, setV] = useState('')
-  const [test, setTest] = useState(false)
+  const [local, setLocal] = useState('')
   useEffect(() => {
     import('@tauri-apps/api/app').then((m) => m.getVersion()).then(setV, () => {})
-    invoke<boolean>('test_build').then(setTest, () => {})
+    invoke<string>('local_build').then(setLocal, () => {})
   }, [])
-  if (big) return (
-    <span class="brand-big">
-      <img src="/icon.png" alt="" width={40} height={40} />
-      <span><b>DeviceTally</b><small>{v && `Version ${v}`}{test && <span class="test-badge" title="Started with npm run try: a local test build, not the installed app">TEST</span>}</small></span>
-    </span>
-  )
   return (
-    <span class="app-title"><img src="/icon.png" alt="" width={18} height={18} /> DeviceTally{v && <span class="hint" style={{ margin: 0 }}>{v}</span>}
-      {test && <span class="test-badge" title="Started with npm run try: a local test build, not the installed app">TEST</span>}</span>
+    <>
+      <div class="side-brand" data-tauri-drag-region><Logo />DeviceTally{v && <span class="side-ver num">{v}</span>}</div>
+      {local && <div class="local-build" title="Built on this computer with ./try. Not a release, and it does not update itself."><b>Local build</b><span>{local}</span></div>}
+    </>
   )
 }
 
@@ -2033,7 +2030,7 @@ export function MainWindow() {
     <div class="shell">
       <nav class="side" role="tablist" aria-orientation="vertical">
         {IS_MAC && <div class="side-drag" data-tauri-drag-region />}
-        <div class="side-brand" data-tauri-drag-region><Logo />DeviceTally</div>
+        <SideBrand />
         {tabs.map(([k, l]) => <SideTab key={k} k={k} l={l} current={current} set={setTab} badge={k === 'agents' ? waiting : 0} />)}
         <div class="side-foot">
           {!admin && !st.local && <button onClick={() => { setSignIn(true); setTab('settings') }}><SideIcon k="admin" />Sign in as admin</button>}

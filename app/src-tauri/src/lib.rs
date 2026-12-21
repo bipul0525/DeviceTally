@@ -3,6 +3,7 @@
 //! a file only the user can read (see session_path), and "Add this device" runs the bundled Go agent.
 
 mod activity;
+mod approve;
 mod alerting;
 mod lock;
 mod menubar;
@@ -41,7 +42,11 @@ struct Config {
     menubar_reset: String,
     #[serde(default)]
     modules: Modules,
-    /// The main window was last full screen (macOS) or maximized; None: never opened, so yes.
+    /// Where DeviceTally's own notifications show: "" a glass capsule at the top centre (under the
+    /// notch on a Mac that has one), "side" the card at the top right.
+    #[serde(default)]
+    notice_place: String,
+    /// Windows and Linux: the main window was last maximized; None: never opened, so yes.
     #[serde(default)]
     window_full: Option<bool>,
     /// Alerts per project and event, quiet hours, repeats (docs/dev/DESIGN.md, 2.0 → Alerts).
@@ -143,6 +148,8 @@ struct AppState {
     limits: Mutex<Option<alerting::Limits>>,
     // When the popover was last hidden (0 = shown): it is closed 2 minutes later.
     popover_hidden: Mutex<i64>,
+    /// Claude Code permission prompts waiting on the card (approve here).
+    asks: Mutex<Vec<approve::Ask>>,
     // Which panel the popover shows ("all" for the combined item).
     panel: Mutex<String>,
     // Recent readings for the panels' graphs (about 3 minutes).
@@ -516,6 +523,43 @@ fn set_channels(channels: Value) -> Result<(), String> {
 #[tauri::command]
 async fn test_channel(name: String) -> Result<(), String> {
     run_tracker(vec!["alert".into(), "send".into(), "--event".into(), "test".into(), "--channels".into(), name, "--computer".into(), hostname()]).await.map(|_| ())
+}
+
+/// Where DeviceTally's notifications show: "" (top centre, under the notch) or "side" (top right).
+#[tauri::command]
+fn get_notice_place(state: State<'_, AppState>) -> String {
+    state.config.lock().unwrap().notice_place.clone()
+}
+
+/// Sets it and shows one in the new place.
+#[tauri::command]
+fn set_notice_place(app: AppHandle, state: State<'_, AppState>, place: String) -> Result<(), String> {
+    let mut c = state.config.lock().unwrap().clone();
+    c.notice_place = if place == "side" { place } else { String::new() };
+    save_config(&app, &c)?;
+    let _ = app.emit("dt:notice-place", c.notice_place.clone());
+    *state.config.lock().unwrap() = c;
+    // The card's window is made for one place: a new one next time.
+    if let Some(w) = app.get_webview_window("card") {
+        close_floating(&w);
+    }
+    let a = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        if approve::waiting(&a) {
+            approve::show(&a); // the prompt that was on it, in the new place
+        } else {
+            let side = a.state::<AppState>().config.lock().unwrap().notice_place == "side";
+            show_card(&a, "Notifications show here now", if side { "To go back to the top centre: the small button on this card, or Alerts" } else { "Done, needs you and permission prompts" });
+        }
+    });
+    Ok(())
+}
+
+/// "Approve here" on or off: Claude Code's permission prompts as a card with Allow and Deny.
+#[tauri::command]
+async fn set_approve_here(on: bool) -> Result<(), String> {
+    run_tracker(vec!["approve".into(), "here".into(), if on { "on" } else { "off" }.into()]).await.map(|_| ())
 }
 
 /// "Approve from your phone" on or off (a blocking hook, used only while you're away).
@@ -965,34 +1009,322 @@ fn show_card(app: &AppHandle, title: &str, body: &str) {
     show_card_as(app, title, body, "", 6);
 }
 
+/// How far the notch notice's window reaches above the screen (its glass has this corner radius).
+#[cfg(target_os = "macos")]
+const HANG: f64 = 22.0;
+
+/// The height of the menu bar on the built-in screen where it has a notch (0 without one), kept
+/// for the pointer watch too. Main thread only.
+#[cfg(target_os = "macos")]
+static NOTCH_INSET: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+#[cfg(target_os = "macos")]
+fn notch_inset() -> f64 {
+    // SAFETY: called on the main thread (window work, and once at start).
+    let mtm = unsafe { objc2_foundation::MainThreadMarker::new_unchecked() };
+    let top = objc2_app_kit::NSScreen::screens(mtm).firstObject().map(|s| s.safeAreaInsets().top).unwrap_or(0.0).clamp(0.0, 60.0);
+    NOTCH_INSET.store(top as u32, std::sync::atomic::Ordering::Relaxed);
+    top
+}
+
+/// The notch of the screen with the menu bar: its left and right edges (screen points) and its
+/// height. None on a screen without one. Main thread only.
+#[cfg(target_os = "macos")]
+fn notch_span() -> Option<(f64, f64, f64)> {
+    let inset = notch_inset();
+    // SAFETY: called on the main thread.
+    let mtm = unsafe { objc2_foundation::MainThreadMarker::new_unchecked() };
+    let screen = objc2_app_kit::NSScreen::screens(mtm).firstObject()?;
+    if inset <= 0.0 {
+        return None;
+    }
+    // The notch lies between the two free areas of the menu bar beside it.
+    let (frame, left, right) = (screen.frame(), screen.auxiliaryTopLeftArea(), screen.auxiliaryTopRightArea());
+    let (x0, x1) = (left.origin.x + left.size.width, right.origin.x);
+    let mid = frame.origin.x + frame.size.width / 2.0;
+    Some(if x1 - x0 > 40.0 && x1 - x0 < 400.0 { (x0, x1, inset) } else { (mid - 95.0, mid + 95.0, inset) })
+}
+
+/// The island's place on the screen while it shows (x, y, width, height in screen points, y up).
+#[cfg(target_os = "macos")]
+static CARD_RECT: Mutex<Option<[f64; 4]>> = Mutex::new(None);
+
+/// Whether the pointer is on the island: it stays open as long as you're on it.
+fn pointer_on_card() -> bool {
+    #[cfg(target_os = "macos")]
+    if let Some([x, y, w, h]) = *CARD_RECT.lock().unwrap() {
+        // SAFETY: a class method that only reads the pointer's place.
+        let p: objc2_foundation::NSPoint = unsafe { objc2::msg_send![objc2::class!(NSEvent), mouseLocation] };
+        return p.x >= x && p.x <= x + w && p.y >= y && p.y <= y + h + 2.0;
+    }
+    false
+}
+
+/// The island's size when open, without the notch's own height; and the margin its window keeps
+/// around it for the bounce and the shadow.
+#[cfg(target_os = "macos")]
+const ISLAND: (f64, f64, f64, f64) = (460.0, 60.0, 40.0, 44.0);
+
+/// The notice grows out of the notch: from the notch's size to a little past its own, then settles.
+/// `hang`: how far the window reaches above the screen.
+#[cfg(target_os = "macos")]
+fn spring_out(w: &tauri::WebviewWindow, grow: bool, hang: f64) {
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+    let Ok(ptr) = w.ns_window() else { return };
+    // SAFETY: Tauri returns the live NSWindow for this webview window, on the main thread.
+    let win = unsafe { &*(ptr as *const objc2_app_kit::NSWindow) };
+    // Where it ends up: centred on the screen with the menu bar, `HANG` above its top edge.
+    // SAFETY: on the main thread.
+    let mtm = unsafe { objc2_foundation::MainThreadMarker::new_unchecked() };
+    let Some(screen) = objc2_app_kit::NSScreen::screens(mtm).firstObject().map(|s| s.frame()) else { return };
+    let size = win.frame().size;
+    let end = NSRect::new(NSPoint::new(screen.origin.x + (screen.size.width - size.width) / 2.0, screen.origin.y + screen.size.height + hang - size.height), size);
+    if !grow {
+        win.setFrame_display(end, true);
+        return;
+    }
+    // Same top edge and centre, another size.
+    let sized = |w: f64, h: f64| NSRect::new(NSPoint::new(end.origin.x + (end.size.width - w) / 2.0, end.origin.y + end.size.height - h), NSSize::new(w, h));
+    let glide = |to: NSRect, secs: f64| unsafe {
+        let ctx = objc2::class!(NSAnimationContext);
+        let _: () = objc2::msg_send![ctx, beginGrouping];
+        let now: objc2::rc::Retained<objc2::runtime::AnyObject> = objc2::msg_send![ctx, currentContext];
+        let _: () = objc2::msg_send![&*now, setDuration: secs];
+        let proxy: objc2::rc::Retained<objc2_app_kit::NSWindow> = objc2::msg_send![win, animator];
+        proxy.setFrame_display(to, true);
+        let _: () = objc2::msg_send![ctx, endGrouping];
+    };
+    win.setFrame_display(sized(190.0, (end.size.height - 60.0).max(hang + 6.0)), true);
+    glide(sized(end.size.width + 18.0, end.size.height + 7.0), 0.2);
+    let w2 = w.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(210)).await;
+        let w3 = w2.clone();
+        let _ = w2.run_on_main_thread(move || {
+            let Ok(ptr) = w3.ns_window() else { return };
+            // SAFETY: as above.
+            let win = unsafe { &*(ptr as *const objc2_app_kit::NSWindow) };
+            unsafe {
+                let ctx = objc2::class!(NSAnimationContext);
+                let _: () = objc2::msg_send![ctx, beginGrouping];
+                let now: objc2::rc::Retained<objc2::runtime::AnyObject> = objc2::msg_send![ctx, currentContext];
+                let _: () = objc2::msg_send![&*now, setDuration: 0.16f64];
+                let proxy: objc2::rc::Retained<objc2_app_kit::NSWindow> = objc2::msg_send![win, animator];
+                proxy.setFrame_display(end, true);
+                let _: () = objc2::msg_send![ctx, endGrouping];
+            }
+        });
+    });
+}
+
+/// macOS, notices under the notch: moving the pointer onto the notch opens a notice with what the
+/// agents are doing. An empty, see-through panel lies exactly over the notch (nothing can be
+/// clicked there anyway) and macOS says when the pointer enters it: no work at all until then.
+#[cfg(target_os = "macos")]
+static HOVER_APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "macos")]
+objc2::define_class!(
+    #[unsafe(super(objc2_app_kit::NSView, objc2_app_kit::NSResponder, objc2::runtime::NSObject))]
+    #[thread_kind = objc2::MainThreadOnly]
+    #[name = "DeviceTallyNotchView"]
+    struct NotchView;
+
+    impl NotchView {
+        // Opens after the pointer has rested on the notch for a moment (not when it only sweeps
+        // along the menu bar), with a light tap on the trackpad.
+        #[unsafe(method(mouseEntered:))]
+        fn entered(&self, _event: &objc2::runtime::AnyObject) {
+            let Some(app) = HOVER_APP.get() else { return };
+            OVER_NOTCH.store(true, std::sync::atomic::Ordering::Relaxed);
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(180)).await;
+                let a = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    if !OVER_NOTCH.load(std::sync::atomic::Ordering::Relaxed) || a.state::<AppState>().config.lock().unwrap().notice_place == "side" || (a.state::<AppState>().card_id.load(std::sync::atomic::Ordering::Relaxed) != 0 && a.get_webview_window("card").is_some_and(|w| w.is_visible().unwrap_or(false))) {
+                        return; // a notice is showing (one that is closing opens again)
+                    }
+                    // SAFETY: AppKit's haptic performer, on the main thread (1 = alignment, 0 = default time).
+                    unsafe {
+                        let tap: objc2::rc::Retained<objc2::runtime::AnyObject> = objc2::msg_send![objc2::class!(NSHapticFeedbackManager), defaultPerformer];
+                        let _: () = objc2::msg_send![&*tap, performFeedbackPattern: 1isize, performanceTime: 0usize];
+                    }
+                    let (title, body) = glance(now_ms());
+                    show_card_as(&a, &title, &body, "glance", 5);
+                });
+            });
+        }
+
+        #[unsafe(method(mouseExited:))]
+        fn exited(&self, _event: &objc2::runtime::AnyObject) {
+            OVER_NOTCH.store(false, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+);
+
+#[cfg(target_os = "macos")]
+static OVER_NOTCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Puts the strip over the notch of the screen with the menu bar (none without a notch). Once, at
+/// start, on the main thread.
+#[cfg(target_os = "macos")]
+fn watch_notch(app: AppHandle) {
+    use objc2::rc::{Allocated, Retained};
+    use objc2::runtime::AnyObject;
+    use objc2::{msg_send, MainThreadOnly};
+    use objc2_app_kit::{NSPopUpMenuWindowLevel, NSWindowCollectionBehavior, NSWindowStyleMask};
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+    let _ = HOVER_APP.set(app.clone());
+    let _ = app.run_on_main_thread(move || {
+        let Some((x0, x1, inset)) = notch_span() else { return };
+        // SAFETY: on the main thread.
+        let mtm = unsafe { objc2_foundation::MainThreadMarker::new_unchecked() };
+        let Some(frame) = objc2_app_kit::NSScreen::screens(mtm).firstObject().map(|s| s.frame()) else { return };
+        let at = NSRect::new(NSPoint::new(x0, frame.origin.y + frame.size.height - inset), NSSize::new(x1 - x0, inset));
+        // SAFETY: plain AppKit calls on the main thread; the panel and its view live for the whole run.
+        unsafe {
+            let panel: Retained<NoticePanel> = msg_send![NoticePanel::alloc(mtm), initWithContentRect: at, styleMask: NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel, backing: 2usize, defer: false];
+            panel.setReleasedWhenClosed(false);
+            panel.setOpaque(false);
+            panel.setBackgroundColor(Some(&objc2_app_kit::NSColor::clearColor()));
+            panel.setHasShadow(false);
+            panel.setLevel(NSPopUpMenuWindowLevel);
+            panel.setCollectionBehavior(NSWindowCollectionBehavior::CanJoinAllSpaces | NSWindowCollectionBehavior::FullScreenAuxiliary | NSWindowCollectionBehavior::Stationary | NSWindowCollectionBehavior::IgnoresCycle);
+            let bounds = NSRect::new(NSPoint::new(0.0, 0.0), at.size);
+            let view: Retained<NotchView> = msg_send![NotchView::alloc(mtm), initWithFrame: bounds];
+            let area: Allocated<AnyObject> = msg_send![objc2::class!(NSTrackingArea), alloc];
+            // Entered and exited (0x01), whichever app is in front (0x80), over what shows of the view (0x200).
+            let area: Retained<AnyObject> = msg_send![area, initWithRect: bounds, options: 0x281usize, owner: &*view, userInfo: Option::<&AnyObject>::None];
+            let _: () = msg_send![&*view, addTrackingArea: &*area];
+            panel.setContentView(Some(&view));
+            panel.orderFrontRegardless();
+            std::mem::forget(panel);
+        }
+    });
+}
+
+/// The system's own glass (macOS 26 and later, as its volume overlay) under the notice's page.
+/// False where there is none: the older dark material is used then.
+#[cfg(target_os = "macos")]
+fn has_glass() -> bool {
+    objc2::runtime::AnyClass::get(c"NSGlassEffectView").is_some()
+}
+
+#[cfg(target_os = "macos")]
+fn add_glass(w: &tauri::WebviewWindow) {
+    use objc2::rc::{Allocated, Retained};
+    use objc2::msg_send;
+    let (Ok(ptr), Some(cls)) = (w.ns_window(), objc2::runtime::AnyClass::get(c"NSGlassEffectView")) else { return };
+    // SAFETY: Tauri returns the live NSWindow for this webview window, on the main thread.
+    let win = unsafe { &*(ptr as *const objc2_app_kit::NSWindow) };
+    let Some(content) = win.contentView() else { return };
+    // SAFETY: a plain view, sized with the window, put below the page.
+    unsafe {
+        let alloc: Allocated<objc2_app_kit::NSView> = msg_send![cls, alloc];
+        let glass: Retained<objc2_app_kit::NSView> = msg_send![alloc, initWithFrame: content.bounds()];
+        let _: () = msg_send![&*glass, setAutoresizingMask: 18usize]; // width and height
+        let _: () = msg_send![&*glass, setCornerRadius: HANG];
+        let _: () = msg_send![&*content, addSubview: &*glass, positioned: -1isize, relativeTo: Option::<&objc2_app_kit::NSView>::None];
+    }
+}
+
+/// What the agents are doing, in a title and one line (the notch's hover).
+#[cfg(target_os = "macos")]
+fn glance(now: i64) -> (String, String) {
+    let all = activity::read(&agent_dir().join("activity"));
+    let live = |state: &str, age: i64| all.iter().filter(|s| s.state == state && now - s.since < age).count();
+    let (working, waiting, done) = (live("working", 3 * 3600_000), live("waiting", 86_400_000), live("done", 12 * 3600_000));
+    let title = match (working, waiting) {
+        (0, 0) if done == 0 => "No agents running".to_string(),
+        (0, 0) => format!("{done} done"),
+        (w, 0) => format!("{w} working"),
+        (0, n) => format!("{n} need you").replace("1 need you", "1 needs you"),
+        (w, n) => format!("{w} working · {n} waiting for you"),
+    };
+    let newest = all.iter().filter(|s| now - s.since < 86_400_000).max_by_key(|s| (s.state == "waiting", s.state == "working", s.since));
+    let body = newest.map(|s| if s.prompt.is_empty() { s.project.clone() } else { format!("{} · {}", s.project, s.prompt) }).unwrap_or_else(|| "Click to open DeviceTally".into());
+    (title, body)
+}
+
 /// A card of a kind ("" plain, "update" with Update now / Later), shown for `secs` seconds.
 fn show_card_as(app: &AppHandle, title: &str, body: &str, kind: &str, secs: u64) {
+    // A permission prompt waiting for Allow or Deny keeps the card.
+    if !kind.starts_with("approve:") && approve::waiting(app) {
+        return;
+    }
     let pct = |s: &str| s.bytes().map(|c| if c.is_ascii_alphanumeric() { (c as char).to_string() } else { format!("%{c:02X}") }).collect::<String>();
     let (title, body) = (title.to_string(), body.to_string());
     let kind = kind.to_string();
     let payload = serde_json::json!({ "title": &title, "body": &body, "kind": &kind, "id": now_ms() });
     let app2 = app.clone();
+    let notch = app.state::<AppState>().config.lock().unwrap().notice_place != "side";
     let _ = app.run_on_main_thread(move || {
+        // The card: 356 x 76 at the top right. Under the notch: 440 wide and 64 tall, hanging from
+        // the top edge of the screen (macOS: through the menu bar's height, so it joins the notch,
+        // and `HANG` more above the screen, which hides the glass's rounded top corners).
+        // On a Mac with a notch it is an island instead: the notch itself grows (black, drawn by
+        // the page in a see-through window that starts at the top edge of the screen).
+        #[cfg(target_os = "macos")]
+        let span = if notch { notch_span() } else { None };
+        #[cfg(not(target_os = "macos"))]
+        let span: Option<(f64, f64, f64)> = None;
+        #[cfg(target_os = "macos")]
+        let (top, above) = if span.is_some() { (0.0, 0.0) } else if notch { (notch_inset(), HANG) } else { (0.0, 0.0) };
+        #[cfg(not(target_os = "macos"))]
+        let (top, above) = (0.0, 0.0);
+        #[cfg(target_os = "macos")]
+        let (width, height) = match span {
+            Some((_, _, inset)) => (ISLAND.0 + 2.0 * ISLAND.2, inset + ISLAND.1 + ISLAND.3),
+            None if notch => (440.0, 64.0 + top + above),
+            None => (364.0, 84.0), // the card and 8 around it, for its close button on the corner
+        };
+        #[cfg(not(target_os = "macos"))]
+        let (width, height) = if notch { (440.0, 64.0 + top + above) } else { (356.0, 76.0) };
+        let place = match span {
+            Some((x0, x1, inset)) => format!("island&n={}&nw={}", inset as u32, (x1 - x0).round() as u32),
+            None if notch => format!("notch&n={}", (top + above) as u32),
+            None => String::new(),
+        };
+        let island = span.is_some();
+        let was_showing = app2.get_webview_window("card").is_some_and(|w| w.is_visible().unwrap_or(false));
         let w = match app2.get_webview_window("card") {
             Some(w) => w,
             None => {
-                let Ok(w) = WebviewWindowBuilder::new(&app2, "card", WebviewUrl::App(format!("index.html?view=card&t={}&b={}&k={}", pct(&title), pct(&body), pct(&kind)).into()))
+                let b = WebviewWindowBuilder::new(&app2, "card", WebviewUrl::App(format!("index.html?view=card&t={}&b={}&k={}&p={}", pct(&title), pct(&body), pct(&kind), place).into()))
                     .title("DeviceTally")
-                    .inner_size(356.0, 76.0)
+                    .inner_size(width, height);
+                // macOS: the system's own dark glass (as its volume and brightness overlays), always
+                // lit: this window is never the active one.
+                #[cfg(target_os = "macos")]
+                let b = if notch && !island && !has_glass() {
+                    use tauri::utils::config::WindowEffectsConfig;
+                    use tauri::window::{Effect, EffectState};
+                    b.effects(WindowEffectsConfig { effects: vec![Effect::HudWindow], state: Some(EffectState::Active), radius: Some(HANG), color: None, ..Default::default() })
+                } else {
+                    b
+                };
+                let Ok(w) = b
                     .decorations(false)
                     .transparent(true)
                     .resizable(false)
                     .always_on_top(true)
                     .skip_taskbar(true)
                     .focused(false)
+                    // Its buttons take the first click, though DeviceTally isn't the app in front.
+                    .accept_first_mouse(true)
                     .visible(false)
-                    .shadow(true)
+                    .shadow(!island)
                     .build()
                 else {
                     return;
                 };
                 #[cfg(target_os = "macos")]
-                on_every_desktop(&w);
+                float_everywhere(&w, false);
+                #[cfg(target_os = "macos")]
+                if notch && !island {
+                    add_glass(&w);
+                }
                 w
             }
         };
@@ -1000,22 +1332,125 @@ fn show_card_as(app: &AppHandle, title: &str, body: &str, kind: &str, secs: u64)
         if let Ok(Some(m)) = w.current_monitor() {
             let sf = m.scale_factor();
             let size = m.size().to_logical::<f64>(sf);
-            let _ = w.set_position(tauri::LogicalPosition::new(size.width - 356.0 - 12.0, 36.0));
+            let at = if notch { ((size.width - width) / 2.0, if cfg!(target_os = "macos") { -above } else { 10.0 }) } else if cfg!(target_os = "macos") { (size.width - width - 8.0, 30.0) } else { (size.width - width - 12.0, 36.0) };
+            let _ = w.set_position(tauri::LogicalPosition::new(at.0, at.1));
         }
         let _ = w.emit("dt:card", payload.clone());
         let _ = w.show();
+        #[cfg(target_os = "macos")]
+        #[cfg(target_os = "macos")]
+        if let Some((x0, x1, inset)) = span {
+            // The page draws the opening; the window only has to sit at the top edge, centred on the notch.
+            spring_out(&w, false, 0.0);
+            let mtm = unsafe { objc2_foundation::MainThreadMarker::new_unchecked() };
+            let top = objc2_app_kit::NSScreen::screens(mtm).firstObject().map(|s| s.frame()).map(|f| f.origin.y + f.size.height).unwrap_or(0.0);
+            *CARD_RECT.lock().unwrap() = Some([(x0 + x1) / 2.0 - ISLAND.0 / 2.0, top - inset - ISLAND.1, ISLAND.0, inset + ISLAND.1]);
+        } else {
+            // The card: its whole window (the close button sits on its corner).
+            // (Read a moment later: the window is moved into place after this returns.)
+            *CARD_RECT.lock().unwrap() = None;
+            let w5 = w.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(450)).await;
+                let w6 = w5.clone();
+                let _ = w5.run_on_main_thread(move || {
+                    if !w6.is_visible().unwrap_or(false) {
+                        return;
+                    }
+                    let rect = w6.ns_window().ok().map(|p| unsafe { &*(p as *const objc2_app_kit::NSWindow) }.frame()).map(|f| [f.origin.x, f.origin.y, f.size.width, f.size.height]);
+                    if std::env::var("DEVICETALLY_NOTCH_DEBUG").is_ok() {
+                        eprintln!("card debug: pointer area {rect:?}");
+                    }
+                    *CARD_RECT.lock().unwrap() = rect;
+                });
+            });
+        }
+        #[cfg(target_os = "macos")]
+        if notch && !island {
+            spring_out(&w, !was_showing, HANG);
+            if std::env::var("DEVICETALLY_NOTCH_DEBUG").is_ok() {
+                let w9 = w.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(700)).await;
+                    let w8 = w9.clone();
+                    let _ = w9.run_on_main_thread(move || {
+                        if let Ok(ptr) = w8.ns_window() {
+                            let win = unsafe { &*(ptr as *const objc2_app_kit::NSWindow) };
+                            let (f, mtm) = (win.frame(), unsafe { objc2_foundation::MainThreadMarker::new_unchecked() });
+                            let sc = objc2_app_kit::NSScreen::screens(mtm).firstObject().map(|s| s.frame()).unwrap();
+                            eprintln!("notch debug: window top is {} pt above the screen top (want {HANG}), {}x{}, centre off by {}, inset {}", f.origin.y + f.size.height - (sc.origin.y + sc.size.height), f.size.width, f.size.height, (f.origin.x + f.size.width / 2.0) - (sc.origin.x + sc.size.width / 2.0), notch_inset());
+                        }
+                    });
+                });
+            }
+        }
+        let _ = (was_showing, island);
         let id = payload["id"].as_i64().unwrap_or(0);
-        let w2 = w.clone();
+        let (app3, glance) = (app2.clone(), kind == "glance");
         tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(Duration::from_secs(secs)).await;
-            // Gone (its web view too) unless a newer card replaced it.
-            let latest = w2.app_handle().state::<AppState>().card_id.load(std::sync::atomic::Ordering::Relaxed);
-            if latest == id {
-                let _ = w2.close();
+            // Gone after `secs`, but never from under the pointer; the notch's hover goes as soon
+            // as the pointer has left it. Stops when a newer card replaced it or it was closed.
+            // The page is told when the pointer comes and goes (its window is never the active
+            // one, so it gets no hover of its own on macOS): the card shows its buttons then.
+            let (mut ms, mut was) = (0u64, false);
+            loop {
+                // The notch's hover is watched closely, so it goes the moment the pointer leaves.
+                let step = if glance { 25 } else { 80 };
+                tokio::time::sleep(Duration::from_millis(step)).await;
+                ms += step;
+                if app3.state::<AppState>().card_id.load(std::sync::atomic::Ordering::Relaxed) != id {
+                    return;
+                }
+                let on = pointer_on_card();
+                // Said again while it is on the card, so a page that was still loading hears it too.
+                if on || on != was {
+                    if let Err(e) = app3.emit("dt:card-hover", on) {
+                        eprintln!("card debug: emit failed: {e}");
+                    }
+                }
+                if on != was {
+                    was = on;
+                    if std::env::var("DEVICETALLY_NOTCH_DEBUG").is_ok() {
+                        eprintln!("card debug: pointer on the card: {on}");
+                    }
+                }
+                // (The first moment: the island is still opening under the pointer.)
+                if (glance && ms >= 240 && !on) || (ms >= secs * 1000 && !on) {
+                    return close_card(&app3);
+                }
             }
         });
         app2.state::<AppState>().card_id.store(id, std::sync::atomic::Ordering::Relaxed);
     });
+}
+
+/// Closes the notification card. The island first goes back into the notch (the page draws that).
+pub(crate) fn close_card(app: &AppHandle) {
+    let Some(w) = app.get_webview_window("card") else { return };
+    let gone = &app.state::<AppState>().card_id;
+    gone.store(0, std::sync::atomic::Ordering::Relaxed);
+    if !w.url().is_ok_and(|u| u.query().is_some_and(|q| q.contains("p=island"))) {
+        return close_floating(&w);
+    }
+    let _ = w.emit("dt:card-out", ());
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        // Unless a new notice opened it again meanwhile.
+        if app.state::<AppState>().card_id.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+            if let Some(w) = app.get_webview_window("card") {
+                close_floating(&w);
+            }
+        }
+    });
+}
+
+/// Support check (DEVICETALLY_NOTCH_DEBUG): a line from the card's page.
+#[tauri::command]
+fn debug_note(text: String) {
+    if std::env::var("DEVICETALLY_NOTCH_DEBUG").is_ok() {
+        eprintln!("card debug (page): {text}");
+    }
 }
 
 /// A card from the page: "update" (Update now / Later, stays a minute) or a plain one.
@@ -1027,9 +1462,7 @@ fn show_notice(app: AppHandle, title: String, body: String, kind: String) {
 /// The update card's buttons: Update now installs at once; Later skips that version.
 #[tauri::command]
 fn card_update(app: AppHandle, install: bool) {
-    if let Some(w) = app.get_webview_window("card") {
-        let _ = w.close();
-    }
+    close_card(&app);
     if install {
         let a = app.clone();
         tauri::async_runtime::spawn(async move { update::check(&a, true).await });
@@ -1080,9 +1513,7 @@ fn policy_of(config: &Value) -> (String, i64) {
 /// The card's click and close.
 #[tauri::command]
 fn card_action(app: AppHandle, open: bool) {
-    if let Some(w) = app.get_webview_window("card") {
-        let _ = w.close();
-    }
+    close_card(&app);
     if open {
         let _ = show_main(&app, "agents");
     }
@@ -1576,10 +2007,11 @@ fn apply_menubar(app: &AppHandle, want: &[String], drawn: Vec<(String, Option<Dr
                 let _ = t.set_tooltip(Some(&d.tip));
                 let prev = icons.get(&item);
                 if prev.map(|p| &p.0) != Some(&d.rgba) {
-                    // set_icon_as_template redraws the image, so it's called only when it changes.
-                    let _ = t.set_icon(Some(tauri::image::Image::new_owned(d.rgba.clone(), d.w, d.h)));
+                    // The image and whether macOS tints it (a template), together: a plain set_icon
+                    // makes it not a template, so an item without colours of its own turned black
+                    // on its first redraw and could not be seen on a dark menu bar.
+                    let _ = t.set_icon_with_as_template(Some(tauri::image::Image::new_owned(d.rgba.clone(), d.w, d.h)), !d.colored);
                     if prev.map(|p| p.1) != Some(!d.colored) {
-                        let _ = t.set_icon_as_template(!d.colored);
                         let _ = t.set_title(None::<&str>);
                     }
                     fit_height(&t, d.w, d.h, separate);
@@ -1598,7 +2030,7 @@ fn apply_menubar(app: &AppHandle, want: &[String], drawn: Vec<(String, Option<Dr
             None => {
                 if icons.remove(&item).is_some() {
                     if let Ok(img) = tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png")) {
-                        let _ = t.set_icon(Some(img));
+                        let _ = t.set_icon_with_as_template(Some(img), true);
                     }
                 }
             }
@@ -1796,10 +2228,13 @@ async fn set_dock(app: AppHandle, state: State<'_, AppState>, show: bool) -> Res
     {
         let a = app.clone();
         let _ = app.run_on_main_thread(move || {
-            // While the main window is open DeviceTally stays a regular app (its full-screen Space
-            // needs that); the Dock icon goes when the window closes.
-            let open = a.get_webview_window("main").is_some();
-            let _ = a.set_activation_policy(if show || open { tauri::ActivationPolicy::Regular } else { tauri::ActivationPolicy::Accessory });
+            // At once, with the window open too (until 2.2.0 the icon stayed while the window was
+            // open, for its full-screen Space: the switch looked broken).
+            let _ = a.set_activation_policy(if show { tauri::ActivationPolicy::Regular } else { tauri::ActivationPolicy::Accessory });
+            // macOS puts the app behind the others when its Dock icon goes: the window stays in front.
+            if let Some(w) = a.get_webview_window("main") {
+                let _ = w.set_focus();
+            }
         });
     }
     Ok(())
@@ -1976,10 +2411,21 @@ async fn activity() -> Result<Vec<activity::Session>, String> {
     Ok(s)
 }
 
-/// Started by `npm run try` (a local test build, not the installed app): the app shows a TEST badge.
+/// A build made on this computer, not a release ("" for a release): `./try` packs a line about it
+/// (the commit and when) into the app as local-build.txt; `npm run try` sets DEVICETALLY_OPEN_WINDOW.
+/// The app says "Local build" with that line, and leaves updates alone.
+pub(crate) fn local_build_line(app: &AppHandle) -> String {
+    let packed = app.path().resource_dir().ok().and_then(|d| std::fs::read_to_string(d.join("local-build.txt")).ok());
+    match packed {
+        Some(line) => line.trim().to_string(),
+        None if std::env::var("DEVICETALLY_OPEN_WINDOW").is_ok() => "started with npm run try".into(),
+        None => String::new(),
+    }
+}
+
 #[tauri::command]
-fn test_build() -> bool {
-    std::env::var("DEVICETALLY_OPEN_WINDOW").is_ok()
+fn local_build(app: AppHandle) -> String {
+    local_build_line(&app)
 }
 
 /// Whether the menu bar looks dark right now (for the preview in Settings).
@@ -2216,17 +2662,26 @@ fn tracker_version(bin: &std::path::Path) -> Option<Vec<u64>> {
 
 /// The hooks run the tracker installed in ~/.devicetally/bin, which only updated itself once a
 /// day: after an app update it could stay old for good (an old one records no agent status).
-/// At start, an installed tracker older than the one in the app is replaced by it.
-fn update_tracker() {
+/// At start, an installed tracker older than the one in the app is replaced by it. A local build
+/// (`./try`) always puts its own in, so what is tried is the working folder's tracker too (it
+/// carries the app's version, and stays until a newer release replaces it).
+fn update_tracker(local: bool) {
     let name = if cfg!(windows) { "devicetally.exe" } else { "devicetally" };
     let installed = agent_dir().join("bin").join(name);
     let Ok(bundled) = std::env::current_exe().map(|e| e.with_file_name(name)) else { return };
     if !installed.exists() || !bundled.exists() {
         return;
     }
-    let (Some(new), old) = (tracker_version(&bundled), tracker_version(&installed)) else { return };
-    if old.is_some_and(|o| o >= new) {
+    // A local build with the same tracker as last time: nothing to swap (macOS stops the first
+    // background run after each swap of an unsigned program).
+    if local && std::fs::read(&bundled).ok() == std::fs::read(&installed).ok() {
         return;
+    }
+    if !local {
+        let (Some(new), old) = (tracker_version(&bundled), tracker_version(&installed)) else { return };
+        if old.is_some_and(|o| o >= new) {
+            return;
+        }
     }
     // Copy beside it, then rename over it: a hook running right now keeps the old file.
     let tmp = installed.with_extension("new");
@@ -2586,24 +3041,25 @@ fn show_main_settings(app: &AppHandle) -> tauri::Result<()> {
     show_main(app, "settings")
 }
 
-/// The main window, opened on a given tab. A full page (owner, 2.1): on macOS it opens full screen
-/// in its own Space, elsewhere maximized; leaving full screen is remembered. While it is open
-/// DeviceTally is a regular app with a Dock icon (macOS gives only those a full-screen Space).
+/// The main window, opened on a given tab. macOS: a normal window, like other Mac apps (it opened
+/// full screen in its own Space in 2.1 and 2.2.0; the green button still does that). Windows and
+/// Linux: maximized, or as you left it. A Dock icon only when that is turned on (Settings).
 fn show_main(app: &AppHandle, tab: &str) -> tauri::Result<()> {
     if let Some(w) = app.get_webview_window("popover") {
         let _ = w.hide();
     }
     #[cfg(target_os = "macos")]
-    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+    if app.state::<AppState>().config.lock().unwrap().show_in_dock {
+        let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+    }
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.eval(&format!("window.dispatchEvent(new CustomEvent('dt:tab', {{ detail: '{tab}' }}))"));
         let _ = w.unminimize();
         w.show()?;
         return w.set_focus();
     }
-    let full = app.state::<AppState>().config.lock().unwrap().window_full.unwrap_or(true);
     let b = WebviewWindowBuilder::new(app, "main", WebviewUrl::App(format!("index.html?view=main&tab={tab}").into()))
-        .title(if test_build() { "DeviceTally (test)" } else { "DeviceTally" })
+        .title(if local_build_line(app).is_empty() { "DeviceTally" } else { "DeviceTally (local build)" })
         .inner_size(1280.0, 820.0)
         // Tauri's file-drop handler swallows the page's own drag and drop (reordering menu-bar items).
         .disable_drag_drop_handler()
@@ -2618,20 +3074,25 @@ fn show_main(app: &AppHandle, tab: &str) -> tauri::Result<()> {
             .hidden_title(true)
             .transparent(true)
             .effects(WindowEffectsConfig { effects: vec![Effect::Sidebar], state: Some(EffectState::FollowsWindowActiveState), radius: None, color: None, ..Default::default() })
-            .fullscreen(full)
     };
     #[cfg(not(target_os = "macos"))]
-    let b = b.maximized(full);
+    let b = b.maximized(app.state::<AppState>().config.lock().unwrap().window_full.unwrap_or(true));
     let w = b.build()?;
-    // Full screen or not, as you left it.
-    let (a, w2) = (app.clone(), w.clone());
+    // In front of the app you were in (an app without a Dock icon doesn't come forward by itself).
+    #[cfg(target_os = "macos")]
+    let _ = w.set_focus();
+    // Windows and Linux: maximized or not, as you left it.
+    let a = app.clone();
+    #[cfg(not(target_os = "macos"))]
+    let w2 = w.clone();
     w.on_window_event(move |e| match e {
+        #[cfg(not(target_os = "macos"))]
         WindowEvent::Resized(size) => {
             // Minimizing isn't leaving full page (Windows reports it as a resize to nothing).
             if w2.is_minimized().unwrap_or(false) || size.width == 0 || size.height == 0 {
                 return;
             }
-            let now = if cfg!(target_os = "macos") { w2.is_fullscreen().unwrap_or(false) } else { w2.is_maximized().unwrap_or(false) };
+            let now = w2.is_maximized().unwrap_or(false);
             let st = a.state::<AppState>();
             let mut c = st.config.lock().unwrap();
             if c.window_full.unwrap_or(true) != now {
@@ -2665,18 +3126,40 @@ objc2::define_class!(
     }
 );
 
-/// macOS: show the popover over full-screen apps and on every desktop, like other menu-bar apps.
-/// Only a non-activating panel can do that: a normal window (or activating the app) makes macOS
-/// switch to the desktop the app belongs to instead.
+// The notification as a panel that stays where it is put: macOS otherwise moves a window that
+// reaches above the screen back under the menu bar, and the notice hangs from above the screen.
 #[cfg(target_os = "macos")]
-fn float_everywhere(w: &tauri::WebviewWindow) {
+objc2::define_class!(
+    #[unsafe(super(objc2_app_kit::NSPanel, objc2_app_kit::NSWindow, objc2_app_kit::NSResponder, objc2::runtime::NSObject))]
+    #[thread_kind = objc2::MainThreadOnly]
+    #[name = "DeviceTallyNoticePanel"]
+    struct NoticePanel;
+
+    impl NoticePanel {
+        #[unsafe(method(constrainFrameRect:toScreen:))]
+        fn constrain(&self, frame: objc2_foundation::NSRect, _screen: Option<&objc2_app_kit::NSScreen>) -> objc2_foundation::NSRect {
+            frame
+        }
+    }
+);
+
+/// macOS: show a window over full-screen apps and on every desktop, like other menu-bar apps.
+/// Only a non-activating panel can do that: a normal window (or activating the app) makes macOS
+/// switch to the desktop the app belongs to instead. `key`: it takes the keyboard while open (the
+/// menu-bar panels); the notification card doesn't, so typing stays in the app you're in.
+#[cfg(target_os = "macos")]
+fn float_everywhere(w: &tauri::WebviewWindow, key: bool) {
     use objc2::ClassType;
     use objc2_app_kit::{NSPopUpMenuWindowLevel, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask};
     let Ok(ptr) = w.ns_window() else { return };
+    let panel: &objc2::runtime::AnyClass = if key { PopoverPanel::class() } else { NoticePanel::class() };
     // SAFETY: Tauri returns the live NSWindow for this webview window, and setup runs on the main
-    // thread. PopoverPanel adds no instance variables, so switching the class only changes behaviour.
+    // thread. Neither panel class adds instance variables, so switching only changes behaviour.
+    // (The runtime call itself: objc2's `set_class` refuses classes of different sizes in debug
+    // builds, and Tauri's window class is 8 bytes bigger. The window keeps the memory it was made with.)
     let win = unsafe { &*(ptr as *const NSWindow) };
-    unsafe { objc2::runtime::AnyObject::set_class(win, PopoverPanel::class()) };
+    let was = unsafe { objc2::ffi::object_setClass(ptr as *mut _, panel) };
+    FLOATING.lock().unwrap().insert(w.label().to_string(), (panel as *const _ as usize, was as usize));
     win.setStyleMask(win.styleMask() | NSWindowStyleMask::NonactivatingPanel);
     win.setCollectionBehavior(
         NSWindowCollectionBehavior::CanJoinAllSpaces
@@ -2688,31 +3171,113 @@ fn float_everywhere(w: &tauri::WebviewWindow) {
     win.setHidesOnDeactivate(false);
 }
 
-/// Above other windows on every desktop, without taking focus (the notification card).
+/// Per window made a panel by `float_everywhere` (its label): the panel class, and the class it had before.
 #[cfg(target_os = "macos")]
-fn on_every_desktop(w: &tauri::WebviewWindow) {
-    use objc2_app_kit::{NSPopUpMenuWindowLevel, NSWindow, NSWindowCollectionBehavior};
-    let Ok(ptr) = w.ns_window() else { return };
-    // SAFETY: Tauri returns the live NSWindow for this webview window, on the main thread.
-    let win = unsafe { &*(ptr as *const NSWindow) };
-    win.setCollectionBehavior(NSWindowCollectionBehavior::CanJoinAllSpaces | NSWindowCollectionBehavior::FullScreenAuxiliary | NSWindowCollectionBehavior::Stationary | NSWindowCollectionBehavior::IgnoresCycle);
-    win.setLevel(NSPopUpMenuWindowLevel);
+static FLOATING: Mutex<std::collections::BTreeMap<String, (usize, usize)>> = Mutex::new(std::collections::BTreeMap::new());
+
+/// A floating window as it was created, for when it is destroyed. macOS files a window's
+/// observers under the class it had when they were added: WebKit and AppKit start observing the
+/// window before it becomes a panel, so taking them off the panel throws ("... because it is not
+/// registered as an observer"), and that ended the app whenever the popover was closed (2.0 to
+/// 2.2.0). False when something began observing it as a panel: then neither class is safe, and
+/// the window must stay (hidden) instead. Main thread only.
+#[cfg(target_os = "macos")]
+fn unfloat(w: &tauri::WebviewWindow) -> bool {
+    let Ok(ptr) = w.ns_window() else { return false };
+    let Some((panel, was)) = FLOATING.lock().unwrap().get(w.label()).copied() else { return true }; // never a panel
+    // SAFETY: Tauri returns the live NSWindow for this webview window, and this runs on the main thread.
+    let now = unsafe { &*(ptr as *const objc2::runtime::AnyObject) }.class() as *const _ as usize;
+    if now == was {
+        return true; // already back
+    }
+    if now != panel {
+        return false;
+    }
+    // SAFETY: `was` is the class this same window was made with (classes live for the whole run).
+    unsafe { objc2::ffi::object_setClass(ptr as *mut _, was as *const objc2::runtime::AnyClass) };
+    true
+}
+
+/// Closes a floating window (a menu-bar panel, the notification card), its web view with it.
+pub(crate) fn close_floating(w: &tauri::WebviewWindow) {
+    let w2 = w.clone();
+    let _ = w.run_on_main_thread(move || {
+        #[cfg(target_os = "macos")]
+        if !unfloat(&w2) {
+            let _ = w2.hide();
+            return;
+        }
+        let _ = w2.close();
+    });
 }
 
 /// Keeps one menu-bar item per module in `want`, in order (macOS adds new items to the left, so
 /// they're created right to left). Recreated only when the list changes.
 fn sync_trays(app: &AppHandle, want: &[String]) {
     let state = app.state::<AppState>();
-    let mut have = state.tray_items.lock().unwrap();
-    if have.as_slice() == want {
+    if state.tray_items.lock().unwrap().as_slice() == want {
         return;
     }
+    let order: Vec<String> = want.iter().rev().cloned().collect();
+    make_trays(app, &order, want);
+    // macOS may put an item back where one of the same creation number sat before (after the
+    // items were dragged in the menu bar itself): look where they really landed, once.
+    #[cfg(target_os = "macos")]
+    {
+        let (app, want, order) = (app.clone(), want.to_vec(), order);
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(900)).await;
+            let a = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if a.state::<AppState>().tray_items.lock().unwrap().as_slice() != want.as_slice() {
+                    return;
+                }
+                let xs: Vec<Option<f64>> = want.iter().map(|k| a.tray_by_id(&format!("mb-{k}")).and_then(|t| t.rect().ok().flatten()).map(|r| match r.position { tauri::Position::Physical(p) => p.x as f64, tauri::Position::Logical(p) => p.x })).collect();
+                if std::env::var("DEVICETALLY_NOTCH_DEBUG").is_ok() {
+                    eprintln!("menu bar debug: want {want:?}, x {xs:?}");
+                }
+                if let Some(again) = tray_reorder(&want, &order, &xs) {
+                    make_trays(&a, &again, &want);
+                }
+            });
+        });
+    }
+}
+
+/// The order to create the items in so that they land as `want` (left to right), given where
+/// they landed (`xs`, per item of `want`) when created in `made` order. None when they are
+/// already in order, or when it can't be told (an item not laid out, or hidden for lack of room).
+fn tray_reorder(want: &[String], made: &[String], xs: &[Option<f64>]) -> Option<Vec<String>> {
+    let xs: Vec<f64> = xs.iter().copied().collect::<Option<_>>()?;
+    if xs.windows(2).all(|p| p[0] < p[1]) {
+        return None;
+    }
+    // The items as they stand, left to right; no two in the same place.
+    let mut stand: Vec<usize> = (0..want.len()).collect();
+    stand.sort_by(|&a, &b| xs[a].total_cmp(&xs[b]));
+    if stand.windows(2).any(|p| xs[p[1]] - xs[p[0]] < 4.0) {
+        return None;
+    }
+    // The item standing in place `j` was the `i`th created: the `i`th created must be `want[j]`.
+    let mut again = made.to_vec();
+    for (j, &at) in stand.iter().enumerate() {
+        let i = made.iter().position(|k| *k == want[at])?;
+        again[i] = want[j].clone();
+    }
+    Some(again)
+}
+
+/// Makes the menu-bar items anew, in `order`; `want` is how they then read, left to right.
+fn make_trays(app: &AppHandle, order: &[String], want: &[String]) {
+    let state = app.state::<AppState>();
+    let mut have = state.tray_items.lock().unwrap();
     for k in have.iter() {
         let _ = app.remove_tray_by_id(&format!("mb-{k}"));
     }
     state.item_icons.lock().unwrap().clear();
     have.clear();
-    for k in want.iter().rev() {
+    let mut made = vec![];
+    for k in order {
         let id = format!("mb-{k}");
         let panel = k.clone();
         let Ok(menu) = tray_menu(app) else { continue };
@@ -2730,9 +3295,10 @@ fn sync_trays(app: &AppHandle, want: &[String]) {
             .on_menu_event(on_tray_menu)
             .build(app);
         if built.is_ok() {
-            have.insert(0, k.clone());
+            made.push(k.clone());
         }
     }
+    *have = want.iter().filter(|k| made.contains(k)).cloned().collect();
 }
 
 fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
@@ -2876,7 +3442,7 @@ fn popover(app: &AppHandle) -> Option<tauri::WebviewWindow> {
         .build()
         .ok()?;
     #[cfg(target_os = "macos")]
-    float_everywhere(&w);
+    float_everywhere(&w, true);
     // The popover closes when it loses focus, like a system popover.
     let w2 = w.clone();
     w.on_window_event(move |e| {
@@ -2889,7 +3455,7 @@ fn popover(app: &AppHandle) -> Option<tauri::WebviewWindow> {
                 tokio::time::sleep(Duration::from_secs(120)).await;
                 let still = *w3.app_handle().state::<AppState>().popover_hidden.lock().unwrap() == hidden_at;
                 if still && !w3.is_visible().unwrap_or(true) {
-                    let _ = w3.close();
+                    close_floating(&w3);
                 }
             });
         }
@@ -2938,7 +3504,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
-        .invoke_handler(tauri::generate_handler![status, sign_in, sign_out, summary, add_this_device, connect_with_code, setup_local, api, save_export, create_admin, create_server, update_server, delete_server, bundled_server_version, disconnect_this_computer, servers, switch_server, get_menubar, set_menubar, set_dock, get_dock, set_menubar_live, menubar_preview, menubar_dark, test_build, system_stats, stats_history, current_panel, top_processes, net_details, reset_net_totals, net_processes, public_ip, open_tab, activity, agent_history, test_alert, open_notification_settings, card_action, show_notice, card_update, get_auto_update, set_auto_update, update_available, get_modules, set_modules, get_alerts, set_alerts, get_channels, set_channels, test_channel, set_phone_approve, set_limits_feed, limits_feed, plan_limits, recent_projects, agent_timeline, my_audit, request_action, agent_detail, agent_context, self_usage, tracking_status, away_recap, dismiss_recap, focus_agent, permission_stats, permission_rule, quality_drift, preview_sound, list_sounds, storage_scan, storage_history, open_full_disk_access, reveal_path, trash_path, lock_status, lock_computer, unlock_computer, open_dashboard, open_settings, quit])
+        .invoke_handler(tauri::generate_handler![status, sign_in, sign_out, summary, add_this_device, connect_with_code, setup_local, api, save_export, create_admin, create_server, update_server, delete_server, bundled_server_version, disconnect_this_computer, servers, switch_server, get_menubar, set_menubar, set_dock, get_dock, set_menubar_live, menubar_preview, menubar_dark, local_build, system_stats, stats_history, current_panel, top_processes, net_details, reset_net_totals, net_processes, public_ip, open_tab, activity, agent_history, test_alert, open_notification_settings, card_action, show_notice, debug_note, card_update, get_auto_update, set_auto_update, update_available, get_modules, set_modules, get_alerts, set_alerts, get_channels, set_channels, test_channel, set_phone_approve, set_approve_here, get_notice_place, set_notice_place, approve::card_answer, set_limits_feed, limits_feed, plan_limits, recent_projects, agent_timeline, my_audit, request_action, agent_detail, agent_context, self_usage, tracking_status, away_recap, dismiss_recap, focus_agent, permission_stats, permission_rule, quality_drift, preview_sound, list_sounds, storage_scan, storage_history, open_full_disk_access, reveal_path, trash_path, lock_status, lock_computer, unlock_computer, open_dashboard, open_settings, quit])
         .setup(|app| {
             let handle = app.handle().clone();
             let cfg = load_config(&handle);
@@ -2984,6 +3550,7 @@ pub fn run() {
                 recap: Mutex::new(None),
                 limits: Mutex::new(None),
                 popover_hidden: Mutex::new(0),
+                asks: Default::default(),
                 panel: Mutex::new("all".into()),
                 history: Mutex::new(Default::default()),
             });
@@ -3046,7 +3613,47 @@ pub fn run() {
                     eprintln!("selftest menubar: {}", if rx.recv_timeout(Duration::from_secs(5)).is_ok() { "responsive" } else { "FROZE" });
                 });
             }
-            std::thread::spawn(update_tracker);
+            // Support check: DEVICETALLY_POPOVER_SELFTEST=1 opens, hides and closes a menu-bar panel three
+            // times, then quits with one still around (closing it ended the app, 2.0 to 2.2.0).
+            if std::env::var("DEVICETALLY_POPOVER_SELFTEST").is_ok() {
+                let h5 = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    for round in 0..4 {
+                        let h = h5.clone();
+                        let _ = h5.run_on_main_thread(move || {
+                            if let Some(w) = popover(&h) {
+                                let _ = w.show();
+                            }
+                        });
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                        let Some(w) = h5.get_webview_window("popover") else { return eprintln!("selftest popover: FAILED (no popover)") };
+                        let _ = w.hide();
+                        if round < 3 {
+                            close_floating(&w);
+                            tokio::time::sleep(Duration::from_secs(1)).await;
+                            if h5.get_webview_window("popover").is_some() {
+                                return eprintln!("selftest popover: FAILED (still there after close)");
+                            }
+                        }
+                    }
+                    eprintln!("selftest popover: ok, quitting with one hidden");
+                    h5.exit(0);
+                });
+            }
+            approve::listen(handle.clone());
+            #[cfg(target_os = "macos")]
+            watch_notch(handle.clone());
+            // Support check: a sample notice a few seconds after start.
+            if std::env::var("DEVICETALLY_NOTCH_DEBUG").is_ok() {
+                let h = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(4)).await;
+                    show_card_as(&h, "devicetally finished", "A sample notice · took 12 min", "", 5);
+                });
+            }
+            let local = !local_build_line(&handle).is_empty();
+            std::thread::spawn(move || update_tracker(local));
             tauri::async_runtime::spawn(update::keep_up_to_date(handle.clone()));
             // `npm run try` (local testing): open the main window right away, so it's clear the app is up.
             if std::env::var("DEVICETALLY_OPEN_WINDOW").is_ok() {
@@ -3111,6 +3718,12 @@ pub fn run() {
             }
             if let tauri::RunEvent::Exit = e {
                 let _ = std::fs::remove_file(agent_dir().join("away"));
+                approve::forget();
+                // Quitting destroys a popover that is still around.
+                #[cfg(target_os = "macos")]
+                for w in ["popover", "card"].iter().filter_map(|l| app.get_webview_window(l)) {
+                    unfloat(&w);
+                }
             }
             // Clicking DeviceTally in the Dock (or opening it again from Finder) opens its window.
             #[cfg(target_os = "macos")]
@@ -3207,4 +3820,24 @@ mod tests {
         assert_eq!(fmt_short(0.0), "0");
     }
 
+}
+
+#[cfg(test)]
+mod tray_order_tests {
+    use super::tray_reorder;
+
+    #[test]
+    fn items_that_landed_out_of_order_are_made_again_to_fit() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let (want, made) = (v(&["battery", "agent", "net"]), v(&["net", "agent", "battery"]));
+        // In order (and not yet laid out, or two in one place): nothing to do.
+        assert_eq!(tray_reorder(&want, &made, &[Some(10.0), Some(50.0), Some(90.0)]), None);
+        assert_eq!(tray_reorder(&want, &made, &[Some(10.0), None, Some(90.0)]), None);
+        assert_eq!(tray_reorder(&want, &made, &[Some(50.0), Some(50.0), Some(10.0)]), None);
+        // The first made (net) landed on the left, the last (battery) on the right: the place of
+        // the first made is the left one, so battery must be made first.
+        assert_eq!(tray_reorder(&want, &made, &[Some(90.0), Some(50.0), Some(10.0)]), Some(v(&["battery", "agent", "net"])));
+        // Only two swapped: the second made stands on the left, the third in the middle.
+        assert_eq!(tray_reorder(&want, &made, &[Some(50.0), Some(10.0), Some(90.0)]), Some(v(&["net", "battery", "agent"])));
+    }
 }

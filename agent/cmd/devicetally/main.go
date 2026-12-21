@@ -69,6 +69,7 @@ Plan limits, alerts and the audit log
   devicetally alert send --event done|needs_you|long|limit|test [--channels telegram,ntfy,...]
                                       Send an alert to your own channels (set up in the app)
   devicetally approve on | off        Answer Claude Code's permission requests from your phone while away
+  devicetally approve here on | off   ... or from a card on this computer, without going to the terminal
   devicetally audit [--verify]        What was paused, removed or changed here, with its chain check
   devicetally audit add --actor user|admin|app|tracker --action WORD [--detail JSON]
 

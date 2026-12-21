@@ -601,6 +601,11 @@ html[data-os='mac'] .side { background: transparent; padding-top: 50px; }
 .side-drag { position: absolute; top: 0; left: 0; width: 212px; height: 46px; }
 .side-brand { display: flex; align-items: center; gap: 8px; padding: 2px 8px 12px; font-weight: 600; }
 .side-brand img { width: 20px; height: 20px; border-radius: 5px; }
+.side-ver { margin-left: auto; font-size: 11px; font-weight: 500; color: var(--muted); }
+.local-build { display: grid; gap: 1px; margin: -4px 4px 10px; padding: 6px 8px; border-radius: 7px; font-size: 11px; line-height: 1.3; color: var(--fg);
+  background: color-mix(in srgb, var(--c-wait) 20%, transparent); border: 1px solid color-mix(in srgb, var(--c-wait) 55%, transparent); }
+.local-build b { font-size: 10.5px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; }
+.local-build span { color: var(--muted); overflow-wrap: anywhere; }
 .side button { display: flex; align-items: center; gap: 9px; border: 0; background: none; height: 30px; padding: 0 9px; border-radius: 7px; color: var(--fg); text-align: left; width: 100%; }
 .side button svg { color: var(--muted); flex: none; }
 .side button:hover { background: var(--fill); }

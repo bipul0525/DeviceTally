@@ -40,12 +40,13 @@ type Hook struct {
 
 // Channels is channels.json, written by the app. Missing or empty entries are off.
 type Channels struct {
-	Telegram Telegram `json:"telegram"`
-	Ntfy     Ntfy     `json:"ntfy"`
-	Slack    Hook     `json:"slack"`
-	Discord  Hook     `json:"discord"`
-	Webhook  Hook     `json:"webhook"`
-	Approve  bool     `json:"approve"`
+	Telegram    Telegram `json:"telegram"`
+	Ntfy        Ntfy     `json:"ntfy"`
+	Slack       Hook     `json:"slack"`
+	Discord     Hook     `json:"discord"`
+	Webhook     Hook     `json:"webhook"`
+	Approve     bool     `json:"approve"`      // from the phone, while away
+	ApproveHere bool     `json:"approve_here"` // from a card on this computer, while at it
 }
 
 func Path(dir string) string { return filepath.Join(dir, "channels.json") }

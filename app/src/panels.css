@@ -189,7 +189,97 @@
 .pp-note-text b { font-size: 13px; font-weight: 600; }
 .pp-note-text span { font-size: 12px; color: var(--muted); }
 .pp-note-took { flex: none; font-size: 12px; color: var(--muted); }
-.pp-note-x { position: absolute; top: 6px; right: 6px; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; background: var(--fill); color: var(--muted); opacity: 0; }
-.pp-note:hover .pp-note-x, .pp-note-x:focus-visible { opacity: 1; }
+/* Always there: the card's window is never the active one, so it can't count on hover. */
+.pp-note-x { position: absolute; top: 6px; right: 6px; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; background: var(--fill); color: var(--muted); opacity: 0.75; }
+.pp-note-x:hover, .pp-note-x:focus-visible { opacity: 1; }
+/* Room for the two buttons at the top right. */
+.pp-note:has(.pp-note-move) .pp-note-took { align-self: flex-end; margin-bottom: 12px; }
 .pp-note-btns { flex: none; display: grid; gap: 4px; }
 .pp-note-btns .btn { font-size: 11.5px; font-weight: 500; padding: 3px 10px; }
+/* The same notice as a glass capsule at the top centre: 440 x 64, the whole window. It sits over
+   other apps, so it is always dark glass with light text, like the system's volume overlay
+   (macOS draws the glass; elsewhere a dark see-through fill). */
+html[data-place='notch'], html[data-place='notch'] body { background: transparent !important; }
+/* A fixed 440 x 64 below the menu bar's height, whatever size the window is while it grows out of
+   the notch; the content follows with a small bounce of its own. */
+html[data-place='notch'] .pp-note { inset: auto; top: var(--notch-top, 0px); left: 50%; width: 440px; height: 64px; margin-left: -220px; border: 0; border-radius: 0; padding: 0 18px 0 16px; gap: 12px; color: #fff;
+  -webkit-backdrop-filter: none; backdrop-filter: none; background: none; box-shadow: none; animation: notch-in 0.42s cubic-bezier(0.3, 1.5, 0.5, 1) both; }
+@keyframes notch-in { from { opacity: 0; transform: translateY(-14px) scale(0.86); } 55% { opacity: 1; } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { html[data-place='notch'] .pp-note { animation: none; } }
+/* macOS: black at the top, so it reads as one piece with the notch, clearing into the glass. */
+html[data-place='notch'][data-os='mac'] body::before { content: ''; position: fixed; inset: 0 0 auto 0; height: calc(var(--notch-top, 0px) + 10px); background: linear-gradient(#000 calc(100% - 16px), transparent); pointer-events: none; }
+html[data-place='notch'][data-os='mac'] body::after { content: ''; position: fixed; inset: 0; border-radius: 22px; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16), inset 0 -1px 0 rgb(255 255 255 / 0.12); pointer-events: none; }
+html[data-place='notch']:not([data-os='mac']) .pp-note { background: rgb(30 32 36 / 0.86); border: 1px solid rgb(255 255 255 / 0.2); border-radius: 32px; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.22); }
+html[data-place='notch'] .pp-note-text b { font-size: 13.5px; color: #fff; }
+html[data-place='notch'] .pp-note-text span, html[data-place='notch'] .pp-note-took { color: rgb(255 255 255 / 0.72); }
+html[data-place='notch'] .pp-note-mark { background: rgb(255 255 255 / 0.14); }
+html[data-place='notch'] .pp-note-btns { display: flex; gap: 6px; }
+html[data-place='notch'] .pp-note-btns .btn { border-radius: 999px; padding: 5px 14px; font-size: 12px; color: #fff; background: rgb(255 255 255 / 0.16); border: 0; }
+html[data-place='notch'] .pp-note-btns .btn.primary { background: #fff; color: #111; }
+html[data-place='notch'] .pp-note-x { top: 50%; right: 8px; transform: translateY(-50%); background: rgb(255 255 255 / 0.2); color: #fff; }
+html[data-place='notch'] .pp-note-btns ~ .pp-note-x { top: 5px; right: 12px; transform: none; width: 16px; height: 16px; }
+.pp-note-move { right: 28px; }
+
+/* The app's icon with the state on its corner: a filled badge ringed in the card's own colour. */
+.note-icon { flex: none; position: relative; display: block; }
+.note-icon img { display: block; }
+.note-badge { position: absolute; right: -1px; bottom: -1px; width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; background: var(--c); box-shadow: 0 0 0 2px var(--badge-ring, var(--card)); }
+.note-badge.waiting { --c: var(--c-wait); } .note-badge.done { --c: var(--c-done); } .note-badge.working { --c: var(--c-work); }
+.note-badge.working svg { animation: badge-turn 1.1s linear infinite; }
+@keyframes badge-turn { to { rotate: 360deg; } }
+@media (prefers-reduced-motion: reduce) { .note-badge.working svg { animation: none; } }
+.isl, html[data-place='notch'] .pp-note { --badge-ring: #000; }
+.note-badge.solo { position: static; flex: none; width: 26px; height: 26px; box-shadow: none; }
+
+/* macOS, at the top right: as the system's own banners. 348 x 68 with 8 around it; the close
+   button sits on the top left corner and shows while the pointer is on the card, the place
+   switch takes the time's place at the top right then. */
+html[data-os='mac']:not([data-place]) .pp-note { inset: 8px; border-radius: 20px; padding: 0 14px 0 13px; gap: 10px; }
+html[data-os='mac']:not([data-place]) .pp-note-text b { font-size: 13px; } html[data-os='mac']:not([data-place]) .pp-note-text span { font-size: 13px; }
+html[data-os='mac']:not([data-place]) .pp-note-took { align-self: flex-start; margin: 13px 0 0; font-size: 11px; transition: opacity 0.15s; }
+html[data-os='mac']:not([data-place]) .pp-note-x { top: -7px; left: -7px; right: auto; width: 20px; height: 20px; opacity: 0; pointer-events: none; background: var(--card); color: var(--fg); border: 0.5px solid var(--hair); box-shadow: 0 1px 3px rgb(0 0 0 / 0.18); transition: opacity 0.15s; }
+html[data-os='mac']:not([data-place]) .pp-note-move { top: 9px; left: auto; right: 10px; width: 18px; height: 18px; box-shadow: none; background: var(--fill); }
+html[data-os='mac']:not([data-place]) .pp-note:is(.hover, :hover) .pp-note-x, html[data-os='mac']:not([data-place]) .pp-note-x:focus-visible { opacity: 1; pointer-events: auto; }
+html[data-os='mac']:not([data-place]) .pp-note:is(.hover, :hover):has(.pp-note-move) .pp-note-took { opacity: 0; }
+
+/* ---------- The island: on a Mac with a notch, the notch itself grows ---------- */
+/* One black shape, flush with the top of the screen, in a see-through window. Closed it is
+   exactly the notch (--nw x --nt); open it is 460 wide and 60 taller, with the notch's own small
+   outward curves where it meets the screen edge. It opens on a spring (a little past, then back)
+   and closes without one; what is in it comes into focus a moment after the shape starts. */
+html[data-place='island'], html[data-place='island'] body { background: transparent !important; overflow: hidden; }
+.isl { --w: 460px; --h: 60px; --spring: linear(0, 0.064, 0.212, 0.392, 0.569, 0.724, 0.847, 0.937, 0.998, 1.033, 1.05, 1.054, 1.05, 1.042, 1.032, 1.023, 1.014, 1.008, 1.003, 1, 0.998, 0.997, 0.997, 0.997, 1);
+  position: fixed; top: 0; left: 50%; translate: -50% 0; width: var(--nw); height: var(--nt); border-radius: 0 0 10px 10px; background: #000; color: #fff; cursor: default;
+  will-change: width, height;
+  /* Closing: off at once and quickly, easing into the notch (no bounce). */
+  transition: width 0.24s cubic-bezier(0.2, 0.8, 0.2, 1), height 0.24s cubic-bezier(0.2, 0.8, 0.2, 1), border-radius 0.24s, box-shadow 0.1s; }
+.isl.open { width: var(--w); height: calc(var(--nt) + var(--h)); border-radius: 0 0 26px 26px; box-shadow: 0 12px 28px rgb(0 0 0 / 0.32);
+  transition: width 0.6s var(--spring), height 0.6s var(--spring), border-radius 0.4s, box-shadow 0.5s 0.1s; }
+.isl::before, .isl::after { content: ''; position: absolute; top: 0; width: 6px; height: 6px; transition: width 0.24s, height 0.24s; }
+.isl.open::before, .isl.open::after { width: 14px; height: 14px; transition: width 0.5s, height 0.5s; }
+.isl::before { right: 100%; background: radial-gradient(farthest-side at 0 100%, transparent calc(100% - 0.5px), #000 100%); }
+.isl::after { left: 100%; background: radial-gradient(farthest-side at 100% 100%, transparent calc(100% - 0.5px), #000 100%); }
+.isl-clip { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; }
+/* Laid out at the open size whatever the shape is doing, so nothing reflows while it moves. */
+.isl-in { position: absolute; top: 0; left: 50%; width: var(--w); height: calc(var(--nt) + var(--h)); margin-left: calc(var(--w) / -2); opacity: 0; filter: blur(8px); scale: 0.92; transform-origin: 50% 0;
+  transition: opacity 0.09s, filter 0s 0.09s, scale 0.2s; }
+.isl.open .isl-in { opacity: 1; filter: none; scale: 1; transition: opacity 0.3s 0.1s, filter 0.3s 0.1s, scale 0.55s var(--spring) 0.05s; }
+.isl-l, .isl-r { position: absolute; top: 0; height: var(--nt); width: calc((var(--w) - var(--nw)) / 2 - 22px); display: flex; align-items: center; gap: 7px; font-size: 12px; color: rgb(255 255 255 / 0.66); }
+.isl-l { left: 12px; } .isl-l img { flex: none; margin: 0 -1px; } .isl-r { right: 12px; justify-content: flex-end; gap: 6px; }
+.isl-l b { font-weight: 600; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.isl-l > .logo { flex: none; }
+.isl-dot { flex: none; width: 7px; height: 7px; margin: 0 2px; border-radius: 50%; --c: rgb(255 255 255 / 0.5); background: var(--c); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 24%, transparent); }
+.isl-dot.waiting { --c: var(--c-wait); } .isl-dot.done { --c: var(--c-done); } .isl-dot.working { --c: var(--c-work); }
+.isl-btn { flex: none; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; background: rgb(255 255 255 / 0.13); color: rgb(255 255 255 / 0.8); }
+.isl-btn:hover { background: rgb(255 255 255 / 0.26); color: #fff; }
+.isl-body { position: absolute; left: 16px; right: 16px; top: var(--nt); height: var(--h); padding-bottom: 4px; display: flex; align-items: center; gap: 12px; }
+.isl-body .pp-note-text b { font-size: 13.5px; color: #fff; }
+.isl-body .pp-note-text span { color: rgb(255 255 255 / 0.68); }
+.isl-btns { flex: none; display: flex; gap: 6px; }
+.isl-btns button { border: 0; border-radius: 999px; padding: 6px 15px; font: inherit; font-size: 12px; font-weight: 500; color: #fff; background: rgb(255 255 255 / 0.16); }
+.isl-btns button:hover { background: rgb(255 255 255 / 0.26); }
+.isl-btns button.primary { background: #fff; color: #111; }
+.isl-btns button.primary:hover { background: rgb(255 255 255 / 0.86); }
+@media (prefers-reduced-motion: reduce) { .isl, .isl.open, .isl-in, .isl.open .isl-in { transition: opacity 0.15s; } }
+html[data-place='notch'] .pp-note-move { right: 30px; }
+html[data-place='notch'] .pp-note-btns ~ .pp-note-move { right: 32px; }

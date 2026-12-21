@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.3.0
+
+The crash fix, answers from the notch, and notifications that look at home on a Mac
+
+- **Fixed: the app quit by itself on macOS** ("DeviceTally quit unexpectedly"), two minutes after a menu-bar panel was closed. To open over full-screen apps, the panel's window is turned into a special kind of window after it is made, and macOS threw an error when that window was destroyed. Since 2.0.0. The window now gets its original kind back just before it is destroyed. Panels still open over full-screen apps.
+- **Approve here** (Alerts, off by default): a permission prompt from Claude Code shows as a card with Allow and Deny, over whatever you're in, full-screen apps too. No need to go to the terminal or the editor; answering there still works, and the card's close button hands the question back. Also `devicetally approve here on`.
+- **Notifications from the notch:** on a Mac with a notch, done, needs you and permission prompts grow out of the notch as one black shape (the notch itself gets bigger, with a small bounce) and go back into it when they close. The row beside the notch has DeviceTally's icon and what kind of notice it is; the notice, with Allow and Deny for a permission prompt, sits below. Resting the pointer on the notch shows what your agents are doing; it closes the moment the pointer leaves. On a Mac without a notch, and on Windows and Linux, they show as a capsule at the top centre. They show over full-screen apps, like the menu-bar panels.
+- **Notifications at the top right look like the Mac's own:** DeviceTally's icon with the state on its corner (a green check, an amber "!", a blue turning arc), the time at the top right, and a close button on the top left corner while the pointer is on it. A small button on every notification moves them between the notch and the top right; so does Alerts → Where notifications show.
+- **Try a notification** (Alerts): Done, Needs you and Permission show a sample where notifications are set to show.
+- **Fixed: a notification never changed once it was up**, so a second one arriving kept the first one's text. Its window was not allowed to hear the app.
+- **Fixed: "Hide from the Dock" did nothing while the main window was open.** The icon now goes and comes at once.
+- If macOS puts the separate menu-bar items back in an older order, DeviceTally notices and puts them in the order of the list in Settings.
+- **Lighter with system items in the menu bar:** free disk space is read every 30 seconds, not every 2 (macOS works out what it could free each time). That was about half of the app's CPU use with the network speed showing.
+- **Fixed: a menu-bar item without a colour of its own turned black** after its first update and could not be seen on a dark menu bar (the network speed, most often). Items follow the menu bar's light or dark look again.
+- **The main window opens as a normal window on macOS**, not full screen in its own Space. The green button still makes it full screen.
+- The version is shown in the sidebar. A build made with `./try` says **Local build** with its commit and time, and does not update itself.
+- For developers: `./try` builds the working folder and opens it; `DEVICETALLY_POPOVER_SELFTEST=1` opens, hides and closes a panel three times and quits. `./try energy` measures what the running app costs (CPU, macOS's energy score, wake-ups) and logs it in `docs/dev/ENERGY.md`.
+
 ## 2.2.0
 
 What happened while you were away, whether "done" is really done, and a new face.

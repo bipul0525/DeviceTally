@@ -51,6 +51,10 @@ pub async fn keep_up_to_date(app: AppHandle) {
         show_card(&app, &format!("DeviceTally updated to {version}"), "Click to open DeviceTally.");
     }
     open_at_login(&app);
+    // A local build stays what was built: a release must not replace it while it is being tried.
+    if !crate::local_build_line(&app).is_empty() {
+        return;
+    }
     tokio::time::sleep(Duration::from_secs(20)).await;
     loop {
         check(&app, false).await;

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "card",
+  "description": "The notification card hears the app's events (a new notice, closing, the pointer on it); nothing else.",
+  "windows": ["card"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

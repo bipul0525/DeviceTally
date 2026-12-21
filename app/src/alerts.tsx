@@ -2,6 +2,7 @@
 // hours), where each event goes per project (banner, sound, phone), timing and sounds, and the
 // channels that follow you away from the desk.
 import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 import { useEffect, useState } from 'preact/hooks'
 import type { ComponentChildren } from 'preact'
 import { Card, Chip, STATE_COLOR } from './ui'
@@ -10,7 +11,7 @@ type Route = { banner: boolean; sound: boolean; phone: boolean }
 type Rule = { done: Route; waiting: Route; long: Route; limit: Route }
 export type Studio = { rules: Record<string, Rule>; quiet_on: boolean; quiet_from: string; quiet_to: string; phone_when_away: boolean; repeat_min: number; long_min: number; limit_pct: number; digest_at: string }
 type Legacy = { done_banner: boolean; done_sound: string; done_sound_on: boolean; wait_banner: boolean; wait_sound: string; wait_sound_on: boolean; min_seconds: number; disk_alert: boolean }
-type Channels = { [k: string]: Record<string, string> | boolean | undefined; approve?: boolean }
+type Channels = { [k: string]: Record<string, string> | boolean | undefined; approve?: boolean; approve_here?: boolean }
 
 const OFF: Route = { banner: false, sound: false, phone: false }
 const EVENTS: [keyof Rule, string, string][] = [['done', 'Done', 'An agent finished'], ['waiting', 'Needs you', 'A permission or a question'], ['long', 'Long task', 'Still working after a while'], ['limit', 'Plan limit', 'Your plan limit is nearly used']]
@@ -34,16 +35,21 @@ const minutes = (hm: string) => { const [h, m] = hm.split(':').map(Number); retu
 export function AlertsTab() {
   const [st, setSt] = useState<Studio | null>(null)
   const [legacy, setLegacy] = useState<Legacy | null>(null)
+  const [place, setPlace] = useState('')
   const [projects, setProjects] = useState<string[]>([])
   const [week, setWeek] = useState<{ done: number; waiting: number; dots: { min: number; state: string }[] } | null>(null)
   useEffect(() => {
     invoke<Studio>('get_alerts').then(setSt, () => {})
+    invoke<string>('get_notice_place').then(setPlace, () => {})
+    // Changed from a notification's own button while this page is open.
+    const moved = listen<string>('dt:notice-place', (e) => setPlace(e.payload))
     invoke<{ alerts: Legacy }>('get_menubar').then((m) => setLegacy(m.alerts), () => {})
     invoke<string[]>('recent_projects').then(setProjects, () => {})
     invoke<{ at: number; state: string }[]>('agent_timeline', { since: Date.now() - 7 * 86_400_000 }).then((c) => {
       const hits = c.filter((x) => x.state === 'done' || x.state === 'waiting')
       setWeek({ done: hits.filter((x) => x.state === 'done').length, waiting: hits.filter((x) => x.state === 'waiting').length, dots: hits.map((x) => { const d = new Date(x.at); return { min: d.getHours() * 60 + d.getMinutes(), state: x.state } }) })
     }, () => {})
+    return () => { moved.then((f) => f()) }
   }, [])
   if (!st || !legacy) return <div class="page"><div class="page-head" data-tauri-drag-region><h1>Alerts</h1></div></div>
   const save = (n: Studio) => { setSt(n); invoke('set_alerts', { alerts: n }) }
@@ -105,6 +111,14 @@ export function AlertsTab() {
             <Pick label="Plan limit at" value={st.limit_pct} options={[[0, 'Never'], [75, '75%'], [80, '80%'], [90, '90%'], [95, '95%']]} set={(v) => save({ ...st, limit_pct: v })} />
             <div class="field"><span title="A summary of the day as a banner and on your phone: tasks done, agents' hours, time they waited for you">Daily summary</span>
               <select value={st.digest_at} onChange={(e) => save({ ...st, digest_at: e.currentTarget.value })}>{[['', 'Off'], ['12:00', 'At 12:00'], ['17:00', 'At 17:00'], ['18:00', 'At 18:00'], ['19:00', 'At 19:00'], ['21:00', 'At 21:00']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></div>
+            <div class="field"><span title="DeviceTally's own notifications: done, needs you, permission prompts. The small button on each notification changes this too.">Where notifications show</span>
+              <select value={place} onChange={(e) => { const p = e.currentTarget.value; setPlace(p); invoke('set_notice_place', { place: p }) }}><option value="">{navigator.userAgent.includes('Mac') ? 'Under the notch (top centre)' : 'At the top centre'}</option><option value="side">At the top right</option></select></div>
+            <div class="field"><span title="Shows a sample of DeviceTally's own notification where you chose above. Nothing is sent to your phone, and the permission sample answers nothing.">Try a notification</span>
+              <span class="btn-row">
+                <button class="btn" onClick={() => invoke('show_notice', { title: 'devicetally finished', body: 'A sample task · took 3 min (test)', kind: '' })}>Done</button>
+                <button class="btn" onClick={() => invoke('show_notice', { title: 'devicetally needs you', body: 'A question from the agent (test)', kind: '' })}>Needs you</button>
+                <button class="btn" onClick={() => invoke('show_notice', { title: 'devicetally wants to run Bash', body: 'npm test (a sample: Allow and Deny answer nothing)', kind: 'approve:0' })}>Permission</button>
+              </span></div>
             <Pick label="&quot;Done&quot; only for tasks over" value={legacy.min_seconds} options={[[0, 'Any length'], [20, '20 s'], [60, '1 min'], [300, '5 min']]} set={(v) => saveLegacy({ ...legacy, min_seconds: v })} />
           </div>
         </Card>
@@ -182,6 +196,9 @@ function Phone({ studio, save }: { studio: Studio; save: (s: Studio) => void }) 
         <div class="rows">
           <div class="field"><label for="dt-limits">Plan limits<div class="hint" style={{ margin: 0 }}>Your 5-hour and weekly limits, from Claude Code's statusline. Yours keeps working.</div></label>
             <input id="dt-limits" type="checkbox" checked={!!limits} onChange={(e) => { const on = e.currentTarget.checked; setLimits(on); invoke('set_limits_feed', { on }).catch(() => setLimits(!on)) }} /></div>
+          <div class="field"><label for="dt-approve-here">Approve here<div class="hint" style={{ margin: 0 }}>A permission prompt shows as a card with Allow and Deny, over whatever you're in. You can still answer in the terminal or the editor.</div></label>
+            <input id="dt-approve-here" type="checkbox" checked={!!ch.approve_here}
+              onChange={(e) => { const on = e.currentTarget.checked; invoke('set_approve_here', { on }).then(() => setCh({ ...ch, approve_here: on })) }} /></div>
           <div class="field"><label for="dt-approve">Approve from the phone<div class="hint" style={{ margin: 0 }}>While you're away, a permission prompt goes to Telegram or ntfy. No answer in 2 minutes and the terminal asks as usual.</div></label>
             <input id="dt-approve" type="checkbox" disabled={!field('telegram', 'token') && !field('ntfy', 'topic')} checked={!!ch.approve}
               onChange={(e) => { const on = e.currentTarget.checked; invoke('set_phone_approve', { on }).then(() => setCh({ ...ch, approve: on })) }} /></div>

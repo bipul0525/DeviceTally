@@ -207,19 +207,104 @@ function Popover() {
   return <UsagePanel key={panel} all={panel !== 'tokens'} mods={mods} />
 }
 
+/** The app's icon with the notice's state on its corner, as a system banner shows an app:
+ *  a filled badge (green check, amber "!", blue turning arc). */
+function NoteIcon({ state, size = 40 }: { state: string; size?: number }) {
+  return (
+    <span class="note-icon" style={{ width: size, height: size }}>
+      <img src="/icon.png" width={size} height={size} alt="" draggable={false} />
+      {state && <StateBadge state={state} />}
+    </span>
+  )
+}
+
+/** A notice's state as a filled badge: `solo` when it stands by itself (not on the icon's corner). */
+function StateBadge({ state, solo }: { state: string; solo?: boolean }) {
+  const px = solo ? 14 : 10
+  return (
+    <i class={`note-badge ${state}${solo ? ' solo' : ''}`} role="img" aria-label={state === 'waiting' ? 'Needs you' : state === 'done' ? 'Done' : 'Working'}>
+      <svg width={px} height={px} viewBox="0 0 12 12" fill="none" stroke="#fff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        {state === 'waiting' ? <path d="M6 2.2v4.6M6 9.7v.1" /> : state === 'done' ? <path d="M2.2 6.5l2.6 2.6 5-5.6" /> : <><circle cx="6" cy="6" r="4.2" stroke-opacity=".35" /><path d="M6 1.8a4.2 4.2 0 0 1 4.2 4.2" /></>}
+      </svg>
+    </i>
+  )
+}
+
 /** DeviceTally's own notification (macOS refuses system ones for apps without a paid signature):
  *  the state's shape (or the mark), a title, one line, how long it took when the alert says so. */
 function NoticeCard() {
   const q = new URLSearchParams(location.search)
   const [n, setN] = useState<{ title: string; body: string; kind?: string } | null>(q.get('t') ? { title: q.get('t')!, body: q.get('b') ?? '', kind: q.get('k') ?? '' } : null)
-  useEffect(() => { const u = listen<{ title: string; body: string; kind?: string }>('dt:card', (e) => setN(e.payload)); return () => { u.then((f) => f()) } }, [])
+  // The island (a Mac with a notch): open once drawn closed, so it grows out of the notch; back
+  // into it when the app says the notice is over.
+  const [open, setOpen] = useState(false)
+  // The pointer is on the card (from the app: this window gets no hover of its own on macOS).
+  const [hover, setHover] = useState(false)
+  useEffect(() => {
+    const u = listen<{ title: string; body: string; kind?: string }>('dt:card', (e) => { setN(e.payload); setOpen(true) })
+    const out = listen('dt:card-out', () => setOpen(false))
+    const over = listen<boolean>('dt:card-hover', (e) => setHover(e.payload))
+    // (Needs the card's own permission file, capabilities/card.json: without it nothing is heard.)
+    over.catch((err) => invoke('debug_note', { text: `listen failed: ${err}` }))
+    const t = setTimeout(() => setOpen(true), 60)
+    return () => { clearTimeout(t); u.then((f) => f()); out.then((f) => f()); over.then((f) => f()) }
+  }, [])
   if (!n) return null
+  // A small switch on every notice: to the side (top right), or back under the notch.
+  const side = q.get('p') !== 'notch'
+  const move = (
+    <button class="pp-note-x pp-note-move" aria-label={side ? 'Show notifications at the top centre' : 'Show notifications at the top right'} title={side ? 'Show notifications at the top centre' : 'Show notifications at the top right'}
+      onClick={(e) => { e.stopPropagation(); invoke('set_notice_place', { place: side ? '' : 'side' }) }}><Icon k={side ? 'centre' : 'side'} size={11} /></button>
+  )
   const state = /needs you/i.test(n.title) ? 'waiting' : /finished/i.test(n.title) ? 'done' : /has worked/i.test(n.title) ? 'working' : ''
   const took = /^(.*) · (?:took|waiting) (\d+ (?:min|s|h))\b(.*)$/.exec(n.body)
   const text = <div class="pp-note-text"><b>{n.title}</b><span>{took ? took[1] + took[3] : n.body}</span></div>
-  const mark = state ? <span class={`pp-note-mark ${state}`}><StateMark state={state} size={17} /></span> : <Logo size={34} />
+  const mark = <NoteIcon state={state} />
+  if (q.get('p') === 'island') {
+    // The row beside the notch: the app's icon and what kind of notice on the left; how long it took, the place
+    // switch and close on the right. Below the notch: the notice itself.
+    const ask = n.kind?.startsWith('approve:') ? Number(n.kind.slice(8)) : 0
+    const answer = (a: string) => invoke('card_answer', { id: ask, answer: a })
+    const kind = ask ? 'waiting' : state
+    const label = ask ? 'Permission' : n.kind === 'update' ? 'Update' : state === 'waiting' ? 'Needs you' : state === 'done' ? 'Done' : state === 'working' ? 'Working' : 'DeviceTally'
+    const stop = (f: () => void) => (e: Event) => { e.stopPropagation(); f() }
+    return (
+      <div class={`isl${open ? ' open' : ''}`} role={ask ? 'alertdialog' : 'alert'} aria-label={n.title} title={ask ? n.body : undefined}
+        onClick={() => { if (!ask && n.kind !== 'update') invoke('card_action', { open: true }) }}>
+        <div class="isl-clip"><div class="isl-in">
+          <span class="isl-l"><img src="/icon.png" width="22" height="22" alt="" draggable={false} /><b>{label}</b></span>
+          <span class="isl-r">
+            {took && <span class="num">{took[2]}</span>}
+            <button class="isl-btn" aria-label="Show notifications at the top right" title="Show notifications at the top right" onClick={stop(() => invoke('set_notice_place', { place: 'side' }))}><Icon k="side" size={11} /></button>
+            {n.kind !== 'update' && <button class="isl-btn" aria-label={ask ? 'Answer in the terminal instead' : 'Close'} title={ask ? 'Answer in the terminal instead' : 'Close'}
+              onClick={stop(() => ask ? answer('terminal') : invoke('card_action', { open: false }))}><Icon k="close" size={11} /></button>}
+          </span>
+          <div class="isl-body">
+            {kind && <StateBadge state={kind} solo />}{text}
+            {ask ? <span class="isl-btns"><button class="primary" onClick={stop(() => answer('allow'))}>Allow</button><button onClick={stop(() => answer('deny'))}>Deny</button></span>
+              : n.kind === 'update' ? <span class="isl-btns"><button class="primary" onClick={stop(() => invoke('card_update', { install: true }))}>Update now</button><button onClick={stop(() => invoke('card_update', { install: false }))}>Later</button></span>
+              : null}
+          </div>
+        </div></div>
+      </div>
+    )
+  }
+  // A permission prompt from Claude Code (approve here): Allow or Deny, or back to the terminal.
+  if (n.kind?.startsWith('approve:')) {
+    const answer = (a: string) => invoke('card_answer', { id: Number(n.kind!.slice(8)), answer: a })
+    return (
+      <div class={`pp-note${hover ? ' hover' : ''}`} role="alertdialog" aria-label={n.title} title={n.body}>
+        <NoteIcon state="waiting" />{text}
+        <span class="pp-note-btns">
+          <button class="btn primary" onClick={() => answer('allow')}>Allow</button>
+          <button class="btn" onClick={() => answer('deny')}>Deny</button>
+        </span>
+        <button class="pp-note-x" aria-label="Answer in the terminal instead" title="Answer in the terminal instead" onClick={() => answer('terminal')}><Icon k="close" size={11} /></button>{move}
+      </div>
+    )
+  }
   if (n.kind === 'update') return (
-    <div class="pp-note" role="alert">
+    <div class={`pp-note${hover ? ' hover' : ''}`} role="alert">
       {mark}{text}
       <span class="pp-note-btns">
         <button class="btn primary" onClick={() => invoke('card_update', { install: true })}>Update now</button>
@@ -228,15 +313,27 @@ function NoticeCard() {
     </div>
   )
   return (
-    <div class="pp-note" role="alert" onClick={() => invoke('card_action', { open: true })}>
+    <div class={`pp-note${hover ? ' hover' : ''}`} role="alert" onClick={() => invoke('card_action', { open: true })}>
       {mark}{text}
       {took && <span class="pp-note-took num">{took[2]}</span>}
-      <button class="pp-note-x" aria-label="Close" onClick={(e) => { e.stopPropagation(); invoke('card_action', { open: false }) }}><Icon k="close" size={11} /></button>
+      <button class="pp-note-x" aria-label="Close" onClick={(e) => { e.stopPropagation(); invoke('card_action', { open: false }) }}><Icon k="close" size={11} /></button>{move}
     </div>
   )
 }
 
 const view = new URLSearchParams(location.search).get('view')
+// Notifications as a glass capsule at the top centre (Alerts → Where notifications show).
+if (new URLSearchParams(location.search).get('p') === 'notch') {
+  document.documentElement.dataset.place = 'notch'
+  // macOS: the window hangs from above the screen through the menu bar; the notice sits below that.
+  document.documentElement.style.setProperty('--notch-top', `${Number(new URLSearchParams(location.search).get('n')) || 0}px`)
+}
+if (new URLSearchParams(location.search).get('p') === 'island') {
+  const q = new URLSearchParams(location.search)
+  document.documentElement.dataset.place = 'island'
+  document.documentElement.style.setProperty('--nt', `${Number(q.get('n')) || 32}px`)
+  document.documentElement.style.setProperty('--nw', `${Number(q.get('nw')) || 190}px`)
+}
 // The update logic lives beside the menu-bar panel (always loaded, whichever panel shows).
 // The stylesheet shapes itself per system (the sidebar is the system's own material on macOS).
 document.documentElement.dataset.os = navigator.userAgent.includes('Mac') ? 'mac' : navigator.userAgent.includes('Windows') ? 'win' : 'linux'

@@ -1,0 +1,69 @@
+#!/bin/zsh
+# Builds what is in your working folder right now (committed or not) and opens it.
+#
+#   ./try        build and open
+#   ./try back   quit the local build and open the installed DeviceTally again
+#   ./try energy [seconds]   measure what the running DeviceTally costs (default 60 s) and
+#                            add a line to docs/dev/ENERGY.md
+#
+# Only one DeviceTally can run, so the installed one is quit first (it is not replaced or
+# changed). The build is the same kind a release is, with your own data, and says
+# "Local build" with its commit and time in the sidebar and in a panel's ⋯ menu.
+# It does not update itself. The tracker Claude Code's hooks run (~/.devicetally/bin) becomes
+# this build's too, and stays until a newer release replaces it.
+# For quick UI work with live reload: cd app && npm run try.
+set -euo pipefail
+ROOT="${0:A:h}"
+APP="$ROOT/app/src-tauri/target/release/bundle/macos/DeviceTally.app"
+[[ "$OSTYPE" == darwin* ]] || { print "./try is for macOS. On Windows and Linux: cd app && npm run try"; exit 1 }
+
+quit_running() { pkill -x devicetally-app 2>/dev/null && sleep 1 || true }
+
+if [[ "${1:-}" == back ]]; then
+  quit_running
+  open -a /Applications/DeviceTally.app
+  print -P "%F{green}✓ Back on the installed DeviceTally%f"
+  exit 0
+fi
+
+# What the running DeviceTally (installed or local) costs, averaged over a while: CPU, macOS's
+# own energy score ("Energy Impact" in Activity Monitor) and how often it wakes the processor.
+# The app's process only: an open window or panel draws in WebKit's own processes, so measure
+# with them closed for the everyday cost. Leave the Mac alone while it runs.
+if [[ "${1:-}" == energy ]]; then
+  secs="${2:-60}"
+  pid="$(pgrep -x devicetally-app | head -1)" || { print "DeviceTally isn't running."; exit 1 }
+  build="$(ps -o comm= -p $pid | grep -q "$ROOT" && print "local $(git -C "$ROOT" rev-parse --short HEAD)" || print installed)"
+  ver="$(defaults read "$(ps -o comm= -p $pid | sed 's|/Contents/MacOS/.*||')/Contents/Info" CFBundleShortVersionString 2>/dev/null || print '?')"
+  print "Measuring DeviceTally $ver ($build, pid $pid) for $secs s…"
+  line="$(top -l 2 -s "$secs" -pid "$pid" -stats cpu,power,idlew | tail -1)"
+  read -r cpu power wake <<< "$line"
+  wake="${wake//[^0-9]/}" # top marks a change with + or -
+  rate="$(awk "BEGIN { printf \"%.1f\", ${wake:-0} / $secs }")"
+  out="$ROOT/docs/dev/ENERGY.md"
+  print -r -- "| $(date '+%Y-%m-%d %H:%M') | $ver ($build) | $secs s | $cpu% | $power | $rate/s | ${3:-} |" >> "$out"
+  print -P "%F{green}✓%f CPU $cpu%%  ·  energy score $power  ·  $rate wake-ups a second"
+  print "  Added to docs/dev/ENERGY.md (a third word after the seconds is kept as a note)."
+  exit 0
+fi
+
+cd "$ROOT/app"
+[[ -d node_modules ]] || npm ci
+# The tracker carries the app's version: the server refuses to sync with one that has none.
+AGENT_VERSION="$(sed -n 's/.*"version": "\(.*\)".*/\1/p' src-tauri/tauri.conf.json | head -1)" npm run --silent agent
+# The server packed into the app (for "Set up DeviceTally"): only again when the server changed.
+packed=src-tauri/server/worker.js
+if [[ ! -f $packed || -n "$(find ../worker/src ../worker/migrations -newer $packed -print -quit)" ]]; then
+  npm run --silent server
+fi
+
+stamp="$(git -C "$ROOT" rev-parse --short HEAD)$([[ -n "$(git -C "$ROOT" status --porcelain)" ]] && print ' + uncommitted changes') · built $(date '+%-d %b %H:%M')"
+print -r -- "$stamp" > src-tauri/local-build.txt
+# Symbols stay in, so a crash report from a local build names the functions.
+CARGO_PROFILE_RELEASE_STRIP=false npx tauri build --bundles app \
+  --config '{"bundle":{"createUpdaterArtifacts":false,"resources":["local-build.txt"]}}'
+
+quit_running
+open -n "$APP" --env DEVICETALLY_OPEN_WINDOW=1 # its window opens right away, so it's clear the build is up
+print -P "%F{green}✓ Opened your build:%f $stamp"
+print "  Back to the installed one: ./try back"

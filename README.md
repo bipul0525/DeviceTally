@@ -144,7 +144,8 @@ Running your own server without Cloudflare? See [Can I run the server without Cl
 - **Plan limits:** the 5-hour and weekly Claude limits with pace and a forecast, such as *"at this pace it runs out Thursday about 16:00"*.
 - **Quality:** is Claude Code getting worse? Six signals a day from your own sessions, with Claude Code version changes marked.
 - **Fewer permission prompts:** see which prompts keep interrupting you, and always allow the safe ones in one click. Risky commands are never offered.
-- **Alerts on your phone:** Telegram, ntfy, Slack, Discord or any webhook, per project, with quiet hours. Opt in to approve permission prompts from your phone.
+- **Approve without switching windows:** a permission prompt shows as a card with Allow and Deny over whatever you're in, or on your phone while you're away. Opt-in.
+- **Alerts on your phone:** Telegram, ntfy, Slack, Discord or any webhook, per project, with quiet hours.
 - **System monitor and storage:** CPU, temperature, memory, network, disk and battery in the menu bar, and a safe cleanup for AI models and developer caches.
 - **Private and free:** it runs on your own free Cloudflare Worker or any Docker host, and nothing is uploaded until it is filtered and redacted on your computer. "Agent alerts only" mode uses about 0% CPU and 18 MB of memory.
 
@@ -436,7 +437,7 @@ cd worker && npm run test:node         # the same tests on Node + SQLite (Docker
 cd app && npm ci && npm run app        # app (Tauri: Rust + Preact); tests: cargo test in app/src-tauri
 ```
 
-**Try the app locally before releasing:** quit DeviceTally, then `cd app && npm run try`. The real app opens with your own data; UI changes in `app/src` show up as soon as you save, and changes in `app/src-tauri` rebuild and restart it (20–60 s). Press Ctrl+C in the terminal to stop.
+**Try the app locally before releasing (macOS):** `./try` builds what is in your working folder, quits the installed DeviceTally and opens your build with your own data. It says **Local build** with the commit and time in the sidebar, and it does not update itself. `./try back` returns to the installed app. For quick UI work with live reload, on any system: quit DeviceTally, then `cd app && npm run try` (changes in `app/src` show up as you save; Ctrl+C stops it).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and [CHANGELOG.md](CHANGELOG.md). Design notes are in [docs/dev](docs/dev).
 

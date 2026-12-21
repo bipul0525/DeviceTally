@@ -90,7 +90,7 @@ The owner reviewed the 2.0 plan (research and sources: `docs/dev/RESEARCH-2.0.md
 - **Free, always.** No Apple Developer ID and no paid MDM kit. Real prevention uses what each system offers for free (root-owned managed settings, a system service); the rest is made visible and logged.
 - **Approve from the phone: opt-in, off by default** (changes the "hooks never block" rule for that one hook only, see below).
 - **Plan limits from Claude Code's official statusline data only.** No undocumented endpoints.
-- **No notch view.** The menu bar stays the one place on the screen.
+- **No notch view.** The menu bar stays the one place on the screen. (Changed 21 Dec 2026, owner: notifications and permission prompts can show as a glass capsule at the top centre, under the notch, by default; a small button on each notice (and Alerts) moves them to the top-right card or back. It lies over other apps, so it is always dark glass with light text, like the system's volume overlay. Hover on the notch to open it is planned, Mac only.) (Later the same day: on a Mac with a notch it is an island, not glass: a black shape drawn by the page in a fixed see-through window, closed = the notch's size, open = 460 wide and 60 taller, opening on a spring and closing without one, as boring.notch and DynamicNotchKit do. Glass can't join a black notch without a seam.)
 
 ### Six rules every screen follows
 
@@ -151,7 +151,7 @@ The owner reviewed 2.0: "the UI is not up to the mark"; open as a full page in i
 
 ### Window
 
-Opens as a full page: full screen in its own Space on macOS, maximized on Windows and Linux; leaving full screen is remembered. While it is open DeviceTally has a Dock icon (macOS gives full-screen Spaces only to regular apps).
+Opens as a normal window on macOS, like other Mac apps (owner, 21 Dec 2026; it opened full screen in its own Space in 2.1 and 2.2.0), and maximized on Windows and Linux, where leaving it is remembered. While it is open DeviceTally has a Dock icon. The menu-bar panels stay as they were: they open over full-screen apps without activating DeviceTally (owner, 21 Dec 2026, after trying plain windows, which cannot).
 
 Sidebar: Agents, Your week, Usage, Sessions, Context, Alerts, System, Storage, Devices (admin); at the foot Menu bar, About me, Settings. Every screen leads with an infographic:
 

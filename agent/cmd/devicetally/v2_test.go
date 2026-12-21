@@ -1,12 +1,15 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -155,6 +158,52 @@ func TestApproveHookAsksThePhoneOnlyWhenAway(t *testing.T) {
 	if strings.TrimSpace(out.String()) != `{"hookSpecificOutput":{"decision":{"behavior":"allow"},"hookEventName":"PermissionRequest"}}` {
 		t.Fatalf("%q", out.String())
 	}
+
+	// At the computer with "approve here" on: the app's card answers (a stand-in app here).
+	os.Remove(filepath.Join(dir, "away"))
+	capture(t, func() error { return approveCmd([]string{"here", "on"}) })
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	defer ln.Close()
+	os.WriteFile(filepath.Join(dir, "app.json"), []byte(fmt.Sprintf(`{"port":%d,"token":"tok"}`, ln.Addr().(*net.TCPAddr).Port)), 0o600)
+	answers := []string{"deny", "terminal"}
+	asked := make(chan string, 2)
+	go func() {
+		for _, a := range answers {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			line, _ := bufio.NewReader(conn).ReadString('\n')
+			asked <- line
+			fmt.Fprintf(conn, "{\"answer\":%q}\n", a)
+			conn.Close()
+		}
+	}()
+	out.Reset()
+	approveHook(strings.NewReader(in), &out)
+	if got := <-asked; !strings.Contains(got, `"token":"tok"`) || !strings.Contains(got, `"detail":"npm publish"`) || !strings.Contains(got, `"project":"web-app"`) {
+		t.Fatalf("asked the app: %s", got)
+	}
+	if !strings.Contains(out.String(), `"behavior":"deny"`) || !strings.Contains(out.String(), "DeviceTally card") {
+		t.Fatalf("card's Deny: %q", out.String())
+	}
+	out.Reset()
+	approveHook(strings.NewReader(in), &out)
+	if <-asked; out.Len() != 0 {
+		t.Fatalf("Use the terminal: no answer, got %q", out.String())
+	}
+	ln.Close() // the app quit: at once, no answer
+	start = time.Now()
+	approveHook(strings.NewReader(in), &out)
+	if out.Len() != 0 || time.Since(start) > time.Second {
+		t.Fatal("app not running: no answer, at once")
+	}
+	// The phone switch off: the hook stays for the card; both off: it goes.
+	capture(t, func() error { return approveCmd([]string{"off"}) })
+	if b, _ = os.ReadFile(settings); strings.Count(string(b), "approve-hook") != 1 {
+		t.Fatalf("approve off, here still on, keeps the hook:\n%s", b)
+	}
+	capture(t, func() error { return approveCmd([]string{"here", "off"}) })
 
 	capture(t, func() error { return approveCmd([]string{"off"}) })
 	b, _ = os.ReadFile(settings)

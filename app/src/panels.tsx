@@ -73,6 +73,9 @@ const ICON: Record<string, ComponentChildren> = {
   go: <path d="M6 3.5L10.5 8 6 12.5" />,
   again: <><path d="M13 8a5 5 0 1 1-1.5-3.6" /><path d="M13 2.4v2.8h-2.8" /></>,
   close: <path d="M4 4l8 8M12 4l-8 8" />,
+  // Where notifications show: a screen with a mark at its top centre, or at its top right.
+  centre: <><rect x="2" y="3.5" width="12" height="9" rx="2" /><path d="M6.5 6.5h3" /></>,
+  side: <><rect x="2" y="3.5" width="12" height="9" rx="2" /><path d="M9.5 6.5h2" /></>,
   cpu: <><rect x="4" y="4" width="8" height="8" rx="1.6" /><path d="M6.5 1.6V4M9.5 1.6V4M6.5 12v2.4M9.5 12v2.4M1.6 6.5H4M1.6 9.5H4M12 6.5h2.4M12 9.5h2.4" /></>,
   mem: <><rect x="1.6" y="4.4" width="12.8" height="6.4" rx="1.4" /><path d="M4.6 6.9v1.4M8 6.9v1.4M11.4 6.9v1.4M3.6 10.8v2M8 10.8v2M12.4 10.8v2" /></>,
   net: <path d="M5 13V3.4M2.4 6L5 3.4 7.6 6M11 3v9.6M8.4 10l2.6 2.6 2.6-2.6" />,
@@ -88,7 +91,7 @@ function Footer() {
   const box = useRef<HTMLSpanElement>(null)
   useEffect(() => {
     if (!open) return
-    if (!about) Promise.all([getVersion(), invoke<boolean>('test_build')]).then(([v, test]) => setAbout(`Version ${v}${test ? ' · test build' : ''}`), () => {})
+    if (!about) Promise.all([getVersion(), invoke<string>('local_build')]).then(([v, local]) => setAbout(`Version ${v}${local ? ` · local build (${local})` : ''}`), () => {})
     const away = (e: Event) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
     // Escape closes the menu first; the panel's own Escape (hide) does not see it.
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false) } }
