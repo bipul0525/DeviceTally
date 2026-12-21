@@ -51,7 +51,11 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
           AGENT_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '0.0.0-dev' }}
-      - uses: tauri-apps/tauri-action@v0
+      # Pinned to an exact commit (v0 as of 2026-12-21): the floating v0 tag renamed an input
+      # (uploadUpdaterJson became includeUpdaterJson), ours was then ignored without failing, every
+      # platform uploaded latest.json at once and one of them lost the race (v2.3.0, Windows x64:
+      # "Not Found"). When updating the pin, read the run's log for "Unexpected input".
+      - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Signs in-app updates (the app checks this signature before installing). Key: ~/.tauri/devicetally.key
@@ -63,7 +67,7 @@ jobs:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
           releaseDraft: false
           # latest.json is written once by the updater-json job below (parallel writes lost entries).
-          uploadUpdaterJson: false
+          includeUpdaterJson: false
           # Uploading races with the other release jobs (an asset it means to replace can be gone by
           # the time it deletes it: "Not Found"); retry instead of failing the platform.
           retryAttempts: 3
