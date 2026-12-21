@@ -61,6 +61,7 @@ pub struct Event {
     pub secs: i64, // took (done), waiting (needs_you), running (long)
     pub title: String,
     pub body: String,
+    pub session: String, // the session it is about ("" = none): the notice's jump button
 }
 
 impl Studio {
@@ -124,14 +125,14 @@ pub fn timed(st: &Studio, said: &mut Said, sessions: &[Session], now: i64) -> Ve
             if now - last >= st.repeat_min as i64 * 60_000 && now - s.since < 6 * 3_600_000 {
                 said.nagged.insert(s.id.clone(), (s.since, now));
                 let mins = (now - s.since) / 60_000;
-                out.push(Event { kind: "needs_you", project: s.project.clone(), tool: s.tool.clone(), prompt: s.prompt.clone(), secs: (now - s.since) / 1000, title: format!("{} still needs you", s.tool_name()), body: format!("{place} · waiting {mins} min") });
+                out.push(Event { kind: "needs_you", project: s.project.clone(), tool: s.tool.clone(), prompt: s.prompt.clone(), secs: (now - s.since) / 1000, title: format!("{} still needs you", s.tool_name()), body: format!("{place} · waiting {mins} min"), session: s.id.clone() });
             }
         } else {
             said.nagged.remove(&s.id);
         }
         if s.state == "working" && st.long_min > 0 && s.started > 0 && now - s.started >= st.long_min as i64 * 60_000 && now - s.since < 3 * 3_600_000 && said.long.insert((s.id.clone(), s.started)) {
             let mins = (now - s.started) / 60_000;
-            out.push(Event { kind: "long", project: s.project.clone(), tool: s.tool.clone(), prompt: s.prompt.clone(), secs: (now - s.started) / 1000, title: format!("{} has worked {mins} min", s.tool_name()), body: if s.prompt.is_empty() { place } else { format!("{place} · “{}”", s.prompt) } });
+            out.push(Event { kind: "long", project: s.project.clone(), tool: s.tool.clone(), prompt: s.prompt.clone(), secs: (now - s.started) / 1000, title: format!("{} has worked {mins} min", s.tool_name()), body: if s.prompt.is_empty() { place } else { format!("{place} · “{}”", s.prompt) }, session: s.id.clone() });
         }
     }
     out
@@ -169,7 +170,7 @@ pub fn limit_events(st: &Studio, said: &mut Said, l: &Limits, now: i64) -> Vec<E
             said.limit.insert(name, w.resets_at);
             let left = (w.resets_at - now) / 60_000;
             let when = if left >= 120 { format!("{} h", left / 60) } else { format!("{left} min") };
-            out.push(Event { kind: "limit", project: String::new(), tool: String::new(), prompt: String::new(), secs: 0, title: format!("Plan limit {:.0}%", w.used), body: format!("{label} window · resets in {when}") });
+            out.push(Event { kind: "limit", project: String::new(), tool: String::new(), prompt: String::new(), secs: 0, title: format!("Plan limit {:.0}%", w.used), body: format!("{label} window · resets in {when}"), session: String::new() });
         }
     }
     out
@@ -220,7 +221,7 @@ pub fn digest(st: &Studio, said: &mut Said, day: &str, hm: &str, done: usize, wo
     if waited >= 60_000 {
         body.push_str(&format!(" · waited for you {}", span(waited)));
     }
-    Some(Event { kind: "digest", project: String::new(), tool: String::new(), prompt: String::new(), secs: 0, title: "Your agents today".into(), body })
+    Some(Event { kind: "digest", project: String::new(), tool: String::new(), prompt: String::new(), secs: 0, title: "Your agents today".into(), body, session: String::new() })
 }
 
 /// Alerts from what the tracker read in the transcripts (`agents --detail --json`): an agent that
@@ -240,7 +241,7 @@ pub fn watch_events(said: &mut Said, sessions: &serde_json::Value) -> Vec<Event>
                     "loop" => format!("{what} repeated {n} times without a change"),
                     _ => "No activity for a while".to_string(),
                 };
-                out.push(Event { kind: "stuck", project: project.into(), tool: s["tool"].as_str().unwrap_or_default().into(), prompt: String::new(), secs: 0, title: format!("{place} looks stuck"), body });
+                out.push(Event { kind: "stuck", project: project.into(), tool: s["tool"].as_str().unwrap_or_default().into(), prompt: String::new(), secs: 0, title: format!("{place} looks stuck"), body, session: id.into() });
             }
         }
         for c in d["conflicts"].as_array().into_iter().flatten() {
@@ -249,7 +250,7 @@ pub fn watch_events(said: &mut Said, sessions: &serde_json::Value) -> Vec<Event>
             let other = c["with_id"].as_str().unwrap_or_default();
             let key = if id < other { format!("{id}|{other}") } else { format!("{other}|{id}") };
             if !path.is_empty() && said.conflict.insert((key, path.to_string())) {
-                out.push(Event { kind: "conflict", project: project.into(), tool: String::new(), prompt: String::new(), secs: 0, title: "Two agents in one file".into(), body: format!("{place} and {with} are both editing {path}") });
+                out.push(Event { kind: "conflict", project: project.into(), tool: String::new(), prompt: String::new(), secs: 0, title: "Two agents in one file".into(), body: format!("{place} and {with} are both editing {path}"), session: id.into() });
             }
         }
     }

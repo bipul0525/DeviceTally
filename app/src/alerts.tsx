@@ -113,10 +113,11 @@ export function AlertsTab() {
               <select value={st.digest_at} onChange={(e) => save({ ...st, digest_at: e.currentTarget.value })}>{[['', 'Off'], ['12:00', 'At 12:00'], ['17:00', 'At 17:00'], ['18:00', 'At 18:00'], ['19:00', 'At 19:00'], ['21:00', 'At 21:00']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></div>
             <div class="field"><span title="DeviceTally's own notifications: done, needs you, permission prompts. The small button on each notification changes this too.">Where notifications show</span>
               <select value={place} onChange={(e) => { const p = e.currentTarget.value; setPlace(p); invoke('set_notice_place', { place: p }) }}><option value="">{navigator.userAgent.includes('Mac') ? 'Under the notch (top centre)' : 'At the top centre'}</option><option value="side">At the top right</option></select></div>
-            <div class="field"><span title="Shows a sample of DeviceTally's own notification where you chose above. Nothing is sent to your phone, and the permission sample answers nothing.">Try a notification</span>
+            <div class="field"><span title="Shows a sample of DeviceTally's own notification where you chose above. Nothing is sent to your phone, and the permission sample answers nothing. Go takes you to your most recent agent's window.">Try a notification</span>
               <span class="btn-row">
-                <button class="btn" onClick={() => invoke('show_notice', { title: 'devicetally finished', body: 'A sample task · took 3 min (test)', kind: '' })}>Done</button>
-                <button class="btn" onClick={() => invoke('show_notice', { title: 'devicetally needs you', body: 'A question from the agent (test)', kind: '' })}>Needs you</button>
+                <button class="btn" onClick={() => invoke('show_notice', { title: 'devicetally finished', body: 'A sample task · took 3 min · tests passed (test)', kind: 'agent' })}>Done</button>
+                <button class="btn" onClick={() => invoke('show_notice', { title: 'devicetally finished', body: 'A sample task · took 3 min · tests ran before 2 more edits (test)', kind: 'agent' })}>Done, tests stale</button>
+                <button class="btn" onClick={() => invoke('show_notice', { title: 'devicetally needs you', body: 'A question from the agent (test)', kind: 'agent' })}>Needs you</button>
                 <button class="btn" onClick={() => invoke('show_notice', { title: 'devicetally wants to run Bash', body: 'npm test (a sample: Allow and Deny answer nothing)', kind: 'approve:0' })}>Permission</button>
               </span></div>
             <Pick label="&quot;Done&quot; only for tasks over" value={legacy.min_seconds} options={[[0, 'Any length'], [20, '20 s'], [60, '1 min'], [300, '5 min']]} set={(v) => saveLegacy({ ...legacy, min_seconds: v })} />
@@ -196,10 +197,10 @@ function Phone({ studio, save }: { studio: Studio; save: (s: Studio) => void }) 
         <div class="rows">
           <div class="field"><label for="dt-limits">Plan limits<div class="hint" style={{ margin: 0 }}>Your 5-hour and weekly limits, from Claude Code's statusline. Yours keeps working.</div></label>
             <input id="dt-limits" type="checkbox" checked={!!limits} onChange={(e) => { const on = e.currentTarget.checked; setLimits(on); invoke('set_limits_feed', { on }).catch(() => setLimits(!on)) }} /></div>
-          <div class="field"><label for="dt-approve-here">Approve here<div class="hint" style={{ margin: 0 }}>A permission prompt shows as a card with Allow and Deny, over whatever you're in. You can still answer in the terminal or the editor.</div></label>
+          <div class="field"><label for="dt-approve-here">Approve here<div class="hint" style={{ margin: 0 }}>A permission prompt shows as a card with Allow and Deny, over whatever you're in. You can still answer in the terminal or the editor. With the phone switch on, it moves to your phone when you leave.</div></label>
             <input id="dt-approve-here" type="checkbox" checked={!!ch.approve_here}
               onChange={(e) => { const on = e.currentTarget.checked; invoke('set_approve_here', { on }).then(() => setCh({ ...ch, approve_here: on })) }} /></div>
-          <div class="field"><label for="dt-approve">Approve from the phone<div class="hint" style={{ margin: 0 }}>While you're away, a permission prompt goes to Telegram or ntfy. No answer in 2 minutes and the terminal asks as usual.</div></label>
+          <div class="field"><label for="dt-approve">Approve from the phone<div class="hint" style={{ margin: 0 }}>While you're away (5 minutes without touching this computer), a permission prompt goes to Telegram or ntfy and the agent waits for your answer, up to 30 minutes. Back at the computer, it asks you there.</div></label>
             <input id="dt-approve" type="checkbox" disabled={!field('telegram', 'token') && !field('ntfy', 'topic')} checked={!!ch.approve}
               onChange={(e) => { const on = e.currentTarget.checked; invoke('set_phone_approve', { on }).then(() => setCh({ ...ch, approve: on })) }} /></div>
         </div>

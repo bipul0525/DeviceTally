@@ -206,21 +206,21 @@ export function Onboarding({ done: finished }: { done: () => void }) {
     setBusy(true); setErr('')
     try { await invoke('setup_local'); if (light) await invoke('set_modules', { modules: { usage: false, system: false, storage: false, devices: false } }); done() } catch (x) { setErr(String(x)) } finally { setBusy(false) }
   }
-  const choice = (icon: keyof typeof CHOICE_ICON, title: string, text: string, onClick: () => void, tag?: string) => (
-    <button class="ob-choice" disabled={busy && !!tag} onClick={onClick}>
+  const choice = (icon: keyof typeof CHOICE_ICON, title: string, text: string, onClick: () => void, tag?: string, main?: boolean) => (
+    <button class={main ? 'ob-choice main' : 'ob-choice'} disabled={busy && !!tag} onClick={onClick}>
       <span class="ob-ic"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{CHOICE_ICON[icon]}</svg></span>
       <span class="ob-txt"><b>{title}{tag && <span class="chip">{tag}</span>}</b><span class="quiet">{text}</span></span>
     </button>
   )
   return (
     <div class="ob">
-      <div class="ob-hero"><Logo size={56} /><h1>Welcome to DeviceTally</h1><p class="quiet">Know when your agents are done or need you, on every computer, and what they cost.</p></div>
-      <div class="ob-sub">On this computer only</div>
+      <div class="ob-hero"><Logo size={56} /><h1>Welcome to DeviceTally</h1><p class="quiet">Your agent says done. See the proof: whether its tests ran and passed, what is stuck, and what needs you.</p></div>
+      <div class="ob-sub">Start here: no account, no server</div>
       <div class="ob-grid">
+        {choice('laptop', busy ? 'Setting up…' : 'Just this computer', 'Agents, proof of done, quality, usage, system and storage. Nothing leaves this computer.', local(false), 'Recommended', true)}
         {choice('bell', 'Agent alerts only', 'A mark in the menu bar and alerts when an agent is done or needs you. Turn more on any time.', local(true), 'Lightest')}
-        {choice('laptop', busy ? 'Setting up…' : 'Just this computer', 'Usage, agents, system and storage, with no server. Nothing leaves this computer.', local(false), 'No server')}
       </div>
-      <div class="ob-sub">With a server, for several computers</div>
+      <div class="ob-sub">More than one computer? Now, or any time later in Settings</div>
       <div class="ob-grid three">
         {choice('cloud', 'Set up DeviceTally', 'First time: creates your private server in a free Cloudflare account.', () => setPath('setup'))}
         {choice('key', 'Join with a code', 'It is set up on another computer and you have a code from it.', () => setPath('join'))}

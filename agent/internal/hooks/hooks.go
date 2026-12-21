@@ -165,14 +165,53 @@ func remove(path string, match func(any) bool) (bool, error) {
 	return true, Save(path, s, original)
 }
 
+// ApproveTimeout is how long (seconds) Claude Code lets the approve hook run: the hook holds a
+// request for an answer on the card or the phone for a little less (see approveWait).
+const ApproveTimeout = 1810
+
+func timeoutOf(h any) int {
+	switch t := asMap(h)["timeout"].(type) {
+	case float64:
+		return int(t)
+	case int:
+		return t
+	}
+	return 0
+}
+
+// ApproveTimeoutIn is the approve hook's timeout in a settings file (0: not installed there). One
+// installed by an older version has a shorter one, which the hook keeps to until it is refreshed.
+func ApproveTimeoutIn(path string) int {
+	s, _, err := Load(path)
+	if err != nil {
+		return 0
+	}
+	for _, g := range asList(asMap(s["hooks"])["PermissionRequest"]) {
+		for _, h := range asList(asMap(g)["hooks"]) {
+			if oursApprove(h) {
+				return max(timeoutOf(h), 1)
+			}
+		}
+	}
+	return 0
+}
+
+// RefreshApprove brings an installed approve hook up to date (its command and timeout); nothing
+// where it isn't installed.
+func RefreshApprove(path, exe string) {
+	if ApproveTimeoutIn(path) > 0 {
+		InstallApprove(path, exe)
+	}
+}
+
 // InstallApprove adds the one blocking PermissionRequest hook (not async: Claude Code waits for its
-// answer; 130 s covers the 120 s it waits for the phone).
+// answer, up to ApproveTimeout).
 func InstallApprove(path, exe string) (bool, error) {
 	s, original, err := Load(path)
 	if err != nil {
 		return false, err
 	}
-	// Already there (one entry, this command): leave it where it is.
+	// Already there (one entry, this command and timeout): leave it where it is.
 	var found []any
 	for _, g := range asList(asMap(s["hooks"])["PermissionRequest"]) {
 		for _, h := range asList(asMap(g)["hooks"]) {
@@ -181,7 +220,7 @@ func InstallApprove(path, exe string) (bool, error) {
 			}
 		}
 	}
-	if len(found) == 1 && command(found[0]) == ApproveCommand(exe) {
+	if len(found) == 1 && command(found[0]) == ApproveCommand(exe) && timeoutOf(found[0]) == ApproveTimeout {
 		return false, nil
 	}
 	strip(s, oursApprove)
@@ -192,7 +231,7 @@ func InstallApprove(path, exe string) (bool, error) {
 	}
 	groups, _ := hooks["PermissionRequest"].([]any)
 	hooks["PermissionRequest"] = append(groups, map[string]any{
-		"hooks": []any{map[string]any{"type": "command", "command": ApproveCommand(exe), "timeout": 130}},
+		"hooks": []any{map[string]any{"type": "command", "command": ApproveCommand(exe), "timeout": ApproveTimeout}},
 	})
 	return true, Save(path, s, original)
 }

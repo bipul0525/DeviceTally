@@ -105,7 +105,9 @@ fn rand_tail() -> i64 {
 pub fn show(app: &AppHandle) {
     let first = app.state::<AppState>().asks.lock().unwrap().first().map(|a| (a.id, a.title.clone(), a.body.clone()));
     match first {
-        Some((id, title, body)) => show_card_as(app, &title, &body, &format!("approve:{id}"), 130),
+        Some((id, title, body)) => // Stays while the hook waits (it holds a request about 30 min, and takes the card away
+        // itself when it is answered elsewhere, time is up, or you left and the phone took over).
+        show_card_as(app, &title, &body, &format!("approve:{id}"), 1900),
         None => {
             crate::close_card(app);
         }

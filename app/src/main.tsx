@@ -259,14 +259,25 @@ function NoticeCard() {
   const state = /needs you/i.test(n.title) ? 'waiting' : /finished/i.test(n.title) ? 'done' : /has worked/i.test(n.title) ? 'working' : ''
   const took = /^(.*) · (?:took|waiting) (\d+ (?:min|s|h))\b(.*)$/.exec(n.body)
   const text = <div class="pp-note-text"><b>{n.title}</b><span>{took ? took[1] + took[3] : n.body}</span></div>
-  const mark = <NoteIcon state={state} />
+  // A "done" whose tests failed, or ran before later edits, is not shown as a plain green check.
+  const doubt = state === 'done' ? (/tests failed/.test(n.body) ? 'Tests failed' : /tests ran before/.test(n.body) ? 'Tests stale' : '') : ''
+  const mark = <NoteIcon state={doubt ? 'waiting' : state} />
+  // A notice about an agent ("agent:<session>", or the notch's hover "glance:<session>") can take
+  // you to the window that session runs in (macOS): its editor window, or its terminal app.
+  const session = navigator.userAgent.includes('Mac') ? /^(?:agent|glance):(.+)$/.exec(n.kind ?? '')?.[1] : undefined
+  const jump = (e: Event) => {
+    e.stopPropagation()
+    // Where it runs isn't known yet (learned at the session's next prompt): DeviceTally's Agents instead.
+    invoke('focus_agent', { id: session }).then(() => invoke('card_action', { open: false }), () => invoke('card_action', { open: true }))
+  }
+  const go = session && <button class="note-go" aria-label="Go to this agent's window" title="Go to this agent's window" onClick={jump}>Go<Icon k="jump" size={11} /></button>
   if (q.get('p') === 'island') {
     // The row beside the notch: the app's icon and what kind of notice on the left; how long it took, the place
     // switch and close on the right. Below the notch: the notice itself.
     const ask = n.kind?.startsWith('approve:') ? Number(n.kind.slice(8)) : 0
     const answer = (a: string) => invoke('card_answer', { id: ask, answer: a })
-    const kind = ask ? 'waiting' : state
-    const label = ask ? 'Permission' : n.kind === 'update' ? 'Update' : state === 'waiting' ? 'Needs you' : state === 'done' ? 'Done' : state === 'working' ? 'Working' : 'DeviceTally'
+    const kind = ask || doubt ? 'waiting' : state
+    const label = ask ? 'Permission' : n.kind === 'update' ? 'Update' : state === 'waiting' ? 'Needs you' : doubt ? doubt : state === 'done' ? 'Done' : state === 'working' ? 'Working' : 'DeviceTally'
     const stop = (f: () => void) => (e: Event) => { e.stopPropagation(); f() }
     return (
       <div class={`isl${open ? ' open' : ''}`} role={ask ? 'alertdialog' : 'alert'} aria-label={n.title} title={ask ? n.body : undefined}
@@ -283,7 +294,7 @@ function NoticeCard() {
             {kind && <StateBadge state={kind} solo />}{text}
             {ask ? <span class="isl-btns"><button class="primary" onClick={stop(() => answer('allow'))}>Allow</button><button onClick={stop(() => answer('deny'))}>Deny</button></span>
               : n.kind === 'update' ? <span class="isl-btns"><button class="primary" onClick={stop(() => invoke('card_update', { install: true }))}>Update now</button><button onClick={stop(() => invoke('card_update', { install: false }))}>Later</button></span>
-              : null}
+              : go ? <span class="isl-btns">{go}</span> : null}
           </div>
         </div></div>
       </div>
@@ -316,6 +327,7 @@ function NoticeCard() {
     <div class={`pp-note${hover ? ' hover' : ''}`} role="alert" onClick={() => invoke('card_action', { open: true })}>
       {mark}{text}
       {took && <span class="pp-note-took num">{took[2]}</span>}
+      {go}
       <button class="pp-note-x" aria-label="Close" onClick={(e) => { e.stopPropagation(); invoke('card_action', { open: false }) }}><Icon k="close" size={11} /></button>{move}
     </div>
   )

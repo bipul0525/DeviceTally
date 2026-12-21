@@ -13,7 +13,9 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"devicetally/agent/internal/alert"
@@ -69,8 +71,12 @@ func approveCmd(args []string) error {
 	return nil
 }
 
-// approveWait is how long the phone has to answer (the hook's timeout is 130 s).
-var approveWait = 120 * time.Second
+// approveWait is how long a request is held for an answer on the card or the phone; after that
+// the terminal asks as usual. A little less than the hook's timeout in Claude Code's settings.
+var approveWait = (hooks.ApproveTimeout - 10) * time.Second
+
+// awayPoll: how often a held request looks whether you left or came back.
+var awayPoll = 2 * time.Second
 
 // awayNow: the app rewrites the away marker every 10 s while you're away; an older one is left
 // from an app that quit meanwhile, and you may well be back at the terminal.
@@ -81,19 +87,21 @@ func awayNow(marker string) bool {
 
 // approveHook answers a PermissionRequest (code.claude.com/docs/en/hooks#permissionrequest). It
 // prints nothing, so the terminal asks as usual, unless someone answered in time: on the app's card
-// (at the computer, approve here on) or on the phone (away, phone approvals on).
+// (at the computer, approve here on) or on the phone (away, phone approvals on). The request
+// follows you: from the card to the phone when you leave, and back to the computer when you return.
 func approveHook(in io.Reader, out io.Writer) {
 	defer func() { recover() }()
-	away := awayNow(filepath.Join(state.Dir(), "away"))
+	marker := filepath.Join(state.Dir(), "away")
 	c := alert.Load(state.Dir())
-	here := c.ApproveHere && !away
-	if !here && !(away && c.Approve && c.CanAsk()) {
+	phone := c.Approve && c.CanAsk()
+	if away := awayNow(marker); !(away && phone) && !(!away && c.ApproveHere) {
 		return
 	}
 	var req struct {
 		ToolName  string          `json:"tool_name"`
 		ToolInput json.RawMessage `json:"tool_input"`
 		Cwd       string          `json:"cwd"`
+		Session   string          `json:"session_id"`
 	}
 	b, _ := io.ReadAll(io.LimitReader(in, 4<<20))
 	if json.Unmarshal(b, &req) != nil || req.ToolName == "" || req.ToolName == "AskUserQuestion" {
@@ -104,27 +112,73 @@ func approveHook(in io.Reader, out io.Writer) {
 	if req.Cwd == "" {
 		project = "Claude Code"
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), approveWait)
-	defer cancel()
-	var allow, ok bool
-	from := "the phone"
-	if here {
-		from = "the DeviceTally card"
-		allow, ok = askApp(ctx, state.Dir(), project, req.ToolName, describeInput(req.ToolInput))
-	} else {
-		allow, ok = alert.Ask(ctx, c, fmt.Sprintf("? %s · Claude wants to use %s\n%s\n%s", project, req.ToolName, describeInput(req.ToolInput), host))
-	}
-	if !ok {
-		return
-	}
-	decision := map[string]any{"behavior": "deny", "message": "Denied from " + from + " (DeviceTally)"}
-	if allow {
-		decision = map[string]any{"behavior": "allow"}
-		if req.ToolName == "ExitPlanMode" && len(req.ToolInput) > 0 {
-			decision["updatedInput"] = req.ToolInput // this tool's allow needs its input back
+	// A hook installed by an older version is stopped by Claude Code sooner: keep inside that.
+	wait := approveWait
+	for _, d := range state.ClaudeDirs() {
+		if t := hooks.ApproveTimeoutIn(settingsPath(d)); t > 0 {
+			wait = min(wait, time.Duration(max(t-10, 1))*time.Second)
 		}
 	}
-	json.NewEncoder(out).Encode(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "PermissionRequest", "decision": decision}})
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	// Answered in the terminal first: Claude Code ends this process, and the phone is told.
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	alert.AskDir = filepath.Join(state.Dir(), "ask")
+	detail := describeInput(req.ToolInput)
+	for ctx.Err() == nil {
+		away := awayNow(marker)
+		var ask func(context.Context) (bool, bool)
+		var from string
+		switch {
+		case away && phone:
+			from = "the phone"
+			ask = func(ctx context.Context) (bool, bool) {
+				return alert.Ask(ctx, c, fmt.Sprintf("? %s · Claude wants to use %s\n%s\n%s", project, req.ToolName, detail, host))
+			}
+		case !away && c.ApproveHere:
+			from = "the DeviceTally card"
+			ask = func(ctx context.Context) (bool, bool) {
+				return askApp(ctx, state.Dir(), project, req.ToolName, detail, req.Session)
+			}
+		default:
+			return // back at the computer with no card: the terminal asks
+		}
+		// The card stays while you sit there, unless the phone can take over once you're away.
+		sub, move := context.WithCancelCause(ctx)
+		go func() {
+			t := time.NewTicker(awayPoll)
+			defer t.Stop()
+			for {
+				select {
+				case <-sub.Done():
+					return
+				case <-t.C:
+					if now := awayNow(marker); now != away && (away || phone) {
+						move(alert.ErrMoved)
+						return
+					}
+				}
+			}
+		}()
+		allow, ok := ask(sub)
+		moved := context.Cause(sub) == alert.ErrMoved
+		move(nil)
+		if ok {
+			decision := map[string]any{"behavior": "deny", "message": "Denied from " + from + " (DeviceTally)"}
+			if allow {
+				decision = map[string]any{"behavior": "allow"}
+				if req.ToolName == "ExitPlanMode" && len(req.ToolInput) > 0 {
+					decision["updatedInput"] = req.ToolInput // this tool's allow needs its input back
+				}
+			}
+			json.NewEncoder(out).Encode(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "PermissionRequest", "decision": decision}})
+			return
+		}
+		if !moved {
+			return // "Use the terminal", no app, an error, or time is up
+		}
+	}
 }
 
 // describeInput is the part of a tool call a person decides on: the command, file or address.
@@ -144,7 +198,7 @@ func describeInput(raw json.RawMessage) string {
 // is false when the app isn't running, on "Use the terminal", on timeout or on any error: the
 // terminal asks as usual. Closing the connection (this process ending, as when the terminal was
 // answered first) takes the card away.
-func askApp(ctx context.Context, dir, project, tool, detail string) (allow, answered bool) {
+func askApp(ctx context.Context, dir, project, tool, detail, session string) (allow, answered bool) {
 	var app struct {
 		Port  int    `json:"port"`
 		Token string `json:"token"`
@@ -158,10 +212,20 @@ func askApp(ctx context.Context, dir, project, tool, detail string) (allow, answ
 		return false, false
 	}
 	defer conn.Close()
+	// Time is up or you left: closing takes the card away.
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-ctx.Done():
+			conn.Close()
+		case <-done:
+		}
+	}()
 	if dl, ok := ctx.Deadline(); ok {
 		conn.SetDeadline(dl)
 	}
-	if json.NewEncoder(conn).Encode(map[string]string{"token": app.Token, "project": project, "tool": tool, "detail": detail}) != nil {
+	if json.NewEncoder(conn).Encode(map[string]string{"token": app.Token, "project": project, "tool": tool, "detail": detail, "session": session}) != nil {
 		return false, false
 	}
 	var reply struct {

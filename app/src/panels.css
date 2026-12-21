@@ -219,6 +219,14 @@ html[data-place='notch'] .pp-note-btns .btn.primary { background: #fff; color: #
 html[data-place='notch'] .pp-note-x { top: 50%; right: 8px; transform: translateY(-50%); background: rgb(255 255 255 / 0.2); color: #fff; }
 html[data-place='notch'] .pp-note-btns ~ .pp-note-x { top: 5px; right: 12px; transform: none; width: 16px; height: 16px; }
 .pp-note-move { right: 28px; }
+/* "Go": to the window the notice's agent runs in. At the bottom right, under the time and the corner buttons. */
+.note-go { flex: none; align-self: flex-end; margin-bottom: 9px; display: inline-flex; align-items: center; gap: 4px; border: 0; border-radius: 999px; padding: 3px 9px 3px 10px; font: inherit; font-size: 11.5px; font-weight: 500; background: var(--fill); color: var(--fg); }
+.note-go:hover { filter: brightness(1.12); }
+.pp-note:has(.note-go) .pp-note-took { position: absolute; top: 9px; right: 52px; margin: 0; }
+html[data-os='mac']:not([data-place]) .pp-note:has(.note-go) .pp-note-took { right: 14px; }
+html[data-place='notch'] .pp-note:has(.note-go) .pp-note-took { position: static; align-self: center; margin: 0; }
+html[data-place='notch'] .note-go { align-self: center; margin: 0 44px 0 0; padding: 5px 12px; color: #fff; background: rgb(255 255 255 / 0.16); }
+.isl-btns .note-go { align-self: auto; margin: 0; display: inline-flex; align-items: center; gap: 5px; }
 
 /* The app's icon with the state on its corner: a filled badge ringed in the card's own colour. */
 .note-icon { flex: none; position: relative; display: block; }

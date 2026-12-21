@@ -267,6 +267,7 @@ func syncCmd() error {
 					if _, err := hooks.Install(p, exe); err == nil && !had {
 						health.AddEvent(state.Dir(), health.Event{At: time.Now().UnixMilli(), Kind: "hooks", Text: "Claude Code tracking hooks were removed from " + p + "; DeviceTally put them back"})
 					}
+					hooks.RefreshApprove(p, exe)
 				}
 			}
 			hooks.InstallCodex(codexConfig(), exe)

@@ -126,8 +126,24 @@ func TestApproveHookAndAsyncHooksKeepApart(t *testing.T) {
 		}
 		return nil
 	}
-	if h := approve(); h == nil || h["async"] != nil || h["timeout"] != 130.0 {
-		t.Fatalf("one blocking hook with a 130 s timeout: %v", h)
+	if h := approve(); h == nil || h["async"] != nil || h["timeout"] != float64(ApproveTimeout) {
+		t.Fatalf("one blocking hook with its timeout: %v", h)
+	}
+	// One installed by an older version (130 s): known as such, and brought up to date in place.
+	old := read(t, p)
+	for _, g := range old["hooks"].(map[string]any)["PermissionRequest"].([]any) {
+		if h := g.(map[string]any)["hooks"].([]any)[0].(map[string]any); h["command"] == ApproveCommand(exe) {
+			h["timeout"] = 130
+		}
+	}
+	b, _ := json.Marshal(old)
+	os.WriteFile(p, b, 0o600)
+	if ApproveTimeoutIn(p) != 130 {
+		t.Fatal("the older hook's timeout is read")
+	}
+	RefreshApprove(p, exe)
+	if h := approve(); h == nil || h["timeout"] != float64(ApproveTimeout) || ApproveTimeoutIn(p) != ApproveTimeout {
+		t.Fatalf("refreshed to the current timeout: %v", h)
 	}
 	Uninstall(p)
 	if approve() == nil || UserHasOurs(p) {

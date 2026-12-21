@@ -322,7 +322,7 @@ fn deliver(app: &AppHandle, e: &alerting::Event) {
     let name = if e.kind == "done" { &legacy.done_sound } else { &legacy.wait_sound };
     let sound = (r.sound && !name.is_empty()).then_some(name.as_str());
     if r.banner {
-        notify_user(app, &e.title, &e.body, sound);
+        notify_user(app, &e.title, &e.body, sound, &e.session);
     } else if let Some(s) = sound {
         play_sound(s);
     }
@@ -615,7 +615,7 @@ fn audit(what: &[&str]) {
 
 /// From an agent's change of state (activity::alerts) to an event to route.
 fn event_of(a: &activity::Alert) -> alerting::Event {
-    alerting::Event { kind: if a.waiting { "needs_you" } else { "done" }, project: a.project.clone(), tool: a.tool.clone(), prompt: a.prompt.clone(), secs: a.secs, title: a.title.clone(), body: a.body.clone() }
+    alerting::Event { kind: if a.waiting { "needs_you" } else { "done" }, project: a.project.clone(), tool: a.tool.clone(), prompt: a.prompt.clone(), secs: a.secs, title: a.title.clone(), body: a.body.clone(), session: a.id.clone() }
 }
 
 /// The phone channels set up in channels.json (Telegram, ntfy, Slack, Discord, webhook).
@@ -745,11 +745,13 @@ async fn watch_agents(app: &AppHandle, receipts: bool) {
 
 /// A system notification. macOS: DeviceTally's own sender (shows even while DeviceTally is in front);
 /// elsewhere the notification plugin.
-fn notify_user(app: &AppHandle, title: &str, body: &str, sound: Option<&str>) {
+/// `session`: the agent session it is about ("" = none), for the card's jump button.
+fn notify_user(app: &AppHandle, title: &str, body: &str, sound: Option<&str>, session: &str) {
     #[cfg(target_os = "macos")]
-    notify_mac(app, title, body, sound, |_| {});
+    notify_mac(app, title, body, sound, session, |_| {});
     #[cfg(not(target_os = "macos"))]
     {
+        let _ = session;
         use tauri_plugin_notification::NotificationExt;
         let mut n = app.notification().builder().title(title).body(body);
         if let Some(s) = sound {
@@ -770,7 +772,7 @@ fn disk_check(app: &AppHandle) {
     let level = storage::alert_level(1.0 - s.disk_free as f64 / s.disk_total as f64);
     let mut done = state.disk_alerted.lock().unwrap();
     if cfg.disk_alert && level > *done {
-        notify_user(app, &format!("Disk {level}% full"), &format!("{} free. Open DeviceTally → Storage to see what's using space.", stats::bytes(s.disk_free)), cfg.sound(true));
+        notify_user(app, &format!("Disk {level}% full"), &format!("{} free. Open DeviceTally → Storage to see what's using space.", stats::bytes(s.disk_free)), cfg.sound(true), "");
     }
     *done = level;
 }
@@ -795,7 +797,7 @@ async fn device_check(app: &AppHandle) {
     };
     let sound = state.config.lock().unwrap().menubar.alerts.sound(true).map(String::from);
     for (_, title, body) in new.into_iter().take(3) {
-        notify_user(app, &title, &body, sound.as_deref());
+        notify_user(app, &title, &body, sound.as_deref(), "");
     }
 }
 
@@ -919,7 +921,7 @@ async fn test_alert(app: AppHandle, state: State<'_, AppState>, waiting: bool) -
     if banner {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let tx = Mutex::new(Some(tx));
-        notify_mac(&app, &a.title, &a.body, cfg.sound(waiting), move |r| {
+        notify_mac(&app, &a.title, &a.body, cfg.sound(waiting), "", move |r| {
             if let Some(tx) = tx.lock().unwrap().take() {
                 let _ = tx.send(r);
             }
@@ -927,7 +929,7 @@ async fn test_alert(app: AppHandle, state: State<'_, AppState>, waiting: bool) -
         return Ok(rx.await.unwrap_or("card").into());
     }
     if banner {
-        notify_user(&app, &a.title, &a.body, cfg.sound(waiting));
+        notify_user(&app, &a.title, &a.body, cfg.sound(waiting), "");
     } else if let Some(s) = cfg.sound(waiting) {
         play_sound(s);
     }
@@ -987,15 +989,17 @@ async fn preview_sound(name: String) -> Result<(), String> {
 /// macOS: Apple's notification system when macOS allows it (a Developer ID–signed build); otherwise
 /// DeviceTally's own notification card. `result` gets "system" or "card".
 #[cfg(target_os = "macos")]
-fn notify_mac(app: &AppHandle, title: &str, body: &str, sound: Option<&str>, result: impl Fn(&'static str) + Send + Sync + 'static) {
+fn notify_mac(app: &AppHandle, title: &str, body: &str, sound: Option<&str>, session: &str, result: impl Fn(&'static str) + Send + Sync + 'static) {
     let (t, b, s) = (title.to_string(), body.to_string(), sound.map(String::from));
+    // A card about an agent says which session ("agent:<id>"): its button jumps to that window.
+    let kind = if session.is_empty() { String::new() } else { format!("agent:{session}") };
     let app2 = app.clone();
     notify::send(title, body, sound, move |r| {
         if r.is_ok() {
             return result("system");
         }
         // macOS refuses notifications from apps without a paid signature: show our own card.
-        show_card(&app2, &t, &b);
+        show_card_as(&app2, &t, &b, &kind, 6);
         if let Some(s) = &s {
             play_sound(s);
         }
@@ -1150,8 +1154,8 @@ objc2::define_class!(
                         let tap: objc2::rc::Retained<objc2::runtime::AnyObject> = objc2::msg_send![objc2::class!(NSHapticFeedbackManager), defaultPerformer];
                         let _: () = objc2::msg_send![&*tap, performFeedbackPattern: 1isize, performanceTime: 0usize];
                     }
-                    let (title, body) = glance(now_ms());
-                    show_card_as(&a, &title, &body, "glance", 5);
+                    let (title, body, session) = glance(now_ms());
+                    show_card_as(&a, &title, &body, &format!("glance:{session}"), 5);
                 });
             });
         }
@@ -1229,9 +1233,10 @@ fn add_glass(w: &tauri::WebviewWindow) {
     }
 }
 
-/// What the agents are doing, in a title and one line (the notch's hover).
+/// What the agents are doing, in a title and one line (the notch's hover), and the session that
+/// line is about ("" = none), for the jump button.
 #[cfg(target_os = "macos")]
-fn glance(now: i64) -> (String, String) {
+fn glance(now: i64) -> (String, String, String) {
     let all = activity::read(&agent_dir().join("activity"));
     let live = |state: &str, age: i64| all.iter().filter(|s| s.state == state && now - s.since < age).count();
     let (working, waiting, done) = (live("working", 3 * 3600_000), live("waiting", 86_400_000), live("done", 12 * 3600_000));
@@ -1244,10 +1249,11 @@ fn glance(now: i64) -> (String, String) {
     };
     let newest = all.iter().filter(|s| now - s.since < 86_400_000).max_by_key(|s| (s.state == "waiting", s.state == "working", s.since));
     let body = newest.map(|s| if s.prompt.is_empty() { s.project.clone() } else { format!("{} · {}", s.project, s.prompt) }).unwrap_or_else(|| "Click to open DeviceTally".into());
-    (title, body)
+    (title, body, newest.map(|s| s.id.clone()).unwrap_or_default())
 }
 
-/// A card of a kind ("" plain, "update" with Update now / Later), shown for `secs` seconds.
+/// A card of a kind ("" plain, "update" with Update now / Later, "agent:<session>" with a jump
+/// button, "glance:<session>" the notch's hover, "approve:<id>"), shown for `secs` seconds.
 fn show_card_as(app: &AppHandle, title: &str, body: &str, kind: &str, secs: u64) {
     // A permission prompt waiting for Allow or Deny keeps the card.
     if !kind.starts_with("approve:") && approve::waiting(app) {
@@ -1386,7 +1392,7 @@ fn show_card_as(app: &AppHandle, title: &str, body: &str, kind: &str, secs: u64)
         }
         let _ = (was_showing, island);
         let id = payload["id"].as_i64().unwrap_or(0);
-        let (app3, glance) = (app2.clone(), kind == "glance");
+        let (app3, glance) = (app2.clone(), kind.starts_with("glance"));
         tauri::async_runtime::spawn(async move {
             // Gone after `secs`, but never from under the pointer; the notch's hover goes as soon
             // as the pointer has left it. Stops when a newer card replaced it or it was closed.
@@ -1456,6 +1462,12 @@ fn debug_note(text: String) {
 /// A card from the page: "update" (Update now / Later, stays a minute) or a plain one.
 #[tauri::command]
 fn show_notice(app: AppHandle, title: String, body: String, kind: String) {
+    // "agent": a sample about the most recent session, so its Go button has somewhere to go.
+    let kind = if kind == "agent" {
+        activity::read(&agent_dir().join("activity")).iter().max_by_key(|s| s.since).map(|s| format!("agent:{}", s.id)).unwrap_or_default()
+    } else {
+        kind
+    };
     show_card_as(&app, &title, &body, &kind, if kind == "update" { 60 } else { 8 });
 }
 
@@ -3593,7 +3605,7 @@ pub fn run() {
             // Support check: DEVICETALLY_NOTIFY_SELFTEST=1 sends one test notification at start.
             if std::env::var("DEVICETALLY_NOTIFY_SELFTEST").is_ok() {
                 #[cfg(target_os = "macos")]
-                notify_mac(&handle, "DeviceTally test", "Notifications work (self-test)", Some("Glass"), |r| eprintln!("selftest notification: {r}"));
+                notify_mac(&handle, "DeviceTally test", "Notifications work (self-test)", Some("Glass"), "", |r| eprintln!("selftest notification: {r}"));
             }
             // Support check: DEVICETALLY_MENUBAR_SELFTEST=1 adds and removes menu-bar items 40 times
             // from other threads (as Settings does) and reports whether the app stayed responsive.

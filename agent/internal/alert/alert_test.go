@@ -140,15 +140,80 @@ func TestTelegramApprovalTakesOnlyTheButtonFromTheConfiguredChat(t *testing.T) {
 		}
 		return false
 	})
-	TelegramAPI = s.URL
+	TelegramAPI, AskDir = s.URL, t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	allow, ok := Ask(ctx, Channels{Telegram: Telegram{Token: "T", Chat: "42"}}, "? web-app · Bash\nrm -rf build")
 	if !ok || allow {
 		t.Fatal(allow, ok)
 	}
-	if len(rec.reqs["/botT/answerCallbackQuery"]) != 1 || !strings.Contains(rec.body["/botT/editMessageText"][0], "Denied") {
-		t.Fatal("button press answered and message updated")
+	// The old button is told its request is over; ours is answered.
+	if got := rec.body["/botT/answerCallbackQuery"]; len(got) != 2 || !strings.Contains(got[0], "over") || !strings.Contains(got[1], "Denied") || !strings.Contains(rec.body["/botT/editMessageText"][0], "Denied") {
+		t.Fatalf("button presses answered and message updated: %v", got)
+	}
+}
+
+// Two agents ask at once: Telegram gives a bot's presses to one reader, so one request reads for
+// both and each gets its own answer. A fresh press for a request not asked from this computer
+// (another computer, same bot) is left unread for it.
+func TestTelegramApprovalsAtOnceEachGetTheirOwnAnswer(t *testing.T) {
+	var mu sync.Mutex
+	var sent []string // each request's nonce, in the order sent
+	var offsets []string
+	_, s := newRecorder(t, func(w http.ResponseWriter, r *http.Request, body string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.URL.Path {
+		case "/botT/sendMessage":
+			nonce, _, _ := strings.Cut(strings.Split(body, `"callback_data":"`)[1], ":")
+			sent = append(sent, nonce)
+		case "/botT/getUpdates":
+			offsets = append(offsets, body)
+			if len(sent) < 2 {
+				io.WriteString(w, `{"ok":true,"result":[]}`)
+				return true
+			}
+			cb := func(id int, data string) string {
+				b, _ := json.Marshal(map[string]any{"update_id": id, "callback_query": map[string]any{"id": "cb", "data": data, "message": map[string]any{"date": time.Now().Unix(), "chat": map[string]any{"id": 42}}}})
+				return string(b)
+			}
+			// The first request allowed, then another computer's press, then the second denied.
+			io.WriteString(w, `{"ok":true,"result":[`+cb(5, sent[0]+":allow")+`,`+cb(6, "feedfeedfeedfeed:allow")+`,`+cb(7, sent[1]+":deny")+`]}`)
+			return true
+		}
+		return false
+	})
+	TelegramAPI, AskDir = s.URL, t.TempDir()
+	c := Channels{Telegram: Telegram{Token: "T", Chat: "42"}}
+	type res struct{ allow, ok bool }
+	out := make(chan res, 2)
+	ask := func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		allow, ok := Ask(ctx, c, "?")
+		out <- res{allow, ok}
+	}
+	go ask()
+	for { // the second is sent once the first is out, so the order is known
+		mu.Lock()
+		n := len(sent)
+		mu.Unlock()
+		if n == 1 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	first := <-func() chan res { go ask(); return out }()
+	second := <-out
+	if !first.ok || !second.ok || first.allow == second.allow {
+		t.Fatalf("each its own answer (one allowed, one denied): %v %v", first, second)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, o := range offsets {
+		if strings.Contains(o, `"offset":7`) || strings.Contains(o, `"offset":8`) {
+			t.Fatalf("the other computer's press was read past: %v", offsets)
+		}
 	}
 }
 
@@ -164,7 +229,7 @@ func TestTelegramApprovalTimesOutQuietly(t *testing.T) {
 		}
 		return false
 	})
-	TelegramAPI = s.URL
+	TelegramAPI, AskDir = s.URL, t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	if _, ok := Ask(ctx, Channels{Telegram: Telegram{Token: "T", Chat: "42"}}, "?"); ok {
@@ -172,6 +237,12 @@ func TestTelegramApprovalTimesOutQuietly(t *testing.T) {
 	}
 	if len(rec.body["/botT/editMessageText"]) != 1 {
 		t.Fatal("the buttons are replaced when it gives up")
+	}
+	// Back at the computer: the message says so.
+	ctx2, moved := context.WithCancelCause(context.Background())
+	time.AfterFunc(100*time.Millisecond, func() { moved(ErrMoved) })
+	if _, ok := Ask(ctx2, Channels{Telegram: Telegram{Token: "T", Chat: "42"}}, "?"); ok || !strings.Contains(rec.body["/botT/editMessageText"][1], "You're back") {
+		t.Fatalf("back at the computer: %v", rec.body["/botT/editMessageText"])
 	}
 }
 

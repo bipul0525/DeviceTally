@@ -4,10 +4,14 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +22,7 @@ func (c Channels) CanAsk() bool { return c.on("telegram") || c.on("ntfy") }
 
 // Ask sends text with Allow / Deny to the phone (Telegram if set up, else ntfy) and waits for the
 // answer until ctx ends. answered is false on timeout or any error: the terminal asks as usual.
+// Cancel ctx with ErrMoved when the person is back at the computer.
 func Ask(ctx context.Context, c Channels, text string) (allow, answered bool) {
 	var err error
 	if c.on("telegram") {
@@ -34,10 +39,47 @@ func nonce(bytes int) string {
 	return hex.EncodeToString(b)
 }
 
-// askTelegram sends the request with two inline buttons and long-polls getUpdates for a press of
-// one of them, in the configured chat only, carrying this request's nonce.
+// ErrMoved ends an Ask because the person is back at the computer: the request is asked there.
+var ErrMoved = errors.New("back at the computer")
+
+// AskDir is where the Telegram requests waiting on this computer meet ("" = the temp folder).
+// Telegram hands a bot's button presses to one reader at a time, so one of the waiting requests
+// reads for all of them and leaves each answer here for the request it belongs to.
+var AskDir string
+
+// askAge: a press older than this for a request nobody here waits for is dropped. A newer one is
+// left unread: it may answer a request from another computer that uses the same bot.
+const askAge = 45 * time.Minute
+
+var askPoll, askLockStale = 10, 20 * time.Second // one read of Telegram (s); a reader that died
+
+func askDir(t Telegram) string {
+	dir := AskDir
+	if dir == "" {
+		dir = filepath.Join(os.TempDir(), "devicetally-ask")
+	}
+	sum := sha256.Sum256([]byte(t.Token))
+	return filepath.Join(dir, hex.EncodeToString(sum[:6]))
+}
+
+func pause(ctx context.Context, d time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
+}
+
+// askTelegram sends the request with two inline buttons and waits for a press of one of them, in
+// the configured chat only, carrying this request's nonce.
 func askTelegram(ctx context.Context, t Telegram, text string) (bool, bool, error) {
-	id := nonce(8)
+	id, dir := nonce(8), askDir(t)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return false, false, err
+	}
+	waiting, answer, lock := filepath.Join(dir, id+".wait"), filepath.Join(dir, id), filepath.Join(dir, "lock")
+	os.WriteFile(waiting, nil, 0o600)
+	defer os.Remove(answer)
+	defer os.Remove(waiting)
 	var sent struct {
 		MessageID int64 `json:"message_id"`
 	}
@@ -53,51 +95,99 @@ func askTelegram(ctx context.Context, t Telegram, text string) (bool, bool, erro
 		defer cancel()
 		telegram(c, t.Token, "editMessageText", map[string]any{"chat_id": t.Chat, "message_id": sent.MessageID, "text": text + "\n\n" + outcome}, nil)
 	}
-	var offset int64
 	for {
-		wait := 25
-		if dl, ok := ctx.Deadline(); ok {
-			wait = min(wait, max(1, int(time.Until(dl).Seconds())))
-		}
-		var updates []struct {
-			UpdateID int64 `json:"update_id"`
-			Callback *struct {
-				ID      string `json:"id"`
-				Data    string `json:"data"`
-				Message struct {
-					Chat struct {
-						ID int64 `json:"id"`
-					} `json:"chat"`
-				} `json:"message"`
-			} `json:"callback_query"`
-		}
-		err := telegram(ctx, t.Token, "getUpdates", map[string]any{"offset": offset, "timeout": wait, "allowed_updates": []string{"callback_query"}}, &updates)
-		if ctx.Err() != nil {
-			finish("⌛ No answer: asked in the terminal")
-			return false, false, ctx.Err()
-		}
-		if err != nil {
-			return false, false, err
-		}
-		for _, u := range updates {
-			offset = u.UpdateID + 1
-			cb := u.Callback
-			if cb == nil || strconv.FormatInt(cb.Message.Chat.ID, 10) != strings.TrimSpace(t.Chat) {
-				continue
-			}
-			answer, ok := strings.CutPrefix(cb.Data, id+":")
-			if !ok {
-				continue
-			}
-			allow := answer == "allow"
-			outcome := map[bool]string{true: "✓ Allowed", false: "✗ Denied"}[allow]
-			c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			telegram(c, t.Token, "answerCallbackQuery", map[string]any{"callback_query_id": cb.ID, "text": outcome}, nil)
-			cancel()
-			finish(outcome)
+		if b, err := os.ReadFile(answer); err == nil {
+			allow := string(b) == "allow"
+			finish(askOutcome(allow))
 			return allow, true, nil
 		}
+		if ctx.Err() != nil {
+			switch context.Cause(ctx) {
+			case ErrMoved:
+				finish("↩ You're back: asked at the computer")
+			case context.Canceled:
+				finish("Answered at the computer")
+			default:
+				finish("⌛ No answer: asked at the computer")
+			}
+			return false, false, ctx.Err()
+		}
+		// One request reads Telegram at a time; the others look for their answer meanwhile.
+		if os.Mkdir(lock, 0o700) != nil {
+			if fi, err := os.Stat(lock); err == nil && time.Since(fi.ModTime()) > askLockStale {
+				os.Remove(lock)
+			}
+			pause(ctx, 300*time.Millisecond)
+			continue
+		}
+		held, err := pollTelegram(ctx, t, dir)
+		os.Remove(lock)
+		if held || (err != nil && ctx.Err() == nil) {
+			pause(ctx, 2*time.Second) // an answer left for another computer, or Telegram not reachable: again soon
+		}
 	}
+}
+
+func askOutcome(allow bool) string {
+	return map[bool]string{true: "✓ Allowed", false: "✗ Denied"}[allow]
+}
+
+// pollTelegram reads the bot's button presses once and files each answer under its request.
+// held: a press was left unread for another computer.
+func pollTelegram(ctx context.Context, t Telegram, dir string) (held bool, err error) {
+	var offset int64
+	if b, err := os.ReadFile(filepath.Join(dir, "offset")); err == nil {
+		offset, _ = strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+	}
+	wait := askPoll
+	if dl, ok := ctx.Deadline(); ok {
+		wait = min(wait, max(1, int(time.Until(dl).Seconds())))
+	}
+	var updates []struct {
+		UpdateID int64 `json:"update_id"`
+		Callback *struct {
+			ID      string `json:"id"`
+			Data    string `json:"data"`
+			Message struct {
+				Date int64 `json:"date"`
+				Chat struct {
+					ID int64 `json:"id"`
+				} `json:"chat"`
+			} `json:"message"`
+		} `json:"callback_query"`
+	}
+	if err := telegram(ctx, t.Token, "getUpdates", map[string]any{"offset": offset, "timeout": wait, "allowed_updates": []string{"callback_query"}}, &updates); err != nil {
+		return false, err
+	}
+	reply := func(id, text string) {
+		c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		telegram(c, t.Token, "answerCallbackQuery", map[string]any{"callback_query_id": id, "text": text}, nil)
+	}
+	for _, u := range updates {
+		if cb := u.Callback; cb != nil && strconv.FormatInt(cb.Message.Chat.ID, 10) == strings.TrimSpace(t.Chat) {
+			id, answer, _ := strings.Cut(cb.Data, ":")
+			known := func(name string) bool { _, err := os.Stat(filepath.Join(dir, name)); return err == nil }
+			switch {
+			case answer != "allow" && answer != "deny", strings.ContainsAny(id, `/\.`), id == "":
+			case known(id + ".wait"):
+				if !known(id) {
+					os.WriteFile(filepath.Join(dir, id+".tmp"), []byte(answer), 0o600)
+					os.Rename(filepath.Join(dir, id+".tmp"), filepath.Join(dir, id))
+					reply(cb.ID, askOutcome(answer == "allow"))
+				}
+			case time.Since(time.Unix(cb.Message.Date, 0)) < askAge:
+				held = true // not asked from here: maybe from another computer with the same bot
+			default:
+				reply(cb.ID, "This request is over")
+			}
+		}
+		if !held {
+			offset = u.UpdateID + 1
+		}
+	}
+	os.WriteFile(filepath.Join(dir, "offset"), []byte(strconv.FormatInt(offset, 10)), 0o600)
+	return held, nil
 }
 
 // askNtfy publishes the request with two http actions that post "allow" or "deny" to a fresh

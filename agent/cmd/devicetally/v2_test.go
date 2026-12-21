@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -121,11 +122,15 @@ func TestApproveHookAsksThePhoneOnlyWhenAway(t *testing.T) {
 	os.WriteFile(exe, nil, 0o700)
 	hooks.Install(settings, exe)
 	var data string
+	var silent atomic.Bool // the phone doesn't answer
 	tg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/sendMessage"):
 			data = strings.Split(strings.Split(string(b), `"callback_data":"`)[1], `"`)[0] // Allow
+		case strings.HasSuffix(r.URL.Path, "/getUpdates") && silent.Load():
+			io.WriteString(w, `{"ok":true,"result":[]}`)
+			return
 		case strings.HasSuffix(r.URL.Path, "/getUpdates"):
 			io.WriteString(w, `{"ok":true,"result":[{"update_id":1,"callback_query":{"id":"c","data":"`+data+`","message":{"chat":{"id":42}}}}]}`)
 			return
@@ -197,6 +202,35 @@ func TestApproveHookAsksThePhoneOnlyWhenAway(t *testing.T) {
 	approveHook(strings.NewReader(in), &out)
 	if out.Len() != 0 || time.Since(start) > time.Second {
 		t.Fatal("app not running: no answer, at once")
+	}
+	// The request follows you. Away, so the phone is asked (it doesn't answer); then you're back:
+	// the phone's wait ends and the card asks.
+	ln2, _ := net.Listen("tcp", "127.0.0.1:0")
+	defer ln2.Close()
+	os.WriteFile(filepath.Join(dir, "app.json"), []byte(fmt.Sprintf(`{"port":%d,"token":"tok"}`, ln2.Addr().(*net.TCPAddr).Port)), 0o600)
+	go func() {
+		if conn, err := ln2.Accept(); err == nil {
+			bufio.NewReader(conn).ReadString('\n')
+			fmt.Fprintln(conn, `{"answer":"allow"}`)
+			conn.Close()
+		}
+	}()
+	silent.Store(true)
+	awayPoll = 20 * time.Millisecond
+	os.WriteFile(filepath.Join(dir, "away"), nil, 0o600)
+	time.AfterFunc(150*time.Millisecond, func() { os.Remove(filepath.Join(dir, "away")) })
+	out.Reset()
+	start = time.Now()
+	approveHook(strings.NewReader(in), &out)
+	if !strings.Contains(out.String(), `"behavior":"allow"`) || time.Since(start) < 150*time.Millisecond {
+		t.Fatalf("away then back: the card answers after the phone was asked: %q", out.String())
+	}
+	// A hook installed by an older version (130 s in the settings) is refreshed by a sync's upkeep.
+	b, _ = os.ReadFile(settings)
+	os.WriteFile(settings, []byte(strings.Replace(string(b), fmt.Sprint(hooks.ApproveTimeout), "130", 1)), 0o600)
+	hooks.RefreshApprove(settings, exe)
+	if hooks.ApproveTimeoutIn(settings) != hooks.ApproveTimeout {
+		t.Fatal("older approve hook brought up to date")
 	}
 	// The phone switch off: the hook stays for the card; both off: it goes.
 	capture(t, func() error { return approveCmd([]string{"off"}) })

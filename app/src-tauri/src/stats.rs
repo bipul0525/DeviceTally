@@ -176,7 +176,11 @@ struct Battery {
 fn battery() -> Battery {
     let Ok(m) = starship_battery::Manager::new() else { return Battery::default() };
     let Some(Ok(b)) = m.batteries().ok().and_then(|mut it| it.next()) else { return Battery::default() };
-    let charging = matches!(b.state(), starship_battery::State::Charging | starship_battery::State::Full);
+    // "Charging" here means on the charger, as the bolt in macOS's own battery item: also while
+    // charging is held (a charge limit, optimised charging, a weak charger), which reads as Paused
+    // or, on macOS, Unknown (unplugged always reads as Discharging there).
+    use starship_battery::State;
+    let charging = matches!(b.state(), State::Charging | State::Full | State::Paused) || (cfg!(target_os = "macos") && b.state() == State::Unknown);
     let time = if charging { b.time_to_full() } else { b.time_to_empty() };
     Battery {
         pct: Some(b.state_of_charge().value * 100.0),
