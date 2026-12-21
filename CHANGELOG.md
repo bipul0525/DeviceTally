@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased (2.4.0)
+
+See the proof, go to the agent, and a permission prompt that follows you
+
+- **Go to the agent:** every notification about an agent (done, needs you, stuck, two agents in one file, and the notch's hover) has a **Go** button that brings that session's own window to the front: the editor window with that project, or the terminal app it runs in. macOS. If DeviceTally doesn't know yet where the session runs, it opens Agents.
+- **A "done" that isn't backed is not green:** when the tests failed, or ran before later edits, the notice shows an amber mark and says "Tests failed" or "Tests stale".
+- **A permission prompt follows you.** With Approve here and Approve from the phone both on, a prompt that came while you were at your desk moves to your phone when you leave (5 minutes without touching the computer). Back at the computer, the phone's request ends, its message says so, and you are asked there.
+- **The phone has 30 minutes to answer, not 2.** The agent was already waiting for you; only the phone gave up early. (The hook's time limit in Claude Code's settings is brought up to date by itself within a day; until then the old 2 minutes apply.)
+- **The card stays as long as the prompt waits,** not 2 minutes.
+- **Fixed: two agents asking on Telegram at the same time** could lose each other's answer (Telegram gives a bot's button presses to one reader at a time). One request now reads for all on that computer and each gets its own answer. A press for another computer's request (same bot) is left for it. An old button says "This request is over".
+- **Fixed: answered in the terminal, the phone still showed Allow and Deny.** The message now says it was answered at the computer.
+- **Fixed: the battery in the menu bar showed no charging mark while plugged in** when macOS was holding the charge (a charge limit, optimised charging, or a weak charger). The bolt now means "on the charger", as in macOS's own battery item.
+- **First run:** "Just this computer" is the recommended choice (no account, no server); several computers can be added any time.
+- **Homebrew:** `brew tap bipul0525/devicetally https://github.com/bipul0525/devicetally`, then `brew install --cask bipul0525/devicetally/devicetally`.
+- README and site: what DeviceTally is for, in one sentence: "Your agent says done. See the proof." Managing other people's computers moved to `docs/admin.md`.
+
 ## 2.3.0
 
 The crash fix, answers from the notch, and notifications that look at home on a Mac

@@ -1,31 +1,34 @@
 <p align="center">
-  <img src="docs/assets/banner.png" alt="DeviceTally: one menu-bar app for all your computers — AI coding usage, agent status, system stats and storage" width="100%">
+  <img src="docs/assets/banner.png" alt="DeviceTally: your agent says done, see the proof. The Agents screen with what each coding agent is doing, which one looks stuck and which needs you." width="100%">
 </p>
 
-<h1 align="center">DeviceTally: Claude Code usage tracker, agent status and limits on every computer</h1>
+<h1 align="center">DeviceTally: your agent says done. See the proof.</h1>
 
 <p align="center">
-  <a href="https://github.com/bipul0525/devicetally/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/bipul0525/devicetally?label=download&color=4072c5"></a>
+  <a href="https://github.com/bipul0525/devicetally/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/bipul0525/devicetally?label=release&color=4072c5"></a>
   <a href="https://github.com/bipul0525/devicetally/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/bipul0525/devicetally?color=4072c5"></a>
   <img alt="macOS, Windows, Linux, x64 and ARM64" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-x64%20%2B%20ARM64-29a077">
-  <img alt="Menu bar, tray and terminal (CLI)" src="https://img.shields.io/badge/menu%20bar%20%C2%B7%20tray%20%C2%B7%20CLI-app-8e8e93">
-  <img alt="Self-hosted on Cloudflare or Docker" src="https://img.shields.io/badge/self--hosted-Cloudflare%20free%20plan%20%C2%B7%20Docker-f38020">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-lightgrey"></a>
 </p>
 
-<p align="center"><b>Track Claude Code tokens, cost and plan limits on every Mac, Windows and Linux computer you use, and know when your AI coding agent is done, stuck or needs you.</b><br>
-A free, open-source menu-bar and tray app with a terminal (CLI) view. Claude Code, OpenAI Codex, OpenCode and Kimi. Self-hosted on your own Cloudflare account or server.</p>
+<p align="center"><b>A free, open-source menu-bar app that shows what your coding agent actually did:</b> whether the tests ran after the last edit and passed, what is still uncommitted, which agent is stuck, and daily signals of whether the model is getting worse.<br>
+One command, no account, nothing leaves your computer. Claude Code first; it also counts usage for Codex, OpenCode and Kimi.</p>
+
+<p align="center"><img src="docs/assets/proof-of-done.png" alt="Two DeviceTally notices under the notch. Left: Claude Code finished, tests passed, green check. Right: Claude Code finished, tests ran before 3 more edits, amber mark. Each has a Go button that brings that agent's window to the front." width="100%"><br>
+<sub>Two "done" notices: one backed by a test run after the last edit, one that isn't. (Drawn by the app's own code, with sample text.)</sub></p>
 
 <p align="center">
   <a href="#install">Install</a> ·
-  <a href="#set-up">Set up</a> ·
-  <a href="#know-when-claude-code-is-done-and-whether-it-really-is">Agent status</a> ·
-  <a href="#claude-code-plan-limits-5-hour-and-weekly-with-a-forecast">Plan limits</a> ·
+  <a href="#did-the-tests-really-run-proof-of-done-for-claude-code">Proof of done</a> ·
   <a href="#is-claude-code-getting-worse-quality-signals-from-your-own-sessions">Quality</a> ·
-  <a href="#features">Features</a> ·
+  <a href="#answer-without-switching-windows">Answer from anywhere</a> ·
+  <a href="#usage-and-plan-limits">Usage and limits</a> ·
+  <a href="#more-than-one-computer">More computers</a> ·
   <a href="#how-it-compares">Compare</a> ·
   <a href="#faq">FAQ</a>
 </p>
+
+**What it tells you, and what it doesn't.** DeviceTally reports what happened: a test command ran after the last edit and passed or failed, files are uncommitted, an agent keeps failing the same command. It does not judge whether the code is right. The Quality screen shows signals from your own sessions, not proof.
 
 ## Install
 
@@ -39,6 +42,17 @@ curl -fsSL https://raw.githubusercontent.com/bipul0525/devicetally/main/scripts/
 # Windows (PowerShell; x64 or ARM64)
 irm https://raw.githubusercontent.com/bipul0525/devicetally/main/scripts/install-app.ps1 | iex
 ```
+
+**Homebrew** (macOS):
+
+```sh
+brew tap bipul0525/devicetally https://github.com/bipul0525/devicetally
+brew install --cask bipul0525/devicetally/devicetally
+```
+
+Then open DeviceTally and choose **Just this computer**: no account and no server.
+
+> **Why macOS may warn:** DeviceTally is free and is not signed with Apple's paid developer certificate ($99 a year). The one-line command and Homebrew install it without the warning. A `.dmg` downloaded in a browser needs one extra command (below). The code is open, every release is built in public by [GitHub Actions](https://github.com/bipul0525/devicetally/actions), and in-app updates are verified against DeviceTally's own signing key.
 
 **Or download** it from the [latest release](https://github.com/bipul0525/devicetally/releases/latest):
 
@@ -106,64 +120,31 @@ Install the DeviceTally app from https://github.com/bipul0525/devicetally on thi
    Downloads folder and run it (`/S` for a silent install), then open DeviceTally from the Start menu.
 4. Check the app is running and tell me its version (shown in the app's title bar).
 5. Then tell me the next step in the app, without doing it for me:
-   - first computer: "Set up DeviceTally" (needs my Cloudflare account and a token I create),
-   - another computer: "Join with a code" (from Devices → Add device on my first computer).
+   - one computer: "Just this computer" (no account, no server),
+   - several computers: "Set up DeviceTally" on the first (needs my Cloudflare account and a token
+     I create), "Join with a code" on the others (from Devices → Add device on the first).
 Don't create Cloudflare tokens, passwords or accounts for me, and don't change any other settings.
 ```
 
-## Set up
+## Did the tests really run? Proof of done for Claude Code
 
-Open DeviceTally and choose:
+An agent says "All done" and you find out later that it wasn't. DeviceTally reads the session's own transcript on your computer when a task ends and tells you what backs the claim:
 
-- **Just this computer**: no server and no account. Your AI usage (Claude Code, Codex, OpenCode, Kimi), agent status, system monitor and storage, counted on this computer; nothing leaves it. You can connect to a server later (Settings), and the history kept so far uploads.
-- **Set up DeviceTally**, on your first computer. The app walks you through it:
-  1. Create a free [Cloudflare account](https://dash.cloudflare.com/sign-up) if you don't have one.
-  2. Click **Open Cloudflare's token page**. The right permissions are already filled in: click **Continue to summary**, **Create Token**, **Copy**, and paste the token into the app. It's used once and never stored. (If the page doesn't open, use **Copy link** and paste it into the browser where you're signed in to Cloudflare.)
-  3. The app creates your private server and shows its progress.
-  4. Choose your admin email and password. This computer is connected, and its history uploads.
-- **Join with a code**, on each other computer. On your first computer, go to **Devices → Add device** and copy the message it shows (server address plus a 6-letter code, valid 15 minutes). Enter both on the new computer. The same screen also shows a one-line terminal command, for computers without the app.
-- **Sign in as admin**, to manage DeviceTally from another computer too.
+| The notice says | It means |
+|---|---|
+| **tests passed** (green check) | A test command ran after the last edit, and passed. |
+| **tests failed** (amber mark) | The last test run after the edits failed, and the agent still stopped. |
+| **tests ran before 3 more edits** (amber mark) | Tests passed, then the agent changed files again and did not run them again. |
+| *nothing about tests* | No test command ran in this task. |
 
-**Updates:** a new version shows a card with **Update now** / **Later**, or installs itself when DeviceTally isn't in use if **Update automatically** is on (Settings). Admins can make updates automatic for joined computers, and update one from **Devices → Update now**.
+You see it on the notification, on the agent's card (with how many files are **not committed**), and in the recap. No model call, nothing uploaded.
 
-Then open the **Menu bar** tab to design your menu-bar item. Using DeviceTally's battery or clock? Hide macOS's own in **System Settings → Control Center**.
-
-Running your own server without Cloudflare? See [Can I run the server without Cloudflare?](#faq) and the [self-hosting guide](docs/self-hosting.md).
-
----
-
-## What DeviceTally does
-
-**DeviceTally** is a **Claude Code usage tracker** and **AI coding agent monitor** for all your computers. It reads the transcripts Claude Code already writes, so your history shows up on day one, and it lives in your **menu bar** (macOS) or **system tray** (Windows, Linux), with the same data in your terminal. Think of [ccusage](https://github.com/ryoppippi/ccusage) for every computer you own, plus notifications when an agent finishes and a system monitor like [Stats](https://github.com/exelban/stats).
-
-- **Claude Code usage and cost:** tokens and API-equivalent cost by model, project and computer for Claude Code, OpenAI Codex, OpenCode and Kimi. Costs match ccusage.
-- **Agent status:** the menu-bar icon turns while Claude Code works, shows **!** when it needs you and a check when it is done, with a notification and a sound. It works in the terminal and VS Code, and for Codex.
-- **Proof of done:** every "done" says whether the tests passed after the last edit, and what isn't committed yet.
-- **While you were away:** one card listing what each agent finished or needs, whether its tests passed, and its last sentence.
-- **Stuck agents:** you get an alert when an agent keeps failing the same command, reads a file in a loop or goes silent, and when two agents edit the same file. One click jumps to its terminal or editor.
-- **Plan limits:** the 5-hour and weekly Claude limits with pace and a forecast, such as *"at this pace it runs out Thursday about 16:00"*.
-- **Quality:** is Claude Code getting worse? Six signals a day from your own sessions, with Claude Code version changes marked.
-- **Fewer permission prompts:** see which prompts keep interrupting you, and always allow the safe ones in one click. Risky commands are never offered.
-- **Approve without switching windows:** a permission prompt shows as a card with Allow and Deny over whatever you're in, or on your phone while you're away. Opt-in.
-- **Alerts on your phone:** Telegram, ntfy, Slack, Discord or any webhook, per project, with quiet hours.
-- **System monitor and storage:** CPU, temperature, memory, network, disk and battery in the menu bar, and a safe cleanup for AI models and developer caches.
-- **Private and free:** it runs on your own free Cloudflare Worker or any Docker host, and nothing is uploaded until it is filtered and redacted on your computer. "Agent alerts only" mode uses about 0% CPU and 18 MB of memory.
-
----
-
-## Every menu-bar item opens its own panel
-
-<p align="center"><img src="docs/assets/panels.png" alt="DeviceTally menu-bar panels: Agents with what each one is doing, everything at once with plan limits, Network with connection checks, CPU with top processes, Battery with health" width="100%"></p>
-
-Your coding agents, network, CPU, memory, disk, battery and clock each get **their own menu-bar item**, and each opens **its own panel**, like [Stats](https://github.com/exelban/stats). Prefer one item? Turn on **Combine into one item**: one panel shows today's usage, plan limits and every stat together.
-
-## Know when Claude Code is done, and whether it really is
-
-Start a task in Claude Code and switch to something else. **Agent status** in the menu bar (the tray icon on Windows and Linux) turns while the agent works. It shows **!** when the agent needs you for a permission or a question, and a **check** when it's done. A notification names the prompt and says how the task ended, for example *"Done: Fix the flaky login test · took 7 min · tests passed"*. When nothing is running, the icon is Tally the sheep.
-
-<p align="center"><img src="docs/assets/agent-states.png" alt="The four agent states in the DeviceTally menu-bar icon: Tally the sheep when idle, a turning ring while Claude Code works, an exclamation mark when it needs you, a check when it is done" width="760"></p>
-
-The working animation is played by macOS itself, so it costs DeviceTally no CPU. You can pick a comet ring, a breathing pulse or wave dots, and a check, a badge or a ring for "done".
+- **While you were away:** when you come back to your computer, one card lists every agent that finished or needs you, what it changed, whether its tests passed, and its last sentence.
+- **Stuck agents:** a card and an alert when an agent keeps failing the same command, reads the same file in a loop or goes silent.
+- **Two agents, one file:** a warning when two sessions are editing the same file.
+- **Agents:** a card for each running agent shows the tool it is using right now and on what, the files it changed, how full its context window is, and the subagents and skills it used. Below, today is drawn as one lane per project: working, waiting for you, done.
+- **Context:** what your agents load before you type, per project: CLAUDE.md and rules by size, skills, subagents, commands, MCP servers and hooks, with an estimate of the tokens this adds to every session.
+- **Your week:** the hours your agents worked against the time they waited for you, per day and per project.
 
 <table><tr>
 <td><img src="docs/assets/agents-dark.png" alt="Agents screen: a card per running Claude Code agent with its current tool, tool mix, files changed, context-window use and test results; today as lanes per project"></td>
@@ -173,18 +154,8 @@ The working animation is played by macOS itself, so it costs DeviceTally no CPU.
 <td><img src="docs/assets/alerts-dark.png" alt="Alerts: Claude Code notifications to Telegram, ntfy, Slack, Discord and webhooks, per project, with quiet hours"></td>
 </tr></table>
 
-- **Proof of done:** each finished task says whether its tests ran after the last edit and passed, ran before later edits, or failed, and how many files are not committed. You see this on the card, in the alert and in the recap.
-- **While you were away:** when you come back to your computer, one card lists every agent that finished or needs you, what it changed, and its last sentence.
-- **Stuck and shared files:** a card warns when an agent keeps failing the same command, reads the same file in a loop or goes silent, and when two agents edit the same file. Click it to jump to that agent's terminal or editor.
-- **Agents:** a card for each running agent shows the tool it is using right now and on what, its mix of tools, the files it changed, how full its context window is, and the subagents and skills it used. Below the cards, today is drawn as one lane per project, showing working, waiting for you and done.
-- **Context:** what your agents load before you type, per project: CLAUDE.md and rules by size, skills, subagents, commands, MCP servers and hooks, with an estimate of the tokens this adds to every session.
-- **Your week:** the hours your agents worked against the time they waited for you, per day and per project.
 
-## Claude Code plan limits: 5-hour and weekly, with a forecast
-
-DeviceTally takes the **5-hour and weekly limits** straight from Claude Code's statusline. Each limit is drawn as a bar with a marker for an even pace, and says when you'll run out at the pace so far, or that you're on pace to last until it resets. An alert can warn you before you hit the limit. It works with Claude Pro and Max plans. In the terminal, run `devicetally statusline on`; your own statusline keeps showing.
-
-<p align="center"><img src="docs/assets/overview-dark.png" alt="Claude Code usage: tokens per day as a trend, a day strip, when you code as an hour grid, models, and 5-hour and weekly plan limits with pace" width="100%"></p>
+In a terminal: `devicetally agents --detail`. Full status is for Claude Code; Codex gets "done".
 
 ## Is Claude Code getting worse? Quality signals from your own sessions
 
@@ -192,129 +163,91 @@ DeviceTally takes the **5-hour and weekly limits** straight from Claude Code's s
 
 <p align="center"><img src="docs/assets/quality-dark.png" alt="Quality screen: six small trend charts of Claude Code signals from your own sessions, with version changes marked and the week's biggest change as the headline" width="100%"></p>
 
-## Fewer Claude Code permission prompts
+## Answer without switching windows
 
-**Interruptions** lists which permission prompts keep coming back, by rule and by project. One click always allows the safe ones by adding the rule to your Claude Code settings, and you can undo it. Rules that would let an agent run any code (`python3 *`, `node *`, `curl *`, `rm *`…) are marked as risky and are never offered as one click. In a terminal: `devicetally permissions`.
+<p align="center"><img src="docs/assets/agent-states.png" alt="The four agent states in the DeviceTally menu-bar icon: Tally the sheep when idle, a turning ring while Claude Code works, an exclamation mark when it needs you, a check when it is done" width="760"></p>
 
-## Features
 
-<table>
-<tr>
-<td width="50%" valign="top">
+The menu-bar icon (the tray icon on Windows and Linux) turns while an agent works, shows **!** when it needs you and a **check** when it's done. When nothing runs, the icon is Tally the sheep.
 
-### Usage across every computer
-Claude Code token usage and API-equivalent cost by **tool, model, project and computer**, with a day-by-day trend split by device. Claude Code in detail (input, output, cache, thinking; cost matches [ccusage](https://github.com/ryoppippi/ccusage)), plus Codex, OpenCode and Kimi. Each computer sees its own full breakdown; the admin sees all of them.
+- **Notifications from the notch** (Mac with a notch): done, needs you and permission prompts grow out of the notch and go back into it. Rest the pointer on the notch to see what your agents are doing. Elsewhere they show as a card at the top of the screen. They show over full-screen apps.
+- **Go to the agent:** every notice about an agent has a **Go** button that brings that session's own window to the front: the editor window with that project (VS Code, Cursor, Windsurf, Zed, JetBrains), or the terminal app it runs in. With several projects open, you land in the right one. macOS for now; a terminal comes forward as an app, not yet the exact tab.
+- **Approve here** (opt-in): a permission prompt shows as a card with **Allow** and **Deny** over whatever you're in. You can still answer in the terminal.
+- **Approve from the phone** (opt-in): while you're away (5 minutes without touching the computer), the prompt goes to Telegram or ntfy with Allow and Deny, and the agent waits for you, up to 30 minutes. The request follows you: leave your desk and it moves from the card to your phone; come back and it is asked at the computer again. Two agents asking at once each get their own answer.
+- **Alerts on your phone:** done, needs you, stuck and plan-limit alerts to Telegram, ntfy, Slack, Discord or any webhook, per project, with quiet hours, only while you're away.
+- **Fewer permission prompts:** **Interruptions** lists which permission prompts keep coming back, by rule and by project. One click always allows the safe ones by adding the rule to your Claude Code settings, and you can undo it. Rules that would let an agent run any code (`python3 *`, `node *`, `curl *`, `rm *`…) are marked as risky and are never offered as one click. In a terminal: `devicetally permissions`.
 
-</td>
-<td width="50%" valign="top">
+## Usage and plan limits
 
-### A menu bar you design
-Every item's label (text, SF Symbols icon or none), layout, size (50–200%), colour and spacing. 12 fonts, a live preview, **battery with the percentage inside** (with a charger animation), a digital or analog clock.
+- **Tokens** by tool, model and project for Claude Code (input, output, cache, thinking), with the API-equivalent cost per model once connected to a server (it matches [ccusage](https://github.com/ryoppippi/ccusage)), plus token totals for Codex, OpenCode and Kimi (via [tokscale](https://github.com/junhoyeo/tokscale)). It reads the transcripts Claude Code already wrote, so your history is there on day one. In a terminal: `devicetally usage`.
+- **Plan limits with a forecast:** DeviceTally takes the **5-hour and weekly limits** straight from Claude Code's statusline. Each limit is drawn as a bar with a marker for an even pace, and says when you'll run out at the pace so far, or that you're on pace to last until it resets. An alert can warn you before you hit the limit. It works with Claude Pro and Max plans. In the terminal, run `devicetally statusline on`; your own statusline keeps showing.
 
-</td>
-</tr>
-<tr>
-<td><img src="docs/assets/devices-dark.png" alt="Devices: the status of every computer, lock, tracking warnings, disk forecast and allowed projects"></td>
+<p align="center"><img src="docs/assets/overview-dark.png" alt="Claude Code usage: tokens per day as a trend, a day strip, when you code as an hour grid, models, and 5-hour and weekly plan limits with pace" width="100%"></p>
+
+## More than one computer
+
+Everything above works on one computer with no server. If you use several, DeviceTally can put them in one view: usage per computer, which ones are online, and one place to manage them. Your data goes to **your own** server (a free Cloudflare account, or Docker anywhere), filtered and redacted on each computer first.
+
+Open DeviceTally (Settings, if you started with "Just this computer") and choose:
+
+- **Set up DeviceTally**, on your first computer. The app walks you through it:
+  1. Create a free [Cloudflare account](https://dash.cloudflare.com/sign-up) if you don't have one.
+  2. Click **Open Cloudflare's token page**. The right permissions are already filled in: click **Continue to summary**, **Create Token**, **Copy**, and paste the token into the app. It's used once and never stored. (If the page doesn't open, use **Copy link** and paste it into the browser where you're signed in to Cloudflare.)
+  3. The app creates your private server and shows its progress.
+  4. Choose your admin email and password. This computer is connected, and its history uploads.
+- **Join with a code**, on each other computer. On your first computer, go to **Devices → Add device** and copy the message it shows (server address plus a 6-letter code, valid 15 minutes). Enter both on the new computer. The same screen also shows a one-line terminal command, for computers without the app.
+- **Sign in as admin**, to manage DeviceTally from another computer too.
+
+<p align="center"><img src="docs/assets/devices-dark.png" alt="Devices: the status of every computer, tracking warnings, disk forecast and allowed projects" width="100%"></p>
+
+Running your own server without Cloudflare? See [Can I run the server without Cloudflare?](#faq) and the [self-hosting guide](docs/self-hosting.md). Managing other people's computers (allowed projects, the audit log, prompt collection, locking)? See the [admin guide](docs/admin.md).
+
+**Updates:** a new version shows a card with **Update now** / **Later**, or installs itself when DeviceTally isn't in use if **Update automatically** is on (Settings).
+
+## Extras
+
+Off the main path, and each can be turned off in Settings. "Agent alerts only" mode uses about 0% CPU and 18 MB of memory.
+
+<p align="center"><img src="docs/assets/panels.png" alt="DeviceTally menu-bar panels: Agents with what each one is doing, everything at once with plan limits, Network with connection checks, CPU with top processes, Battery with health" width="100%"></p>
+
+- **System monitor:** CPU, temperature, memory, network, disk and battery, each as its own menu-bar item with its own panel, like [Stats](https://github.com/exelban/stats), or combined into one item.
+- **A menu bar you design:** every item's label, layout, size, colour and spacing, 12 fonts, a battery with the percentage inside, a digital or analog clock.
+- **Network:** upload and download as a mirrored chart, connection checks with latency and jitter, public IP, and the apps using the network right now.
+- **Storage:** how much can be freed safely, with one **Free** button that shows the list before moving anything to the Bin; what Ollama models, Hugging Face, Xcode, npm, Cargo and other caches use. In a terminal: `devicetally storage`.
+
+<table><tr>
+<td><img src="docs/assets/storage-dark.png" alt="Storage: disk ring, how much can be freed safely, AI models and developer caches with sizes and actions"></td>
 <td><img src="docs/assets/menubar-settings-dark.png" alt="Menu bar settings: separate or combined items, text size, typeface"></td>
-</tr>
-<tr>
-<td valign="top">
-
-### Network, like Stats
-Upload and download as a mirrored chart, **connection checks** with latency and jitter, totals you can reset, interface, MAC, local and **public IP** (with country and provider), DNS, and the **apps using the network** right now.
-
-</td>
-<td valign="top">
-
-### Storage
-One answer first: a disk ring and **how much can be freed safely**, with one **Free** button that shows the list before moving anything to the Bin. Then charts: free space over 30 days, **what grew this week**, and the biggest places. Below, everything AI tools (Ollama models, Hugging Face, Claude Code, Cursor…), developer caches (Xcode, npm, Cargo, Go…) and big folders use, with a Safe / Caution / Risky label, **Show in Finder** and **Move to Bin**. macOS, Linux and Windows; no permission pop-ups. The same in the terminal: `devicetally storage`.
-
-</td>
-</tr>
-<tr>
-<td align="center"><img src="docs/assets/panel-net-dark.png" alt="Network panel in the menu bar: upload and download speeds, mirrored history, connection checks, latency, totals, public IP" width="320"></td>
-<td><img src="docs/assets/storage-dark.png" alt="Storage: disk ring, how much can be freed safely, Ollama models, Hugging Face and developer caches with sizes and actions"></td>
-</tr>
-<tr>
-<td valign="top">
-
-### Device health
-Every computer shows **Online / Idle / Offline**, whether it's 🔒 locked, tracking problems (hooks missing, paused, transcripts deleted, the server blocked in its hosts file or DNS), its disk with a *"full in about N weeks"* estimate, and the projects it's meant for. An **Events** list says when and why a computer couldn't reach the server, and the admin gets a notification when tracking is blocked or removed.
-
-</td>
-<td valign="top">
-
-### Prompts, if you want them
-The admin can collect prompt text (off by default) and browse it by day, with the date, device, project and agent, and filter by text, time range, project or device.
-
-</td>
-</tr>
-<tr>
-<td colspan="2"><img src="docs/assets/prompts-dark.png" alt="Prompts by day with device, project, agent and filters"></td>
-</tr>
-</table>
-
-**Also:** in-app updates (signed and verified), a disconnect request flow (joined computers can't remove themselves), allowed projects per computer, **Lock this computer** (macOS), export and delete, several servers, and Windows and Linux apps.
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/menubar-dark.png">
-    <img src="docs/assets/menubar-light.png" alt="A DeviceTally menu-bar item: agent status ring, tokens, network, CPU, battery with 76 inside, clock" height="22">
-  </picture>
-  &nbsp;&nbsp;&nbsp;
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/menubar-stats-dark.png">
-    <img src="docs/assets/menubar-stats-light.png" alt="A stats-style menu-bar item with labels on top" height="22">
-  </picture>
-  <br><sub>Real menu-bar renders: the default style, and a stats-style layout with labels on top.</sub>
-</p>
+</tr></table>
 
 ## How it compares
 
-| | DeviceTally | ccusage | Claude Code Usage Monitor | tokscale | Stats |
-|---|---|---|---|---|---|
-| Claude Code tokens and cost | ✅ in detail | ✅ | ✅ | ✅ | — |
-| Codex, OpenCode, Kimi | ✅ | partly | — | ✅ | — |
-| **Several computers in one view** | ✅ | — | — | — | — |
-| Menu bar / tray app | ✅ | — (CLI) | — (terminal) | — (CLI) | ✅ |
-| Terminal (CLI) | ✅ | ✅ | ✅ | ✅ | — |
-| macOS, Windows and Linux | ✅ | ✅ | ✅ | ✅ | macOS only |
-| Plan limits (5-hour and weekly) with a forecast | ✅ | ✅ (blocks) | ✅ | — | — |
-| Agent status: working / needs you / done | ✅ | — | — | — | — |
-| Proof of done (tests after the last edit) | ✅ | — | — | — | — |
-| Stuck-agent and same-file alerts | ✅ | — | — | — | — |
-| Quality signals over time | ✅ | — | — | — | — |
-| Allow safe permission prompts in one click | ✅ | — | — | — | — |
-| Alerts to Telegram, ntfy, Slack, Discord, webhooks | ✅ | — | — | — | — |
-| CPU, memory, network, disk, battery in the menu bar | ✅ | — | — | — | ✅ |
-| Your data stays yours | ✅ (your Cloudflare or server) | ✅ (local) | ✅ (local) | ✅ (local) | ✅ (local) |
+| | DeviceTally | ccusage | Claude Code Usage Monitor | Claude Code's own agent view |
+|---|---|---|---|---|
+| **Proof of done** (tests after the last edit, uncommitted files) | ✅ | — | — | — |
+| **Quality signals over time**, with version changes marked | ✅ | — | — | — |
+| Stuck-agent and same-file alerts | ✅ | — | — | — |
+| Agent status: working / needs you / done | ✅ | — | — | ✅ |
+| Approve a permission prompt without the terminal | ✅ card, Telegram, ntfy | — | — | not checked |
+| Alerts to Telegram, ntfy, Slack, Discord, webhooks | ✅ | — | — | phone push, Telegram |
+| Allow safe permission prompts in one click | ✅ | — | — | — |
+| Claude Code tokens and cost | ✅ | ✅ | ✅ | ✅ `/usage` |
+| Plan limits (5-hour and weekly) with a forecast | ✅ | ✅ (blocks) | ✅ | limits in `/usage` |
+| History across several computers | ✅ (your own server) | — | — | — |
+| Codex, OpenCode, Kimi usage | ✅ | partly | — | — |
+| Menu bar / tray app, and a terminal view | ✅ both | terminal | terminal | in Claude Code |
+| macOS, Windows and Linux | ✅ | ✅ | ✅ | ✅ |
+| Your data stays yours | ✅ (local, or your server) | ✅ (local) | ✅ (local) | Anthropic account |
 
-DeviceTally uses [tokscale](https://github.com/junhoyeo/tokscale) for the other tools and matches ccusage's cost per model. If you use one computer and want a quick terminal report, ccusage is great, and [Claude Code Usage Monitor](https://github.com/Maciek-roboblog/Claude-Code-Usage-Monitor) is a good live view of one machine's limits. DeviceTally is for **several computers**, an app that **tells you when the agent is done and whether to trust it**, and a terminal view of the same data.
+Read from each project's own pages in December 2026, not tested side by side; tell us if a cell is wrong. If you want a quick terminal report of one machine's spend, [ccusage](https://github.com/ryoppippi/ccusage) is great, and [Claude Code Usage Monitor](https://github.com/Maciek-roboblog/Claude-Code-Usage-Monitor) is a good live view of your limits. If you want to see which agent is waiting on you, Claude Code now shows that itself. DeviceTally is for the part after the agent stops: **what "done" really did**, and **your own record of whether the model changed**.
 
 ## How it works
 
 <p align="center"><img src="docs/assets/how-it-works.svg" alt="Each computer's tracker sends usage to your own Cloudflare Worker and D1 database; the menu-bar app shows it" width="860"></p>
 
-- **A small tracker on each computer.** Claude Code hooks only write a line locally (about 1 ms), and uploads happen in the background, so Claude Code never slows down. Offline? Nothing is lost; it's sent later.
-- **Your own server.** A Cloudflare Worker with a D1 database in **your** free Cloudflare account. The app creates it for you in about 3 minutes, with no terminal needed. Or run the same server with Docker on a VPS, a home server, Railway or Fly.io ([guide](docs/self-hosting.md)). Nobody else holds your data.
+- **A small tracker on each computer.** Claude Code hooks only write a line locally (about 1 ms), so Claude Code never slows down. Proof of done, stuck agents and Quality are read from Claude Code's own transcripts, on your computer. With "Just this computer" that is all: nothing is sent anywhere.
+- **Your own server, if you want several computers in one view.** A Cloudflare Worker with a D1 database in **your** free Cloudflare account. The app creates it for you in about 3 minutes, with no terminal needed. Or run the same server with Docker on a VPS, a home server, Railway or Fly.io ([guide](docs/self-hosting.md)). Nobody else holds your data.
 - **Filtered on your computer first.** Only accounts you approve are tracked, secrets are redacted, and prompt text is only collected if you turn it on.
-
-## Admin tasks
-
-| To… | Go to |
-|---|---|
-| Add a computer | **Devices → Add device** (copy the invite message) |
-| Track or ignore a Claude account | **Devices → Claude accounts** → **Track** / **Ignore** |
-| Say which projects a computer is for | **Devices** → *Projects: Change…* (work elsewhere is flagged) |
-| Approve a computer's request to disconnect | **Devices** → **Approve** / **Decline** |
-| Make tracking impossible to turn off | On that computer, signed in as admin: **Settings → Lock this computer** (macOS, asks for the Mac's admin password; works fully on a standard, non-admin account) |
-| Turn on Codex, OpenCode or Kimi | **Settings → Other AI tools** |
-| Collect prompt text or not, retention | **Settings → Tracking** |
-| Read prompts | **Settings → Data → View prompts** |
-| Export or delete data | **Settings → Data** |
-| Update your server | The **Update server** banner (asks for a Cloudflare token, used once) |
-| Manage another server | **Settings → Add server…** |
-| Stop using DeviceTally | **Settings → Stop using DeviceTally** (deletes your server and data in Cloudflare) |
 
 ## Updates
 
@@ -326,7 +259,22 @@ DeviceTally uses [tokscale](https://github.com/junhoyeo/tokscale) for the other 
 
 <details><summary><b>Is it free?</b></summary>
 
-Yes. DeviceTally is MIT-licensed, and it runs on Cloudflare's free plan (or your own server). One person with 3 to 5 busy computers uses a few thousand requests a day (the limit is 100,000) and about 12,000 database writes (the limit is 100,000).
+Yes. DeviceTally is MIT-licensed. On one computer it needs no account and no server. For several computers it runs on Cloudflare's free plan (or your own server). One person with 3 to 5 busy computers uses a few thousand requests a day (the limit is 100,000) and about 12,000 database writes (the limit is 100,000).
+</details>
+
+<details><summary><b>How do I know Claude Code really ran the tests before saying "done"?</b></summary>
+
+DeviceTally reads the session's transcript on your computer when a task ends. The "done" notice and the agent's card say **tests passed** (a test command ran after the last edit and passed), **tests failed**, or **tests ran before N more edits** (they passed, then the agent changed files again). It also shows how many files are not committed. It reports what happened; it does not judge the code.
+</details>
+
+<details><summary><b>Why does macOS say "DeviceTally is damaged"?</b></summary>
+
+It isn't damaged. DeviceTally is not signed with Apple's paid developer certificate, and macOS shows that message for any such app downloaded in a browser. Install with the one-line command or Homebrew (see [Install](#install)) and the message doesn't appear, or run `xattr -dr com.apple.quarantine /Applications/DeviceTally.app` once.
+</details>
+
+<details><summary><b>How long does an agent wait for my answer on the phone?</b></summary>
+
+With **Approve from the phone** on, a permission prompt that comes while you're away (5 minutes without touching the computer) goes to Telegram or ntfy, and Claude Code waits up to 30 minutes for Allow or Deny. After that, or as soon as you're back at the computer, it asks there as usual, and the phone message says so. With **Approve here** on as well, a prompt that came while you were still at your desk moves to the phone when you leave. Nothing is ever allowed by itself.
 </details>
 
 <details><summary><b>How do I see my Claude Code usage and cost?</b></summary>
@@ -336,7 +284,7 @@ Install DeviceTally (app or terminal only, see [Install](#install)). It reads Cl
 
 <details><summary><b>Is it a ccusage alternative?</b></summary>
 
-It counts the same way (cost per model matches ccusage) and adds what a single-machine CLI can't: **every computer in one view**, a **menu-bar or tray app**, **agent status alerts** when Claude Code is done or needs you, and a system monitor. For one machine and a quick report, ccusage is great; DeviceTally's `devicetally usage` gives a similar terminal report.
+It counts the same way (cost per model matches ccusage) and adds what a usage report can't: **whether a finished task's tests really ran**, **quality signals over time**, alerts when an agent is stuck or needs you, and every computer in one view. For one machine and a quick report, ccusage is great; DeviceTally's `devicetally usage` gives a similar terminal report.
 </details>
 
 <details><summary><b>Does it work on Windows, Linux, or in the terminal only?</b></summary>
@@ -366,7 +314,7 @@ Open **Interruptions** (or run `devicetally permissions`) to see which prompts c
 
 <details><summary><b>Can I monitor several Claude Code agents at once?</b></summary>
 
-Yes. Every running agent gets a card with its current tool, files changed, context use and test results. A warning appears when one looks stuck or when two agents edit the same file. When you come back, **While you were away** sums up what happened.
+Yes. Every running agent gets a card with its current tool, files changed, context use and test results. A warning appears when one looks stuck or when two agents edit the same file. Each notice has a **Go** button that brings that agent's own window to the front (macOS). When you come back, **While you were away** sums up what happened.
 </details>
 
 <details><summary><b>Who can see my data?</b></summary>
