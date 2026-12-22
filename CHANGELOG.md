@@ -17,6 +17,7 @@
 - The release page leads with the one-command installs and says what is new in the changelog's words. README: how to remove DeviceTally completely, what to do when the menu-bar icon is hidden, and its measured footprint (the "about 0% CPU" claim was for the lightest mode only and is gone).
 - **Permissions, asked for with their reasons.** First run ends with one screen listing everything DeviceTally uses on the computer and why: the Claude Code hooks it added, the folder your projects are in (only if it is Desktop, Documents or Downloads, which macOS guards), Mission Control's switch that lets Go reach a full-screen app, opening at login, and Full Disk Access (optional, Storage only). Each has its button; nothing is asked of macOS before you press it, and any can be skipped. The same list is in **Settings → Permissions**, with the state of each and the way to System Settings when something was refused.
 - "Open at login" is now a visible choice at first run (on unless you turn it off), not switched on silently.
+- For developers: CI now compiles the app's Rust code (with its tests) on Windows and Linux on every push. Until now only a release build did, and a macOS-only function used in shared code would have stopped this release's Windows and Linux installers.
 - For support: `DEVICETALLY_JUMP_SELFTEST=1` (with `DEVICETALLY_NOTCH_DEBUG=1`) runs the Go action by itself 8 s after start and prints what happened.
 
 ## 2.4.0

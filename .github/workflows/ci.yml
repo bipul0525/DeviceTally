@@ -72,6 +72,43 @@ jobs:
       - if: hashFiles('worker/package.json') != ''
         run: npx wrangler deploy --dry-run --outdir dist
 
+  # The app's Rust code, compiled (with its tests) on the systems it is released for. Until 2.4.1
+  # only a release build compiled it on Windows and Linux, so a macOS-only function used in shared
+  # code went unnoticed until it would have stopped that release's installers. (macOS is where it
+  # is written and tested; its runners are also the slow ones to start.)
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agent/go.mod
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+      - run: npm ci
+      # What the app's build expects to find: the page, the packed server and the tracker.
+      - run: npm run build
+      - run: npm --prefix ../worker ci && npm run server
+      - run: npm run agent
+      - name: Compile the app and its tests
+        working-directory: app/src-tauri
+        run: cargo test --no-run
+
   installers:
     runs-on: ${{ matrix.os }}
     strategy:

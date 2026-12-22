@@ -1452,7 +1452,8 @@ fn show_card_as(app: &AppHandle, title: &str, body: &str, kind: &str, secs: u64)
         #[cfg(not(target_os = "macos"))]
         let (width, height) = if notch { (440.0, 64.0 + top + above) } else { (356.0, 76.0) };
         let place = match span {
-            Some((x0, x1, inset)) => format!("island&n={}&nw={}&h={}", inset as u32, (x1 - x0).round() as u32, island_height(&kind) as u32),
+            // (`below`, not `island_height`: this line is compiled on Windows and Linux too.)
+            Some((x0, x1, inset)) => format!("island&n={}&nw={}&h={}", inset as u32, (x1 - x0).round() as u32, below as u32),
             None if notch => format!("notch&n={}", (top + above) as u32),
             None => String::new(),
         };
@@ -1636,7 +1637,8 @@ pub(crate) fn close_card(app: &AppHandle) {
     let _ = w.emit("dt:card-out", ());
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        // The page's closing (panels.css, the island) takes 360 ms: content out, then the shape.
+        tokio::time::sleep(Duration::from_millis(360)).await;
         // Unless a new notice opened it again meanwhile.
         if app.state::<AppState>().card_id.load(std::sync::atomic::Ordering::Relaxed) == 0 {
             if let Some(w) = app.get_webview_window("card") {
