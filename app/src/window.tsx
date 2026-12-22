@@ -12,6 +12,7 @@ import { AppGroup, Checklist } from './updates'
 import { StorageTab, gbText } from './storage'
 import { AgentsTab, WeekTab, type Live } from './agents'
 import { AlertsTab } from './alerts'
+import { AccessGroup } from './access'
 import { AboutMe, AuditLog, Requests, TrustSettings } from './trust'
 import { Card, Chip as StatusChip, Heat, Logo, Meter, ramp, Ring as LimitRing, Share, short, Stat, StateMark, Strip } from './ui'
 import { DayGrid, DayStrip, PaceBar, RankRows, Trend } from './charts'
@@ -1856,6 +1857,7 @@ function SettingsTab({ st, refresh, signIn }: { st: Status; refresh: () => void;
           {st.local && <LocalGroup refresh={refresh} />}
           <ModulesGroup />
           <AppGroup />
+          <AccessGroup />
         </div>
       </div>
     )
@@ -1869,6 +1871,7 @@ function SettingsTab({ st, refresh, signIn }: { st: Status; refresh: () => void;
         {st.this_device_connected && <LockGroup />}
         <AppGroup />
         <ModulesGroup />
+        <AccessGroup />
         <AdminSettings openPrompts={() => setPrompts(true)} />
       </div>
     </div>
@@ -1936,7 +1939,7 @@ function LocalGroup({ refresh }: { refresh: () => void }) {
       <Card span={6} label="Just this computer" take="Nothing leaves this computer" right={!open ? <button class="btn" onClick={() => setOpen(true)}>Connect to a server</button> : undefined}>
         <span class="quiet">Usage is counted here, without a server. Cost estimates and other computers need one; connecting later uploads the history kept here.</span>
       </Card>
-      {open && <div class="embedded-signin s12"><Onboarding done={() => { setOpen(false); refresh() }} /></div>}
+      {open && <div class="embedded-signin s12"><Onboarding again done={() => { setOpen(false); refresh() }} /></div>}
     </>
   )
 }

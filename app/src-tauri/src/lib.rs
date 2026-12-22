@@ -2,6 +2,7 @@
 //! Shows token counts from your own DeviceTally server; never prompts. The owner session token is kept in
 //! a file only the user can read (see session_path), and "Add this device" runs the bundled Go agent.
 
+mod access;
 mod activity;
 mod approve;
 mod alerting;
@@ -418,7 +419,7 @@ fn check_followed(app: &AppHandle, bundle: &str) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_millis(1500)).await;
         let shown = app_on_screen(&bundle);
-        let follows = std::process::Command::new("defaults").args(["read", "com.apple.dock", "workspaces-auto-swoosh"]).output().map_or(true, |o| String::from_utf8_lossy(&o.stdout).trim() != "0");
+        let follows = access::follows_spaces();
         if std::env::var("DEVICETALLY_NOTCH_DEBUG").is_ok() {
             eprintln!("jump debug: {bundle} has a window on this screen: {shown:?}; macOS follows apps to their Space: {follows}");
         }
@@ -3625,7 +3626,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
-        .invoke_handler(tauri::generate_handler![status, sign_in, sign_out, summary, add_this_device, connect_with_code, setup_local, api, save_export, create_admin, create_server, update_server, delete_server, bundled_server_version, disconnect_this_computer, servers, switch_server, get_menubar, set_menubar, set_dock, get_dock, set_menubar_live, menubar_preview, menubar_dark, local_build, system_stats, stats_history, current_panel, top_processes, net_details, reset_net_totals, net_processes, public_ip, open_tab, activity, agent_history, test_alert, open_notification_settings, card_action, show_notice, debug_note, card_update, get_auto_update, set_auto_update, update_available, get_modules, set_modules, get_alerts, set_alerts, get_channels, set_channels, test_channel, set_phone_approve, set_approve_here, get_notice_place, set_notice_place, approve::card_answer, set_limits_feed, limits_feed, plan_limits, recent_projects, agent_timeline, my_audit, request_action, agent_detail, agent_context, self_usage, tracking_status, away_recap, dismiss_recap, focus_agent, permission_stats, permission_rule, quality_drift, preview_sound, list_sounds, storage_scan, storage_history, open_full_disk_access, reveal_path, trash_path, lock_status, lock_computer, unlock_computer, open_dashboard, open_settings, quit])
+        .invoke_handler(tauri::generate_handler![status, sign_in, sign_out, summary, add_this_device, connect_with_code, setup_local, api, save_export, create_admin, create_server, update_server, delete_server, bundled_server_version, disconnect_this_computer, servers, switch_server, get_menubar, set_menubar, set_dock, get_dock, set_menubar_live, menubar_preview, menubar_dark, local_build, system_stats, stats_history, current_panel, top_processes, net_details, reset_net_totals, net_processes, public_ip, open_tab, activity, agent_history, test_alert, open_notification_settings, card_action, show_notice, debug_note, card_update, get_auto_update, set_auto_update, update_available, get_modules, set_modules, get_alerts, set_alerts, get_channels, set_channels, test_channel, set_phone_approve, set_approve_here, get_notice_place, set_notice_place, approve::card_answer, set_limits_feed, limits_feed, plan_limits, recent_projects, agent_timeline, my_audit, request_action, agent_detail, agent_context, self_usage, tracking_status, away_recap, dismiss_recap, focus_agent, access::access_status, access::access_follow_spaces, access::access_open, permission_stats, permission_rule, quality_drift, preview_sound, list_sounds, storage_scan, storage_history, open_full_disk_access, reveal_path, trash_path, lock_status, lock_computer, unlock_computer, open_dashboard, open_settings, quit])
         .setup(|app| {
             let handle = app.handle().clone();
             let cfg = load_config(&handle);
@@ -3784,6 +3785,7 @@ pub fn run() {
                     eprintln!("jump selftest: the notch would say {title:?} / {body:?}, session {session:?}");
                     eprintln!("jump selftest: {:?}", focus_agent(handle.clone(), session).await);
                     tokio::time::sleep(Duration::from_secs(2)).await;
+                    eprintln!("access selftest: {}", serde_json::to_string(&access::access_status(vec![]).await).unwrap_or_default());
                     for b in ["com.google.antigravity-ide", "com.google.Chrome", "com.apple.finder", "not.running.app"] {
                         eprintln!("jump selftest: {b} has a window on this screen: {:?}", app_on_screen(b));
                     }

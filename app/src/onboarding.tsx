@@ -2,6 +2,7 @@
 // The same three paths exist in the terminal; whichever is used, the app ends up in the same state.
 import { Logo, StateMark } from './ui'
 import { Checklist, DockToggle, Steps } from './updates'
+import { AccessStep } from './access'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { openUrl } from '@tauri-apps/plugin-opener'
@@ -189,16 +190,19 @@ export function SignIn({ back, done }: { back: () => void; done: () => void }) {
   )
 }
 
-export function Onboarding({ done: finished }: { done: () => void }) {
-  // Set up or joined: open at login from now on (Settings can turn it off).
+export function Onboarding({ done: finished, again }: { done: () => void; again?: boolean }) {
+  // Set up or joined: then what DeviceTally uses on this computer and why (open at login is one
+  // of its rows, on unless turned off there; Settings → Permissions has the same rows later).
+  // `again`: connecting to a server from Settings, where that step was seen at first run.
+  const [access, setAccess] = useState(false)
   const done = () => {
     try { localStorage.setItem('dt-autostart-default', '1') } catch { /* fine */ }
-    import('@tauri-apps/plugin-autostart').then((m) => m.enable()).catch(() => {})
-    finished()
+    if (again) { import('@tauri-apps/plugin-autostart').then((m) => m.enable()).catch(() => {}); finished() } else setAccess(true)
   }
   const [path, setPath] = useState<'choose' | 'setup' | 'join' | 'signin'>('choose')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
+  if (access) return <AccessStep done={finished} />
   if (path === 'setup') return <Setup back={() => setPath('choose')} done={done} />
   if (path === 'join') return <Join back={() => setPath('choose')} done={done} />
   if (path === 'signin') return <SignIn back={() => setPath('choose')} done={done} />

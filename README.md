@@ -272,6 +272,21 @@ DeviceTally reads the session's transcript on your computer when a task ends. Th
 It isn't damaged. DeviceTally is not signed with Apple's paid developer certificate, and macOS shows that message for any such app downloaded in a browser. Install with the one-line command or Homebrew (see [Install](#install)) and the message doesn't appear, or run `xattr -dr com.apple.quarantine /Applications/DeviceTally.app` once.
 </details>
 
+<details><summary><b>What does DeviceTally ask for on a Mac?</b></summary>
+
+First run ends with one screen that lists everything and why; each can be skipped and changed later in **Settings → Permissions**.
+
+| What | Why | When |
+|---|---|---|
+| Claude Code hooks (in Claude Code's own settings) | To know when an agent starts, needs you or finishes. Each only writes a line on your computer. | Added at set-up; `devicetally uninstall` removes them |
+| The folder your projects are in | Only if it is Desktop, Documents or Downloads, which macOS guards: to see what is uncommitted, what agents load, and to bring the right window forward with Go | When you press Allow; macOS asks again after an update, because DeviceTally has no paid Apple signature |
+| Mission Control: "When switching to an application, switch to a Space with open windows…" | So Go can take you to a full-screen editor. On by default in macOS | Only if it is off |
+| Open at login | So alerts work after a restart | Your choice at first run |
+| Full Disk Access | Optional, only for Storage, to measure folders macOS guards | Only if you open it from Storage or Permissions |
+
+It does not ask for Accessibility, Screen Recording or control of other apps.
+</details>
+
 <details><summary><b>How long does an agent wait for my answer on the phone?</b></summary>
 
 With **Approve from the phone** on, a permission prompt that comes while you're away (5 minutes without touching the computer) goes to Telegram or ntfy, and Claude Code waits up to 30 minutes for Allow or Deny. After that, or as soon as you're back at the computer, it asks there as usual, and the phone message says so. With **Approve here** on as well, a prompt that came while you were still at your desk moves to the phone when you leave. Nothing is ever allowed by itself.

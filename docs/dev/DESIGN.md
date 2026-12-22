@@ -199,3 +199,9 @@ One kit for every panel, 340 px wide: a 44 px header (glyph, title, live value),
 
 ### Logo
 **Tally the sheep:** a white sheep face (dark face, amber ear tag `#E9A531`) on a blue plate (`#4A7CD2` to `#2C4F98`), 1024 canvas, 824 body, radius 185. The menu-bar idle mark is the whole sheep in profile, template-tinted. The tally gate is retired.
+
+## Permissions (2.4.1)
+
+- One list of everything the app uses that the system guards, each row with its name, why in plain words, and its state or one button: `app/src/access.tsx` (`AccessStep`, the last step of first run; `AccessGroup`, Settings → Permissions). Rows: Claude Code hooks (state only), each guarded folder that holds a project (Desktop, Documents, Downloads: Allow / macOS is asking / Allowed / Not allowed + Open Privacy settings), Mission Control's "switch to a Space with open windows" (On, or Turn on + Open the setting), Open at login (a switch), Full Disk Access (optional, a button). Windows and Linux show the hooks and login rows only.
+- Nothing is asked of macOS without a press. macOS can't be asked for the answer without showing its question, so a folder is looked into on its own thread only after Allow was pressed in this build (`app-access.json`: the build and the folders asked), and "asking" is that thread still waiting (`app/src-tauri/src/access.rs`).
+- Unsigned builds are a new app to macOS at every version, so folder answers are forgotten on update. Go never waits for that question (the app comes forward, a card says macOS is asking).
