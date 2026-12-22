@@ -85,10 +85,14 @@ jobs:
       - name: Render installers
         run: node --experimental-strip-types -e "import('./worker/src/install.ts').then(async (m) => { const fs = await import('node:fs'); fs.writeFileSync('i.sh', await m.installScript('https://x.dev/i/K7XR4M', 'curl', 'me/devicetally').text()); fs.writeFileSync('i.ps1', await m.installScript('https://x.dev/i/K7XR4M.ps1', 'curl', 'me/devicetally').text()) })"
       - if: runner.os == 'Linux'
-        run: shellcheck -s sh i.sh
+        run: shellcheck -s sh i.sh scripts/install-app.sh scripts/install-cli.sh
       - if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $errors = $null
           [System.Management.Automation.Language.Parser]::ParseFile("$PWD/i.ps1", [ref]$null, [ref]$errors) | Out-Null
           if ($errors) { $errors; exit 1 }
+          foreach ($f in 'scripts/install-app.ps1', 'scripts/install-cli.ps1') {
+            [System.Management.Automation.Language.Parser]::ParseFile("$PWD/$f", [ref]$null, [ref]$errors) | Out-Null
+            if ($errors) { $f; $errors; exit 1 }
+          }

@@ -1450,9 +1450,24 @@ fn show_card_as(app: &AppHandle, title: &str, body: &str, kind: &str, secs: u64)
         };
         let island = span.is_some();
         let was_showing = app2.get_webview_window("card").is_some_and(|w| w.is_visible().unwrap_or(false));
+        // The window is kept between notices (see `put_away`). It is made for one place (the
+        // island, the capsule or the side card): another screen arrangement since then, and it is
+        // closed and this notice comes a moment later in a new one.
+        let made_for = |w: &tauri::WebviewWindow| w.url().ok().and_then(|u| u.query().map(|q| q.split('&').find_map(|kv| kv.strip_prefix("p=")).unwrap_or("").to_string())).unwrap_or_default();
+        if let Some(old) = app2.get_webview_window("card").filter(|w| made_for(w) != place.split('&').next().unwrap_or("")) {
+            close_floating(&old);
+            let (a, t, b, k) = (app2.clone(), title.clone(), body.clone(), kind.clone());
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                if a.get_webview_window("card").is_none() {
+                    show_card_as(&a, &t, &b, &k, secs);
+                }
+            });
+            return;
+        }
         let w = match app2.get_webview_window("card") {
             Some(w) => {
-                // Still up from the notice before: this one may be taller or shorter (the agents' rows).
+                // Kept from the notice before: this one may be taller or shorter (the agents' rows).
                 let _ = w.set_size(tauri::LogicalSize::new(width, height));
                 w
             }
@@ -1608,7 +1623,7 @@ pub(crate) fn close_card(app: &AppHandle) {
     let gone = &app.state::<AppState>().card_id;
     gone.store(0, std::sync::atomic::Ordering::Relaxed);
     if !w.url().is_ok_and(|u| u.query().is_some_and(|q| q.contains("p=island"))) {
-        return close_floating(&w);
+        return put_away(&w);
     }
     let _ = w.emit("dt:card-out", ());
     let app = app.clone();
@@ -1617,9 +1632,20 @@ pub(crate) fn close_card(app: &AppHandle) {
         // Unless a new notice opened it again meanwhile.
         if app.state::<AppState>().card_id.load(std::sync::atomic::Ordering::Relaxed) == 0 {
             if let Some(w) = app.get_webview_window("card") {
-                close_floating(&w);
+                put_away(&w);
             }
         }
+    });
+}
+
+/// Takes the card off the screen and keeps its window for the next notice. A window made and
+/// destroyed per notice was never given back by macOS: each notice and each rest of the pointer
+/// on the notch left one more hidden window behind (about 1.3 MB each, found on 2.4.0 with 12 of
+/// them after a morning). One window, shown again, also opens at once.
+fn put_away(w: &tauri::WebviewWindow) {
+    let w2 = w.clone();
+    let _ = w.run_on_main_thread(move || {
+        let _ = w2.hide();
     });
 }
 

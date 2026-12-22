@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DeviceTally: your agent says done. See the proof.</title>
 <meta name="description" content="Free, open-source menu-bar app that shows what your coding agent actually did: whether the tests ran after the last edit and passed, what is uncommitted, which agent is stuck, and daily signals of whether Claude Code is getting worse. One command, no account, nothing leaves your computer. macOS, Windows, Linux.">
-<meta name="keywords" content="did Claude Code run the tests, Claude Code says done but not done, proof of done, Claude Code usage monitor, Claude Code 5-hour limit, Claude Code weekly limit, Claude Code notification when done, is Claude Code getting worse, Claude Code permission prompts, Claude Code stuck, monitor multiple Claude Code agents, Claude Code usage tracker, Claude Code plan limits, Claude Code Telegram notifications, Claude Code ntfy, approve Claude Code from phone, Claude Code cost, Claude Code token usage, ccusage alternative, Codex usage, OpenCode, AI agent status, Claude Code notifications, menu bar app, tray app, CLI, macOS system monitor, Windows, Linux, disk space cleaner, developer cache cleanup, self-hosted, Cloudflare Workers">
+<meta name="keywords" content="did Claude Code run the tests, Claude Code says done but not done, proof of done, Claude Code notification when done, Claude Code stuck, monitor multiple Claude Code agents, is Claude Code getting worse, Claude Code notch, Mac menu bar app for Claude Code, approve Claude Code from phone, Claude Code Telegram notifications, Claude Code permission prompts, Claude Code 5-hour limit, Claude Code weekly limit, Claude Code usage, Codex, OpenCode, open source, macOS, Windows, Linux">
 <link rel="canonical" href="https://bipul0525.github.io/DeviceTally/">
 <meta property="og:type" content="website">
 <meta property="og:title" content="DeviceTally: your agent says done. See the proof.">
@@ -36,7 +36,7 @@
   "downloadUrl": "https://github.com/bipul0525/devicetally/releases/latest",
   "codeRepository": "https://github.com/bipul0525/devicetally",
   "image": "https://bipul0525.github.io/DeviceTally/assets/social-preview.png",
-  "screenshot": "https://bipul0525.github.io/DeviceTally/assets/overview-dark.png"
+  "screenshot": "https://bipul0525.github.io/DeviceTally/assets/proof-of-done.png"
 }
 </script>
 <script type="application/ld+json">
@@ -89,7 +89,7 @@
    "name": "Is DeviceTally a ccusage alternative?",
    "acceptedAnswer": {
     "@type": "Answer",
-    "text": "It counts cost the same way as ccusage and adds every computer in one view, a menu-bar and tray app, agent status alerts and a system monitor."
+    "text": "It counts cost the same way as ccusage and adds what a usage report cannot: whether a finished task's tests really ran, quality signals over time, and alerts when an agent is stuck or needs you."
    }
   },
   {
@@ -97,7 +97,7 @@
    "name": "Is DeviceTally free?",
    "acceptedAnswer": {
     "@type": "Answer",
-    "text": "Yes. It is MIT-licensed and runs on Cloudflare's free plan or your own server with Docker."
+    "text": "Yes. It is MIT-licensed. On one computer it needs no account and no server; several computers can share a view on Cloudflare's free plan or your own server."
    }
   }
  ]
@@ -144,8 +144,8 @@
 <main>
   <header>
     <img class="logo" src="assets/icon.png" alt="DeviceTally logo: Tally the sheep" width="72" height="72">
-    <h1>Your agent declared victory.<br>Did the tests actually run?</h1>
-    <p class="lead"><b>DeviceTally</b> is a free, open-source menu-bar app that shows what your coding agent actually did: whether the tests ran after the last edit and passed, what is still uncommitted, which agent is stuck, and daily signals of whether the model is getting worse. Claude Code first. No account, nothing leaves your computer.</p>
+    <h1>Your agent says done.<br>See the proof.</h1>
+    <p class="lead">Did the tests actually run? <b>DeviceTally</b> is a free, open-source menu-bar app for Claude Code. When the agent says done, a notice shows whether the tests ran after the last edit and passed, and one click brings that project's window to you. It also warns when an agent is stuck and keeps daily signals of whether the model is getting worse. No account, nothing leaves your computer.</p>
     <div class="install" id="install">
       <div class="tabs" role="tablist" aria-label="Your system">
         <button role="tab" aria-selected="true" data-os="mac">macOS · Linux</button>
@@ -183,9 +183,17 @@
     <div class="card"><h3>From your phone</h3><p>Away from the computer, the prompt goes to Telegram or ntfy and the agent waits for you, up to 30 minutes. Back at your desk, it asks there again.</p></div>
     <div class="card"><h3>Alerts your way</h3><p>Telegram, ntfy, Slack, Discord or any webhook when an agent is done, stuck, needs you or nears your plan limit; per project, with quiet hours.</p></div>
     <div class="card"><h3>Fewer permission prompts</h3><p>See which prompts keep interrupting you and always allow the safe ones in one click. Risky commands are never offered.</p></div>
-    <div class="card"><h3>Never slows Claude Code</h3><p>Hooks only write a line locally (about 1 ms). "Agent alerts only" runs at about 0% CPU with an 18 MB footprint.</p></div>
+    <div class="card"><h3>Never slows Claude Code</h3><p>Hooks only write a line locally (about 1 ms). Measured on 2.4.1 with everything on, an agent working and the window closed: about 2% of one CPU core and 70 MB with its web view helpers.</p></div>
   </div>
   <figure style="margin-top:18px"><img src="assets/agent-states.png" alt="The four agent states in the menu bar: idle mark, turning ring, needs you, done" width="900" height="220" loading="lazy"><figcaption>In the menu bar: idle, working, needs you, done</figcaption></figure>
+
+  <h2 id="mac">On your Mac</h2>
+  <div class="grid">
+    <div class="card"><h3>From the notch</h3><p>Notices grow out of the notch and go back into it, over full-screen apps too. Rest the pointer on it to see every agent, a row per project, each with its own Go. No notch, or you prefer the corner? They show at the top right.</p></div>
+    <div class="card"><h3>What it uses, and why</h3><p>First run lists it with a reason and a button each: the Claude Code hooks, the folder your projects are in (only if macOS guards it), opening at login. No Accessibility, no Screen Recording, no control of other apps.</p></div>
+    <div class="card"><h3>Not notarized, and checkable</h3><p>Apple's notarization needs a paid developer account, so macOS warns about a browser download. The installs here avoid that, check their download against the release's checksums, and every build has a public record you can verify.</p></div>
+    <div class="card"><h3>Leaves cleanly</h3><p><code>devicetally uninstall</code> takes the hooks out of Claude Code's settings and removes its data; the README lists the three other things to delete.</p></div>
+  </div>
 
   <h2>Also in the box</h2>
   <div class="grid">
@@ -228,8 +236,9 @@
   <pre>brew tap bipul0525/devicetally https://github.com/bipul0525/devicetally
 brew install --cask bipul0525/devicetally/devicetally</pre>
   <p>Then open DeviceTally and choose <b>Just this computer</b>. Installers (<code>.dmg</code>, <code>.exe</code>, <code>.AppImage</code>, <code>.deb</code>, <code>.rpm</code>) are on the <a href="https://github.com/bipul0525/devicetally/releases/latest">latest release</a>; the <a href="https://github.com/bipul0525/devicetally#install">README</a> says which file is yours.</p>
-  <p><b>macOS says "DeviceTally is damaged"?</b> It isn't. DeviceTally is free and not signed with Apple's paid developer certificate, and macOS says this about any such app downloaded in a browser. The commands above install it without the message. If you used the <code>.dmg</code>, click Cancel (not Move to Bin) and run this once:</p>
+  <p><b>macOS says it can't verify DeviceTally, or that it is damaged?</b> That is expected: DeviceTally is not notarized by Apple, and macOS refuses any such app downloaded in a browser. The commands above install it without the message, and they check the download against the release's checksum list. If you used the <code>.dmg</code>, close the message (not Move to Bin) and run this once:</p>
   <pre>xattr -dr com.apple.quarantine /Applications/DeviceTally.app</pre>
+  <p><b>Check a download:</b> <code>gh attestation verify &lt;file&gt; --repo bipul0525/devicetally</code> shows it was built by the repository's public workflow (2.4.1 and later). <a href="https://github.com/bipul0525/devicetally#check-what-you-install">More in the README</a>.</p>
 
   <footer>DeviceTally is MIT-licensed and independent; not affiliated with Anthropic, OpenAI or Cloudflare. <a href="https://github.com/bipul0525/devicetally">GitHub</a> · <a href="https://github.com/bipul0525/devicetally/blob/main/CHANGELOG.md">Changelog</a></footer>
 </main>

@@ -37,7 +37,7 @@
       "binaries/devicetally"
     ],
     "category": "DeveloperTool",
-    "shortDescription": "AI coding tool usage across your machines",
+    "shortDescription": "Shows what your coding agents did: tests after the last edit, stuck agents, usage",
     "macOS": {
       "minimumSystemVersion": "11.0",
       "signingIdentity": "-"

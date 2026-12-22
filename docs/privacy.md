@@ -27,7 +27,7 @@ What arrives after those filters, plus daily totals. Prompt text is deleted afte
 
 ## Changes to your machine
 
-The agent adds three hooks (SessionStart, UserPromptSubmit, Stop) to `~/.claude/settings.json`, after saving a backup next to it, and keeps its own files in `~/.devicetally` (`%LOCALAPPDATA%\devicetally` on Windows). `devicetally uninstall` removes both. It never modifies Claude Code's transcripts.
+The agent adds its hooks to `~/.claude/settings.json` (one for each of six Claude Code events: SessionStart, UserPromptSubmit, Stop, Notification, PermissionRequest and SessionEnd; each only writes a line on this computer), after saving a backup next to it, and keeps its own files in `~/.devicetally` (`%LOCALAPPDATA%\devicetally` on Windows). `devicetally uninstall` removes both. It never modifies Claude Code's transcripts.
 
 ## The tray app
 

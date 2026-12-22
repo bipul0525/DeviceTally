@@ -16,6 +16,18 @@
   $exe = Join-Path ([IO.Path]::GetTempPath()) $asset.name
   Write-Host "Downloading DeviceTally $($rel.tag_name)..."
   Invoke-WebRequest $asset.browser_download_url -OutFile $exe -UseBasicParsing
+  # The download must be the file the release names: its SHA-256 is compared with the release's
+  # list (app-checksums.txt, in every release since 2.4.1). Nothing is installed when it differs.
+  $sums = $rel.assets | Where-Object { $_.name -eq 'app-checksums.txt' } | Select-Object -First 1
+  if ($sums) {
+    $list = (Invoke-WebRequest $sums.browser_download_url -UseBasicParsing).Content
+    if ($list -is [byte[]]) { $list = [Text.Encoding]::UTF8.GetString($list) }
+    $line = $list -split "`n" | Where-Object { $_.Trim().EndsWith("  $($asset.name)") } | Select-Object -First 1
+    $want = if ($line) { ($line.Trim() -split '\s+')[0] } else { '' }
+    $got = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+    if (-not $want -or $got -ne $want.ToLower()) { Remove-Item $exe -ErrorAction SilentlyContinue; throw "The download does not match the release's checksum; nothing was installed." }
+    Write-Host "Checked: the download matches the release's checksum."
+  } else { Write-Host '(This release has no checksum list: the download was not checked.)' }
   Get-Process DeviceTally -ErrorAction SilentlyContinue | Stop-Process -Force
   Start-Process $exe -ArgumentList '/S' -Wait
   Remove-Item $exe -ErrorAction SilentlyContinue

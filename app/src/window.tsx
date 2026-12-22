@@ -2017,7 +2017,8 @@ export function MainWindow() {
   if (!st || !mods) return <div class="main" />
   const admin = st.signed_in
   const connected = admin || st.this_device_connected || !!st.local
-  if (!connected) return <div class="main"><div class="top-drag" data-tauri-drag-region /><Onboarding done={refresh} /></div>
+  // Set up: straight to the agents, whichever tab the window was opened on.
+  if (!connected) return <div class="main"><div class="top-drag" data-tauri-drag-region /><Onboarding done={() => { setTab('agents'); refresh() }} /></div>
   const tabs: [string, string][] = [
     ['agents', 'Agents'], ['week', 'Your week'],
     ...(mods.usage ? [['overview', 'Usage'] as [string, string]] : []),

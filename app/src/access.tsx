@@ -94,7 +94,15 @@ export function AccessGroup() {
 /** The last step of first run: the same rows, before anything is asked of macOS. */
 export function AccessStep({ done }: { done: () => void }) {
   const [login, setLogin] = useState(true)
-  const finish = () => { (login ? enable() : disable()).catch(() => {}); done() }
+  const finish = () => {
+    (login ? enable() : disable()).catch(() => {})
+    done()
+    // What DeviceTally is for, on your own screen in the first minute: a "done" backed by its
+    // tests, then one that isn't. (Samples; Alerts → Try a notification shows them again.)
+    const sample = (proof: string) => invoke('show_notice', { title: 'devicetally finished', body: `A sample: this is a finished task · took 3 min · ${proof}`, kind: 'agent' }).catch(() => {})
+    setTimeout(() => sample('tests passed'), 1500)
+    setTimeout(() => sample('tests ran before 2 more edits'), 11000)
+  }
   return (
     <div class="ob">
       <div class="ob-hero"><Logo size={56} /><h1>What DeviceTally uses on this computer</h1><p class="quiet">Each one says why. Skip any of them now and change it later in Settings → Permissions.</p></div>

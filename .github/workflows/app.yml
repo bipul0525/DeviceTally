@@ -10,6 +10,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write # build attestations, and signing app-checksums.txt (keyless)
+  attestations: write
 
 jobs:
   build:
@@ -71,6 +73,22 @@ jobs:
           # Uploading races with the other release jobs (an asset it means to replace can be gone by
           # the time it deletes it: "Not Found"); retry instead of failing the platform.
           retryAttempts: 3
+      # A signed statement, kept by GitHub, that each installer was built here from this commit.
+      # Anyone can check a download: gh attestation verify <file> --repo bipul0525/devicetally
+      # (It goes by the file's contents, so the clearer names given later don't matter.) New in
+      # 2.4.1: a failure is shown on the run and doesn't stop the release.
+      - name: Attest the installers
+        if: github.ref_type == 'tag'
+        continue-on-error: true
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            app/src-tauri/target/${{ matrix.target }}/release/bundle/**/*.dmg
+            app/src-tauri/target/${{ matrix.target }}/release/bundle/**/*.app.tar.gz
+            app/src-tauri/target/${{ matrix.target }}/release/bundle/**/*-setup.exe
+            app/src-tauri/target/${{ matrix.target }}/release/bundle/**/*.AppImage
+            app/src-tauri/target/${{ matrix.target }}/release/bundle/**/*.deb
+            app/src-tauri/target/${{ matrix.target }}/release/bundle/**/*.rpm
 
   # The in-app updater's latest.json, written once after every platform has uploaded.
   updater-json:
@@ -84,3 +102,25 @@ jobs:
       - run: node scripts/updater-json.mjs ${{ github.ref_name }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # The list the installers check their download against, signed like the tracker's
+      # checksums.txt. New in 2.4.1: a failure is shown and doesn't stop the release.
+      - uses: sigstore/cosign-installer@v3
+        continue-on-error: true
+      - name: Sign app-checksums.txt
+        continue-on-error: true
+        run: |
+          [ -f app-checksums.txt ] || exit 0
+          cosign sign-blob --yes --output-signature=app-checksums.txt.sig --output-certificate=app-checksums.txt.pem app-checksums.txt
+          gh release upload "${{ github.ref_name }}" app-checksums.txt.sig app-checksums.txt.pem --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # The Homebrew cask (Casks/devicetally.rb) for this version, onto main.
+      - name: Update the Homebrew cask
+        continue-on-error: true
+        run: |
+          [ -f cask.rb ] || exit 0
+          git fetch origin main && git checkout -B main origin/main
+          cp cask.rb Casks/devicetally.rb
+          git diff --quiet -- Casks/devicetally.rb && exit 0
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Homebrew cask: ${{ github.ref_name }}" -- Casks/devicetally.rb
+          git push origin main

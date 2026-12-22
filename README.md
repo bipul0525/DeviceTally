@@ -32,7 +32,7 @@ One command, no account, nothing leaves your computer. Claude Code first; it als
 
 ## Install
 
-**One command** (picks the right build for your computer, installs it and opens it):
+**One command** (picks the right build for your computer, checks it against the release's checksum list, installs it and opens it):
 
 ```sh
 # macOS or Linux
@@ -52,7 +52,7 @@ brew install --cask bipul0525/devicetally/devicetally
 
 Then open DeviceTally and choose **Just this computer**: no account and no server.
 
-> **Why macOS may warn:** DeviceTally is free and is not signed with Apple's paid developer certificate ($99 a year). The one-line command and Homebrew install it without the warning. A `.dmg` downloaded in a browser needs one extra command (below). The code is open, every release is built in public by [GitHub Actions](https://github.com/bipul0525/devicetally/actions), and in-app updates are verified against DeviceTally's own signing key.
+> **macOS and "Apple could not verify":** DeviceTally is not notarized by Apple, so macOS refuses to open a copy that was downloaded in a browser (it says Apple could not verify it, or that it is damaged). That is expected. The one-line command and Homebrew install it without that message; a `.dmg` from the release page needs one command, once (below). The code is open, every release is built in public by [GitHub Actions](https://github.com/bipul0525/devicetally/actions), and you can [check any download](#check-what-you-install).
 
 **Or download** it from the [latest release](https://github.com/bipul0525/devicetally/releases/latest):
 
@@ -70,11 +70,29 @@ Not sure which Mac? Apple menu → **About This Mac**: "Chip Apple M…" means A
 ```sh
 xattr -dr com.apple.quarantine /Applications/DeviceTally.app
 ```
-DeviceTally isn't signed with a paid Apple certificate, so macOS otherwise says *"DeviceTally is damaged"*. It isn't damaged: the command only removes the "downloaded from the internet" mark. If you already saw the message, click **Cancel** (not Move to Bin), run the command, and open the app again.
+Without it macOS refuses to open the app ("Apple could not verify…", or "DeviceTally is damaged"). It isn't damaged: DeviceTally is not notarized by Apple, and the command only removes the "downloaded from the internet" mark. If you already saw the message, click **Done** or **Cancel** (not Move to Bin), run the command, and open the app again.
 
 **Windows:** run the `windows-setup.exe`. If SmartScreen warns, click **More info → Run anyway**.
 
 **Linux:** make the `.AppImage` executable (`chmod +x`) and run it, or install the `.deb` / `.rpm` with your package manager.
+
+### Check what you install
+
+- **Built in public:** every installer is built by this repository's [GitHub Actions workflow](.github/workflows/app.yml), and GitHub keeps a signed record of it. With the [GitHub CLI](https://cli.github.com): `gh attestation verify DeviceTally_aarch64.app.tar.gz --repo bipul0525/devicetally` (any installer from 2.4.1 on).
+- **Checksums:** `app-checksums.txt` on each release lists the sha256 of every installer, signed with [cosign](https://github.com/sigstore/cosign) (`.sig`, `.pem`). The one-line installers compare their download with it and install nothing when it differs; the Homebrew cask carries the checksum of each Mac archive.
+- **Updates:** the app checks each update against DeviceTally's own signing key before installing it.
+- **What it uses on your computer:** listed with reasons at first run and in **Settings → Permissions** ([the list](#faq)). No Accessibility, no Screen Recording, no control of other apps.
+
+### Remove it completely
+
+1. In DeviceTally: **Settings → Permissions → Open at login** off (this removes its login item).
+2. In a terminal: `devicetally uninstall`. It removes the hooks from Claude Code's settings (a backup is saved next to them), the tracker and its data in `~/.devicetally`.
+3. Quit DeviceTally and move it to the Bin. With Homebrew: `brew uninstall --cask --zap bipul0525/devicetally/devicetally`.
+4. macOS, what is left: `~/Library/Application Support/dev.devicetally.app` (the app's settings). Windows: uninstall from **Settings → Apps**. Linux: remove the `.AppImage` or the package.
+
+### If the menu-bar icon doesn't show (macOS)
+
+The app is running but its icon can be hidden: behind the notch when the menu bar is full (quit or hide another item), or switched off in **System Settings → Menu Bar**. You can also open DeviceTally from Launchpad or Spotlight: its window opens, and **Menu bar** in the sidebar says which items it shows.
 
 ### In the terminal only (no app, no server)
 
@@ -118,7 +136,7 @@ Install the DeviceTally app from https://github.com/bipul0525/devicetally on thi
 3. Windows: in PowerShell, find the asset ending in "_windows-setup.exe" in
    https://api.github.com/repos/bipul0525/devicetally/releases/latest, download it to my
    Downloads folder and run it (`/S` for a silent install), then open DeviceTally from the Start menu.
-4. Check the app is running and tell me its version (shown in the app's title bar).
+4. Check the app is running and tell me its version (shown in the app's sidebar, beside its name).
 5. Then tell me the next step in the app, without doing it for me:
    - one computer: "Just this computer" (no account, no server),
    - several computers: "Set up DeviceTally" on the first (needs my Cloudflare account and a token
@@ -172,6 +190,7 @@ The menu-bar icon (the tray icon on Windows and Linux) turns while an agent work
 
 - **Notifications from the notch** (Mac with a notch): done, needs you and permission prompts grow out of the notch and go back into it. Rest the pointer on the notch to see every agent, one row per project, each with its own Go. Elsewhere they show as a card at the top of the screen. They show over full-screen apps.
 - **Go to the agent:** every notice about an agent has a **Go** button that brings that session's own window to the front: the editor window with that project (VS Code, Cursor, Antigravity, Windsurf, Zed, JetBrains and others), or the terminal app it runs in. With several projects open, you land in the right one. macOS for now; a terminal comes forward as an app, not yet the exact tab. To follow an app to its full-screen Space, macOS needs **System Settings → Desktop & Dock → Mission Control → "When switching to an application, switch to a Space with open windows for the application"** turned on (it is by default); DeviceTally tells you if it is off.
+- **Quiet unless needed:** a notice appears when an agent is done, needs you, looks stuck or asks for a permission (and for a plan limit, a nearly full disk or an update, if you leave those on). Nothing else pops up. Each kind can be turned off, per project, with quiet hours, and notices can sit at the top right instead of the notch.
 - **Approve here** (opt-in): a permission prompt shows as a card with **Allow** and **Deny** over whatever you're in. You can still answer in the terminal.
 - **Approve from the phone** (opt-in): while you're away (5 minutes without touching the computer), the prompt goes to Telegram or ntfy with Allow and Deny, and the agent waits for you, up to 30 minutes. The request follows you: leave your desk and it moves from the card to your phone; come back and it is asked at the computer again. Two agents asking at once each get their own answer.
 - **Alerts on your phone:** done, needs you, stuck and plan-limit alerts to Telegram, ntfy, Slack, Discord or any webhook, per project, with quiet hours, only while you're away.
@@ -206,7 +225,7 @@ Running your own server without Cloudflare? See [Can I run the server without Cl
 
 ## Extras
 
-Off the main path, and each can be turned off in Settings. "Agent alerts only" mode uses about 0% CPU and 18 MB of memory.
+Off the main path, and each can be turned off in Settings. What DeviceTally costs is measured, not promised: on 2.4.1 with everything on, the window closed and an agent working, the app used about 2% of one CPU core and 32 MB, and its three web view helper processes 0% and about 38 MB together, with under one wake-up a second (an Apple-silicon MacBook, 60 seconds; the log is in [docs/dev/ENERGY.md](docs/dev/ENERGY.md)). "Agent alerts only" turns the sampling off. **Settings** shows the live numbers.
 
 <p align="center"><img src="docs/assets/panels.png" alt="DeviceTally menu-bar panels: Agents with what each one is doing, everything at once with plan limits, Network with connection checks, CPU with top processes, Battery with health" width="100%"></p>
 
@@ -267,9 +286,9 @@ Yes. DeviceTally is MIT-licensed. On one computer it needs no account and no ser
 DeviceTally reads the session's transcript on your computer when a task ends. The "done" notice and the agent's card say **tests passed** (a test command ran after the last edit and passed), **tests failed**, or **tests ran before N more edits** (they passed, then the agent changed files again). It also shows how many files are not committed. It reports what happened; it does not judge the code.
 </details>
 
-<details><summary><b>Why does macOS say "DeviceTally is damaged"?</b></summary>
+<details><summary><b>Why does macOS say it can't verify DeviceTally, or that it is damaged?</b></summary>
 
-It isn't damaged. DeviceTally is not signed with Apple's paid developer certificate, and macOS shows that message for any such app downloaded in a browser. Install with the one-line command or Homebrew (see [Install](#install)) and the message doesn't appear, or run `xattr -dr com.apple.quarantine /Applications/DeviceTally.app` once.
+It isn't damaged. DeviceTally is not notarized by Apple, and macOS refuses any such app that was downloaded in a browser. Install with the one-line command or Homebrew (see [Install](#install)) and the message doesn't appear, or run `xattr -dr com.apple.quarantine /Applications/DeviceTally.app` once.
 </details>
 
 <details><summary><b>What does DeviceTally ask for on a Mac?</b></summary>

@@ -11,10 +11,22 @@ tag=$(curl -fsSI "https://github.com/$REPO/releases/latest" | tr -d '\r' | sed -
 base="https://github.com/$REPO/releases/download/$tag"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 echo "Downloading DeviceTally $tag..."
+# The download must be the file the release names: its sha256 is compared with the release's list
+# (app-checksums.txt, in every release since 2.4.1; signed, see the README). Nothing is installed
+# when it differs.
+verify() { # <file> <its name in the release>
+  sums=$(curl -fsSL "$base/app-checksums.txt" 2>/dev/null) || { echo "(This release has no checksum list: the download was not checked.)"; return 0; }
+  want=$(printf '%s\n' "$sums" | awk -v f="$2" '$2 == f { print $1 }')
+  [ -n "$want" ] || { echo "$2 is not in this release's checksum list; nothing was installed." >&2; exit 1; }
+  if command -v shasum >/dev/null 2>&1; then got=$(shasum -a 256 "$1" | cut -d' ' -f1); else got=$(sha256sum "$1" | cut -d' ' -f1); fi
+  [ "$got" = "$want" ] || { echo "The download does not match the release's checksum; nothing was installed." >&2; exit 1; }
+  echo "Checked: the download matches the release's checksum."
+}
 case "$(uname -s)" in
   Darwin)
     case "$(uname -m)" in arm64) asset=DeviceTally_aarch64.app.tar.gz ;; *) asset=DeviceTally_x64.app.tar.gz ;; esac
     curl -fsSL "$base/$asset" -o "$tmp/app.tgz"
+    verify "$tmp/app.tgz" "$asset"
     tar -xzf "$tmp/app.tgz" -C "$tmp"
     pkill -f "DeviceTally.app/Contents/MacOS" 2>/dev/null || true
     dest=/Applications; [ -w "$dest" ] || dest="$HOME/Applications"; mkdir -p "$dest"
@@ -28,7 +40,10 @@ case "$(uname -s)" in
       *) echo "The Linux app is available for x86_64 and ARM64. For the terminal only: install-cli.sh" >&2; exit 1 ;;
     esac
     mkdir -p "$HOME/.local/bin"
-    curl -fsSL "$base/DeviceTally_${tag#v}_${appimage}.AppImage" -o "$HOME/.local/bin/DeviceTally.AppImage"
+    asset="DeviceTally_${tag#v}_${appimage}.AppImage"
+    curl -fsSL "$base/$asset" -o "$tmp/app.AppImage"
+    verify "$tmp/app.AppImage" "$asset"
+    mv "$tmp/app.AppImage" "$HOME/.local/bin/DeviceTally.AppImage"
     chmod +x "$HOME/.local/bin/DeviceTally.AppImage"
     (nohup "$HOME/.local/bin/DeviceTally.AppImage" >/dev/null 2>&1 &)
     echo "✓ DeviceTally is installed in ~/.local/bin and open." ;;

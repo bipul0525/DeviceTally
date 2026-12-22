@@ -12,7 +12,7 @@ body:
     id: version
     attributes:
       label: DeviceTally version
-      description: In the app's title bar (e.g. 1.0.0)
+      description: In the app's sidebar, beside the name (e.g. 2.4.1)
   - type: dropdown
     id: os
     attributes:

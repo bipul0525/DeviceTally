@@ -21,3 +21,5 @@ names the functions the time goes to (that is how the disk-space read was found 
 | When | Version | Over | CPU | Energy score | Wake-ups | Note |
 |---|---|---|---|---|---|---|
 | 2026-12-21 18:53 | 2.3.0 (local 3ac5628) | 60 s | 1.9% | 1.9 | 0.4/s | window closed; agent status and network in the menu bar |
+| 2026-12-22 13:35 | 2.4.1 (local 65c5fb4+) | 60 s | 2.1% | 2.1 | 0.7/s | window closed, everything on, an agent working; app 32 MB; its three WebKit helpers 0% CPU and 38 MB together (measured by hand with `top -pid`) |
+| 2026-12-22 13:05 | 2.4.1 before the window fix | 60 s | 3.0% | 3.1 | 9/s | NOT comparable: 12 notification windows left behind by notch hovers, main window open; app 61 MB. Each notice left a hidden window; fixed by keeping one |

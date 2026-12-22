@@ -31,6 +31,14 @@ release:
   header: |
     ## Install
 
+    **One command** (it picks the right file, checks it against this release's checksum list and opens the app):
+
+    - macOS or Linux, in Terminal: `curl -fsSL https://raw.githubusercontent.com/bipul0525/devicetally/main/scripts/install-app.sh | sh`
+    - Windows, in PowerShell: `irm https://raw.githubusercontent.com/bipul0525/devicetally/main/scripts/install-app.ps1 | iex`
+    - Homebrew (macOS): `brew tap bipul0525/devicetally https://github.com/bipul0525/devicetally && brew install --cask bipul0525/devicetally/devicetally`
+
+    **Or download a file:**
+
     | Your computer | Download |
     |---|---|
     | Mac with Apple Silicon (M1, M2, M3, M4…) | `DeviceTally_…_mac-apple-silicon.dmg` |
@@ -40,12 +48,13 @@ release:
 
     Not sure which Mac? Apple menu → **About This Mac**: "Chip Apple M…" is Apple Silicon, "Processor Intel" is Intel.
 
-    **macOS:** open the `.dmg`, drag **DeviceTally** into **Applications**, then paste this into Terminal and press Return:
+    **macOS, from the `.dmg`:** drag **DeviceTally** into **Applications**, then paste this into Terminal and press Return:
     ```sh
     xattr -dr com.apple.quarantine /Applications/DeviceTally.app
     ```
-    Without it, macOS says **"DeviceTally is damaged"**: the app isn't signed with a paid Apple certificate. It isn't damaged; the command only removes macOS's download mark. Or install with one command instead (Mac or Linux):
-    `curl -fsSL https://raw.githubusercontent.com/bipul0525/devicetally/main/scripts/install-app.sh | sh`
+    Without it, macOS refuses to open the app (it says Apple could not verify it, or that it is damaged). This is expected: DeviceTally is not notarized by Apple. The command only removes macOS's "downloaded from the internet" mark. The one-command installs above don't need it.
+
+    **Check a download:** `gh attestation verify <file> --repo bipul0525/devicetally` shows it was built by this repository's public workflow. `app-checksums.txt` lists the sha256 of every installer.
 
     **Using an AI coding agent?** The README has a copy-ready install prompt: https://github.com/bipul0525/devicetally#install-with-an-ai-agent
 

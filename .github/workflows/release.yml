@@ -19,9 +19,15 @@ jobs:
           go-version-file: agent/go.mod
       - run: cd agent && go test ./...
       - uses: sigstore/cosign-installer@v3
+      # The release page says what is new in the changelog's own words (not a list of commits).
+      - name: What's new, from CHANGELOG.md
+        run: |
+          v="## ${GITHUB_REF_NAME#v}"
+          { echo "## What's new"; awk -v v="$v" '$0 == v { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md; } > "$RUNNER_TEMP/notes.md"
+          [ "$(wc -l < "$RUNNER_TEMP/notes.md")" -gt 2 ] || echo "See CHANGELOG.md." >> "$RUNNER_TEMP/notes.md"
       - uses: goreleaser/goreleaser-action@v6
         with:
           version: "~> v2"
-          args: release --clean
+          args: release --clean --release-notes ${{ runner.temp }}/notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

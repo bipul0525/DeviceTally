@@ -3,7 +3,9 @@
 // One writer, so parallel builds can't overwrite each other's entries (seen in v0.8.2).
 // Usage (CI): node scripts/updater-json.mjs <tag>   (needs GH_TOKEN; uses the gh CLI)
 import { execFileSync } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { cask } from './cask.mjs'
 
 const tag = process.argv[2]
 const repo = process.env.GITHUB_REPOSITORY || 'bipul0525/devicetally'
@@ -57,3 +59,21 @@ gh('release', 'upload', tag, 'latest.json', '--clobber', '--repo', repo)
 console.log(`latest.json for ${tag}: ${Object.keys(platforms).join(', ')}`)
 // The app's .sig files were only needed for latest.json (the agent's checksums.txt.sig stays).
 for (const a of list()) if (a.name.startsWith('DeviceTally') && a.name.endsWith('.sig')) gh('api', '-X', 'DELETE', `repos/${repo}/releases/assets/${a.id}`)
+
+// What the installers check their download against: the sha256 of every app file, one list
+// (the tracker's own files are in checksums.txt, from its build). The workflow signs it.
+// Then the Homebrew cask for this version, with the checksum of each Mac archive (the workflow
+// puts it on main). A failure here is reported and leaves the release as it is.
+try {
+  mkdirSync('app-assets', { recursive: true })
+  gh('release', 'download', tag, '--repo', repo, '--dir', 'app-assets', '--pattern', 'DeviceTally*', '--clobber')
+  const sums = Object.fromEntries(readdirSync('app-assets').filter((f) => !f.endsWith('.sig')).sort().map((f) => [f, createHash('sha256').update(readFileSync(`app-assets/${f}`)).digest('hex')]))
+  writeFileSync('app-checksums.txt', Object.entries(sums).map(([f, h]) => `${h}  ${f}\n`).join(''))
+  gh('release', 'upload', tag, 'app-checksums.txt', '--clobber', '--repo', repo)
+  console.log(`app-checksums.txt: ${Object.keys(sums).length} files`)
+  const [arm, intel] = [sums['DeviceTally_aarch64.app.tar.gz'], sums['DeviceTally_x64.app.tar.gz']]
+  if (arm && intel) writeFileSync('cask.rb', cask(version, arm, intel))
+  else console.warn(`${tag}: a Mac archive is missing; the cask stays on the version before`)
+} catch (e) {
+  console.warn(`${tag}: no app-checksums.txt or cask: ${e.message}`)
+}
