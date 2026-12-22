@@ -352,6 +352,17 @@ fn deliver(app: &AppHandle, e: &alerting::Event) {
     }
 }
 
+/// Whether the app a session runs in (macOS bundle identifier) is given the session's folder when
+/// it is brought forward: an editor then shows the window that has that folder. Every app but the
+/// known terminals and chat apps, which would open a new window for it. (A list of editors missed
+/// each new one: Antigravity, Kiro, Trae… then only the app came forward, with whichever window
+/// it had in front.)
+#[cfg(any(target_os = "macos", test))]
+fn opens_folder(app: &str) -> bool {
+    const PLAIN: [&str; 12] = ["com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.", "net.kovidgoyal.kitty", "org.alacritty", "io.alacritty", "com.github.wez.wezterm", "co.zeit.hyper", "org.tabby", "com.raphaelamorim.rio", "com.anthropic."];
+    !PLAIN.iter().any(|p| app.starts_with(p))
+}
+
 /// Brings the app a session runs in to the front: an editor reopens the window that has the
 /// session's folder; a terminal just comes forward.
 #[tauri::command]
@@ -362,10 +373,9 @@ async fn focus_agent(id: String) -> Result<(), String> {
         if s.app.is_empty() {
             return Err("DeviceTally learns where a session runs at its next prompt.".into());
         }
-        let editor = ["com.microsoft.VSCode", "com.vscodium", "com.todesktop.", "com.exafunction.windsurf", "dev.zed.Zed", "com.jetbrains."].iter().any(|p| s.app.starts_with(p));
         let mut cmd = std::process::Command::new("open");
         cmd.args(["-b", &s.app]);
-        if editor && !s.cwd.is_empty() && std::path::Path::new(&s.cwd).is_dir() {
+        if opens_folder(&s.app) && !s.cwd.is_empty() && std::path::Path::new(&s.cwd).is_dir() {
             cmd.arg(&s.cwd);
         }
         let ok = tokio::task::spawn_blocking(move || cmd.status()).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?.success();
@@ -3832,6 +3842,19 @@ mod tests {
         assert_eq!(fmt_short(0.0), "0");
     }
 
+}
+
+#[cfg(test)]
+mod jump_tests {
+    #[test]
+    fn editors_get_the_folder_and_terminals_do_not() {
+        for editor in ["com.microsoft.VSCode", "com.google.antigravity-ide", "com.todesktop.230313mzl4w4u92", "dev.zed.Zed", "com.jetbrains.intellij", "dev.kiro.desktop", "an.editor.from.next.year"] {
+            assert!(super::opens_folder(editor), "{editor}");
+        }
+        for plain in ["com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.Warp-Stable", "com.anthropic.claudefordesktop"] {
+            assert!(!super::opens_folder(plain), "{plain}");
+        }
+    }
 }
 
 #[cfg(test)]

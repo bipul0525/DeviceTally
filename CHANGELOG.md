@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.1
+
+- **Fixed: Go did nothing visible in editors DeviceTally didn't know by name** (Antigravity, Kiro, Trae and other new ones). Only the app came forward, with whichever window it had in front, so with two projects open you stayed where you were. Every app except the known terminals is now given the session's folder, so the window with that project comes to the front.
+
 ## 2.4.0
 
 See the proof, go to the agent, and a permission prompt that follows you
