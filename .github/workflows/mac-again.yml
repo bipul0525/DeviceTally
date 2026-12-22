@@ -1,0 +1,76 @@
+# The Mac installers of a release, built again and added to it, on a runner you choose.
+# For when GitHub never gives the release's own Mac builds a computer (v2.4.1, 2026-12-22: three
+# tries on macos-latest, each cancelled after 15 minutes without running a step, while Windows and
+# Linux were long done). Afterwards run the release's last job again (App → updater-json → Re-run),
+# which writes the update file, the checksum list and the Homebrew cask.
+# The steps are the Mac part of app.yml; keep them the same.
+name: Mac builds again
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The release's tag, e.g. v2.4.1"
+        required: true
+      runner:
+        description: "Runner for both builds (another one than macos-latest)"
+        default: macos-15
+        required: true
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    runs-on: ${{ inputs.runner }}
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agent/go.mod
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+      - run: npm ci
+      - name: Bundle the server (for in-app setup)
+        run: npm --prefix ../worker ci && npm run server
+      - name: Bundle the agent (sidecar)
+        run: npm run agent
+        env:
+          TARGET: ${{ matrix.target }}
+          AGENT_VERSION: ${{ inputs.tag }}
+      - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        with:
+          projectPath: app
+          args: --target ${{ matrix.target }}
+          tagName: ${{ inputs.tag }}
+          releaseDraft: false
+          includeUpdaterJson: false
+          retryAttempts: 3
+      - name: Attest the installers
+        continue-on-error: true
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            app/src-tauri/target/${{ matrix.target }}/release/bundle/**/*.dmg
+            app/src-tauri/target/${{ matrix.target }}/release/bundle/**/*.app.tar.gz
