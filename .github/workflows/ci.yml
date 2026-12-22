@@ -107,7 +107,8 @@ jobs:
       - run: npm run agent
       - name: Compile the app and its tests
         working-directory: app/src-tauri
-        run: cargo test --no-run
+        # (The library, the program and their tests; not examples/, which holds a macOS-only probe.)
+        run: cargo test --no-run --lib --bins
 
   installers:
     runs-on: ${{ matrix.os }}
