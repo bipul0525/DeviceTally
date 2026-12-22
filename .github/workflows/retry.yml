@@ -2,10 +2,13 @@
 # Seen on 2026-12-11 and 2026-12-21: the macOS job waited 15 minutes for a runner and was
 # cancelled without running a step, which marked a good commit as failed. A job that really
 # failed is not run again: only ones that were cancelled before they started, and at most twice.
+# The same for a release's builds (App): on 2026-12-22 both Mac builds of v2.4.1 were cancelled
+# that way, and the job that writes the update file then failed only because they were missing
+# (so that one job's failure doesn't count as a real one).
 name: Retry CI
 on:
   workflow_run:
-    workflows: [CI]
+    workflows: [CI, App]
     types: [completed]
 
 permissions:
@@ -22,7 +25,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           jobs="$(gh api "repos/$REPO/actions/runs/$RUN/jobs" --paginate)"
-          failed="$(jq '[.jobs[] | select(.conclusion == "failure")] | length' <<< "$jobs")"
+          failed="$(jq '[.jobs[] | select(.conclusion == "failure" and .name != "updater-json")] | length' <<< "$jobs")"
           never="$(jq '[.jobs[] | select(.conclusion == "cancelled" and ((.steps // []) | length) == 0)] | length' <<< "$jobs")"
           echo "really failed: $failed, never started: $never"
           if [ "$failed" = 0 ] && [ "$never" != 0 ]; then gh run rerun "$RUN" --failed --repo "$REPO"; fi
