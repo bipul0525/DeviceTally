@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Releases can no longer be half-published.** A release starts as a pre-release and becomes "the latest" only after every installer and the update file are confirmed on it. Until then the installers and the in-app updater keep getting the release before. (On 22 Dec 2026 GitHub had no Apple-silicon Mac runner for two hours; 2.4.1 was "the latest" without its Apple-silicon files until it was marked a pre-release by hand.)
+- The Mac installers, and CI's Mac job, are built on GitHub's Intel Mac runner, which is not short of machines; a hand-run workflow can rebuild a release's Mac installers on any runner.
+
 ## 2.4.1
 
 - **Fixed: Go did nothing visible in editors DeviceTally didn't know by name** (Antigravity, Kiro, Trae and other new ones). Only the app came forward, with whichever window it had in front, so with two projects open you stayed where you were. Every app except the known terminals is now given the session's folder, so the window with that project comes to the front.

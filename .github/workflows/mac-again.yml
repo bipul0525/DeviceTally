@@ -12,8 +12,8 @@ on:
         description: "The release's tag, e.g. v2.4.1"
         required: true
       runner:
-        description: "Runner (another one than macos-latest)"
-        default: macos-15
+        description: "Runner (another kind than the release's own, see app.yml: macos-latest is Apple silicon, macos-15-intel is Intel)"
+        default: macos-latest
         required: true
       targets:
         description: "Which builds, as a JSON list. Only the missing ones: a file the release already has under its final name can't be added again"

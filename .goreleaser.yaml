@@ -27,6 +27,12 @@ changelog:
   use: github
   sort: asc
 release:
+  # A release starts as a pre-release and becomes "the latest" only when every installer and the
+  # update file are on it (the last step of app.yml). GitHub's "latest" skips pre-releases, so the
+  # installers and the in-app updater keep getting the release before until then. On 2026-12-22
+  # GitHub had no Mac runner for two hours: v2.4.1 was "latest" without its Apple-silicon files,
+  # and the one-line Mac install would have failed for anyone who tried.
+  prerelease: true
   # Shown at the top of every release page: most people install from here.
   header: |
     ## Install
