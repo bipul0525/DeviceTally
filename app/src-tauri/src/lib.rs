@@ -364,6 +364,32 @@ fn opens_folder(app: &str) -> bool {
     !PLAIN.iter().any(|p| app.starts_with(p))
 }
 
+/// The folders the editors' windows have open, as Claude Code's editor extension notes them (one
+/// small file per window in ~/.claude/ide, while that window lives). Only the folders are read.
+#[cfg(target_os = "macos")]
+fn ide_folders() -> Vec<String> {
+    let dir = PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".claude/ide");
+    let mut out = vec![];
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "lock")) {
+        let Some(v) = std::fs::read(e.path()).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { continue };
+        // Left behind by a window that is gone: not a window to go to.
+        let alive = v["pid"].as_i64().is_none_or(|pid| std::process::Command::new("kill").args(["-0", &pid.to_string()]).status().is_ok_and(|s| s.success()));
+        if alive {
+            out.extend(v["workspaceFolders"].as_array().into_iter().flatten().filter_map(|f| f.as_str().map(String::from)));
+        }
+    }
+    out
+}
+
+/// The folder to ask the editor for, so the window that has the session comes forward: the
+/// session's own folder, or the folder a window has open that it lies in (the session was
+/// started in a subfolder of the project the window shows; asking for the subfolder would open a
+/// new window for it). The deepest such folder when several windows fit.
+#[cfg(any(target_os = "macos", test))]
+fn window_folder(cwd: &str, open: &[String]) -> String {
+    open.iter().map(|f| f.trim_end_matches('/')).filter(|f| !f.is_empty() && (cwd == *f || cwd.starts_with(&format!("{f}/")))).max_by_key(|f| f.len()).unwrap_or(cwd).to_string()
+}
+
 /// Whether an app (by bundle identifier) has a window on the screen that is showing now. None: it
 /// isn't running. (Needs no permission: only who owns each window is read, not its title.)
 #[cfg(target_os = "macos")]
@@ -452,7 +478,8 @@ async fn focus_agent(app: AppHandle, id: String) -> Result<bool, String> {
         // once, the right window follows when the question is answered, and a card says so.
         let mut asked = false;
         if opens_folder(&s.app) && !s.cwd.is_empty() {
-            match tokio::time::timeout(Duration::from_millis(900), open(vec!["-b".into(), s.app.clone(), s.cwd.clone()])).await {
+            let folder = window_folder(&s.cwd, &ide_folders());
+            match tokio::time::timeout(Duration::from_millis(900), open(vec!["-b".into(), s.app.clone(), folder])).await {
                 Ok(Ok(Ok(out))) => {
                     debug("with the folder", &out);
                     if out.status.success() {
@@ -1256,8 +1283,8 @@ objc2::define_class!(
                         let tap: objc2::rc::Retained<objc2::runtime::AnyObject> = objc2::msg_send![objc2::class!(NSHapticFeedbackManager), defaultPerformer];
                         let _: () = objc2::msg_send![&*tap, performFeedbackPattern: 1isize, performanceTime: 0usize];
                     }
-                    let (title, body, session) = glance(now_ms());
-                    show_card_as(&a, &title, &body, &format!("glance:{session}"), 5);
+                    let (title, rows, n) = glance(now_ms());
+                    show_card_as(&a, &title, &rows, &format!("glance:{n}"), 5);
                 });
             });
         }
@@ -1335,13 +1362,24 @@ fn add_glass(w: &tauri::WebviewWindow) {
     }
 }
 
-/// What the agents are doing, in a title and one line (the notch's hover), and the session that
-/// line is about ("" = none), for the jump button.
+/// What the agents are doing (the notch's hover): a title, and a row per agent with its own Go
+/// (the ones that need you first, then working, then finished, newest first; four at most), as
+/// JSON for the page. With several projects open, each is named and reached by its own row.
 #[cfg(target_os = "macos")]
-fn glance(now: i64) -> (String, String, String) {
-    let all = activity::read(&agent_dir().join("activity"));
-    let live = |state: &str, age: i64| all.iter().filter(|s| s.state == state && now - s.since < age).count();
-    let (working, waiting, done) = (live("working", 3 * 3600_000), live("waiting", 86_400_000), live("done", 12 * 3600_000));
+fn glance(now: i64) -> (String, String, usize) {
+    glance_of(activity::read(&agent_dir().join("activity")), now)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn glance_of(mut all: Vec<activity::Session>, now: i64) -> (String, String, usize) {
+    let age = |s: &activity::Session| match s.state.as_str() {
+        "working" => 3 * 3600_000,
+        "waiting" => 86_400_000,
+        _ => 12 * 3600_000,
+    };
+    all.retain(|s| now - s.since < age(s));
+    let live = |state: &str| all.iter().filter(|s| s.state == state).count();
+    let (working, waiting, done) = (live("working"), live("waiting"), live("done"));
     let title = match (working, waiting) {
         (0, 0) if done == 0 => "No agents running".to_string(),
         (0, 0) => format!("{done} done"),
@@ -1349,13 +1387,24 @@ fn glance(now: i64) -> (String, String, String) {
         (0, n) => format!("{n} need you").replace("1 need you", "1 needs you"),
         (w, n) => format!("{w} working · {n} waiting for you"),
     };
-    let newest = all.iter().filter(|s| now - s.since < 86_400_000).max_by_key(|s| (s.state == "waiting", s.state == "working", s.since));
-    let body = newest.map(|s| if s.prompt.is_empty() { s.project.clone() } else { format!("{} · {}", s.project, s.prompt) }).unwrap_or_else(|| "Click to open DeviceTally".into());
-    (title, body, newest.map(|s| s.id.clone()).unwrap_or_default())
+    all.sort_by_key(|s| (s.state != "waiting", s.state != "working", -s.since));
+    all.truncate(4);
+    let rows: Vec<Value> = all.iter().map(|s| serde_json::json!({ "id": s.id, "state": s.state, "project": s.project, "prompt": s.prompt })).collect();
+    (title, Value::Array(rows).to_string(), all.len())
+}
+
+/// The island's height below the notch for a card of this kind: one notice, or a row per agent.
+#[cfg(target_os = "macos")]
+fn island_height(kind: &str) -> f64 {
+    match kind.strip_prefix("glance:").and_then(|n| n.parse::<f64>().ok()) {
+        Some(n) if n > 1.0 => 16.0 + 34.0 * n,
+        _ => ISLAND.1,
+    }
 }
 
 /// A card of a kind ("" plain, "update" with Update now / Later, "agent:<session>" with a jump
-/// button, "glance:<session>" the notch's hover, "approve:<id>"), shown for `secs` seconds.
+/// button, "glance:<rows>" the notch's hover (its body is the agents as JSON), "approve:<id>"),
+/// shown for `secs` seconds.
 fn show_card_as(app: &AppHandle, title: &str, body: &str, kind: &str, secs: u64) {
     // A permission prompt waiting for Allow or Deny keeps the card.
     if !kind.starts_with("approve:") && approve::waiting(app) {
@@ -1365,7 +1414,11 @@ fn show_card_as(app: &AppHandle, title: &str, body: &str, kind: &str, secs: u64)
     let (title, body) = (title.to_string(), body.to_string());
     let kind = kind.to_string();
     *CARD_KIND.lock().unwrap() = kind.clone();
-    let payload = serde_json::json!({ "title": &title, "body": &body, "kind": &kind, "id": now_ms() });
+    #[cfg(target_os = "macos")]
+    let below = island_height(&kind);
+    #[cfg(not(target_os = "macos"))]
+    let below = 60.0;
+    let payload = serde_json::json!({ "title": &title, "body": &body, "kind": &kind, "id": now_ms(), "h": below });
     let app2 = app.clone();
     let notch = app.state::<AppState>().config.lock().unwrap().notice_place != "side";
     let _ = app.run_on_main_thread(move || {
@@ -1384,21 +1437,25 @@ fn show_card_as(app: &AppHandle, title: &str, body: &str, kind: &str, secs: u64)
         let (top, above) = (0.0, 0.0);
         #[cfg(target_os = "macos")]
         let (width, height) = match span {
-            Some((_, _, inset)) => (ISLAND.0 + 2.0 * ISLAND.2, inset + ISLAND.1 + ISLAND.3),
+            Some((_, _, inset)) => (ISLAND.0 + 2.0 * ISLAND.2, inset + island_height(&kind) + ISLAND.3),
             None if notch => (440.0, 64.0 + top + above),
             None => (364.0, 84.0), // the card and 8 around it, for its close button on the corner
         };
         #[cfg(not(target_os = "macos"))]
         let (width, height) = if notch { (440.0, 64.0 + top + above) } else { (356.0, 76.0) };
         let place = match span {
-            Some((x0, x1, inset)) => format!("island&n={}&nw={}", inset as u32, (x1 - x0).round() as u32),
+            Some((x0, x1, inset)) => format!("island&n={}&nw={}&h={}", inset as u32, (x1 - x0).round() as u32, island_height(&kind) as u32),
             None if notch => format!("notch&n={}", (top + above) as u32),
             None => String::new(),
         };
         let island = span.is_some();
         let was_showing = app2.get_webview_window("card").is_some_and(|w| w.is_visible().unwrap_or(false));
         let w = match app2.get_webview_window("card") {
-            Some(w) => w,
+            Some(w) => {
+                // Still up from the notice before: this one may be taller or shorter (the agents' rows).
+                let _ = w.set_size(tauri::LogicalSize::new(width, height));
+                w
+            }
             None => {
                 let b = WebviewWindowBuilder::new(&app2, "card", WebviewUrl::App(format!("index.html?view=card&t={}&b={}&k={}&p={}", pct(&title), pct(&body), pct(&kind), place).into()))
                     .title("DeviceTally")
@@ -1437,14 +1494,25 @@ fn show_card_as(app: &AppHandle, title: &str, body: &str, kind: &str, secs: u64)
                 w
             }
         };
-        // Top right, just under the menu bar, like a Mac notification.
-        if let Ok(Some(m)) = w.current_monitor() {
-            let sf = m.scale_factor();
-            let size = m.size().to_logical::<f64>(sf);
-            let at = if notch { ((size.width - width) / 2.0, if cfg!(target_os = "macos") { -above } else { 10.0 }) } else if cfg!(target_os = "macos") { (size.width - width - 8.0, 30.0) } else { (size.width - width - 12.0, 36.0) };
-            let _ = w.set_position(tauri::LogicalPosition::new(at.0, at.1));
+        // Top right, just under the menu bar, like a Mac notification. On the screen with the menu
+        // bar, not the window's own: a new window starts on the screen you work on (macOS: the one
+        // with the window in front), so an island measured there landed beside the notch.
+        // macOS, notch and island: placed natively below (spring_out); tao's set_position is
+        // asynchronous there and would land after it, so it is not used for them.
+        if !(cfg!(target_os = "macos") && notch) {
+            if let Ok(Some(m)) = w.primary_monitor() {
+                let sf = m.scale_factor();
+                let (size, origin) = (m.size().to_logical::<f64>(sf), m.position().to_logical::<f64>(sf));
+                let at = if notch { ((size.width - width) / 2.0, 10.0) } else if cfg!(target_os = "macos") { (size.width - width - 8.0, 30.0) } else { (size.width - width - 12.0, 36.0) };
+                let _ = w.set_position(tauri::LogicalPosition::new(origin.x + at.0, origin.y + at.1));
+            }
         }
         let _ = w.emit("dt:card", payload.clone());
+        // The island in its place before it shows, so it never flashes on another screen.
+        #[cfg(target_os = "macos")]
+        if island {
+            spring_out(&w, false, 0.0);
+        }
         let _ = w.show();
         #[cfg(target_os = "macos")]
         #[cfg(target_os = "macos")]
@@ -1453,7 +1521,8 @@ fn show_card_as(app: &AppHandle, title: &str, body: &str, kind: &str, secs: u64)
             spring_out(&w, false, 0.0);
             let mtm = unsafe { objc2_foundation::MainThreadMarker::new_unchecked() };
             let top = objc2_app_kit::NSScreen::screens(mtm).firstObject().map(|s| s.frame()).map(|f| f.origin.y + f.size.height).unwrap_or(0.0);
-            *CARD_RECT.lock().unwrap() = Some([(x0 + x1) / 2.0 - ISLAND.0 / 2.0, top - inset - ISLAND.1, ISLAND.0, inset + ISLAND.1]);
+            let h = island_height(&kind);
+            *CARD_RECT.lock().unwrap() = Some([(x0 + x1) / 2.0 - ISLAND.0 / 2.0, top - inset - h, ISLAND.0, inset + h]);
         } else {
             // The card: its whole window (the close button sits on its corner).
             // (Read a moment later: the window is moved into place after this returns.)
@@ -1565,11 +1634,15 @@ fn debug_note(text: String) {
 /// A card from the page: "update" (Update now / Later, stays a minute) or a plain one.
 #[tauri::command]
 fn show_notice(app: AppHandle, title: String, body: String, kind: String) {
-    // "agent": a sample about the most recent session, so its Go button has somewhere to go.
-    let kind = if kind == "agent" {
-        activity::read(&agent_dir().join("activity")).iter().max_by_key(|s| s.since).map(|s| format!("agent:{}", s.id)).unwrap_or_default()
+    // "agent": a sample about the most recent session, named after its project, so its Go button
+    // has somewhere to go and the name on the notice is where it goes.
+    let (title, kind) = if kind == "agent" {
+        match activity::read(&agent_dir().join("activity")).into_iter().max_by_key(|s| s.since) {
+            Some(s) => (if s.project.is_empty() { title } else { title.replacen("devicetally", &s.project, 1) }, format!("agent:{}", s.id)),
+            None => (title, String::new()),
+        }
     } else {
-        kind
+        (title, kind)
     };
     show_card_as(&app, &title, &body, &kind, if kind == "update" { 60 } else { 8 });
 }
@@ -3781,8 +3854,9 @@ pub fn run() {
                 let handle = handle.clone();
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(Duration::from_secs(8)).await;
-                    let (title, body, session) = glance(now_ms());
-                    eprintln!("jump selftest: the notch would say {title:?} / {body:?}, session {session:?}");
+                    let (title, rows, _) = glance(now_ms());
+                    eprintln!("jump selftest: the notch would say {title:?} / {rows}");
+                    let session = serde_json::from_str::<Value>(&rows).ok().and_then(|v| v[0]["id"].as_str().map(String::from)).unwrap_or_default();
                     eprintln!("jump selftest: {:?}", focus_agent(handle.clone(), session).await);
                     tokio::time::sleep(Duration::from_secs(2)).await;
                     eprintln!("access selftest: {}", serde_json::to_string(&access::access_status(vec![]).await).unwrap_or_default());
@@ -3963,6 +4037,30 @@ mod tests {
 
 #[cfg(test)]
 mod jump_tests {
+    #[test]
+    fn the_window_that_has_the_session() {
+        let open = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let f = super::window_folder;
+        // A session in a subfolder of the project a window shows: that window, not a new one.
+        assert_eq!(f("/p/shop/api", &open(&["/p/shop", "/p/blog"])), "/p/shop");
+        // Its own window when there is one, even inside another window's folder.
+        assert_eq!(f("/p/shop/api", &open(&["/p", "/p/shop/api/"])), "/p/shop/api");
+        // No window known for it (a terminal, or the extension isn't there): its own folder.
+        assert_eq!(f("/p/shop", &open(&["/p/shopping", "/p/blog"])), "/p/shop");
+        assert_eq!(f("/p/shop", &[]), "/p/shop");
+    }
+
+    #[test]
+    fn the_notch_lists_every_agent_with_the_ones_that_need_you_first() {
+        let s = |id: &str, state: &str, project: &str, since: i64| crate::activity::Session { id: id.into(), state: state.into(), project: project.into(), since, ..Default::default() };
+        let now = 100 * 3600_000;
+        let (title, rows, n) = super::glance_of(vec![s("a", "done", "blog", now - 60_000), s("b", "working", "shop", now - 120_000), s("c", "waiting", "api", now - 600_000), s("old", "done", "gone", now - 13 * 3600_000)], now);
+        let rows: serde_json::Value = serde_json::from_str(&rows).unwrap();
+        assert_eq!((title.as_str(), n), ("1 working · 1 waiting for you", 3));
+        assert_eq!(rows.as_array().unwrap().iter().map(|r| (r["id"].as_str().unwrap(), r["project"].as_str().unwrap())).collect::<Vec<_>>(), vec![("c", "api"), ("b", "shop"), ("a", "blog")]);
+        assert_eq!(super::glance_of(vec![], now), ("No agents running".to_string(), "[]".to_string(), 0));
+    }
+
     #[test]
     fn editors_get_the_folder_and_terminals_do_not() {
         for editor in ["com.microsoft.VSCode", "com.google.antigravity-ide", "com.todesktop.230313mzl4w4u92", "dev.zed.Zed", "com.jetbrains.intellij", "dev.kiro.desktop", "an.editor.from.next.year"] {

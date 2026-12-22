@@ -234,14 +234,14 @@ function StateBadge({ state, solo }: { state: string; solo?: boolean }) {
  *  the state's shape (or the mark), a title, one line, how long it took when the alert says so. */
 function NoticeCard() {
   const q = new URLSearchParams(location.search)
-  const [n, setN] = useState<{ title: string; body: string; kind?: string } | null>(q.get('t') ? { title: q.get('t')!, body: q.get('b') ?? '', kind: q.get('k') ?? '' } : null)
+  const [n, setN] = useState<{ title: string; body: string; kind?: string; h?: number } | null>(q.get('t') ? { title: q.get('t')!, body: q.get('b') ?? '', kind: q.get('k') ?? '', h: Number(q.get('h')) || 60 } : null)
   // The island (a Mac with a notch): open once drawn closed, so it grows out of the notch; back
   // into it when the app says the notice is over.
   const [open, setOpen] = useState(false)
   // The pointer is on the card (from the app: this window gets no hover of its own on macOS).
   const [hover, setHover] = useState(false)
   useEffect(() => {
-    const u = listen<{ title: string; body: string; kind?: string }>('dt:card', (e) => { setN(e.payload); setOpen(true) })
+    const u = listen<{ title: string; body: string; kind?: string; h?: number }>('dt:card', (e) => { setN(e.payload); setOpen(true) })
     const out = listen('dt:card-out', () => setOpen(false))
     const over = listen<boolean>('dt:card-hover', (e) => setHover(e.payload))
     // (Needs the card's own permission file, capabilities/card.json: without it nothing is heard.)
@@ -262,17 +262,20 @@ function NoticeCard() {
   // A "done" whose tests failed, or ran before later edits, is not shown as a plain green check.
   const doubt = state === 'done' ? (/tests failed/.test(n.body) ? 'Tests failed' : /tests ran before/.test(n.body) ? 'Tests stale' : '') : ''
   const mark = <NoteIcon state={doubt ? 'waiting' : state} />
-  // A notice about an agent ("agent:<session>", or the notch's hover "glance:<session>") can take
-  // you to the window that session runs in (macOS): its editor window, or its terminal app.
-  const session = navigator.userAgent.includes('Mac') ? /^(?:agent|glance):(.+)$/.exec(n.kind ?? '')?.[1] : undefined
-  const jump = (e: Event) => {
-    e.stopPropagation()
-    // Where it runs isn't known yet (learned at the session's next prompt): DeviceTally's Agents instead.
-    invoke('debug_note', { text: `Go pressed for ${session}` })
-    // (false: macOS is asking for the folder first, and a card saying so took this one's place.)
-    invoke<boolean>('focus_agent', { id: session }).then((went) => { if (went) invoke('card_action', { open: false }) }, (err) => { invoke('debug_note', { text: `Go failed: ${err}` }); invoke('card_action', { open: true }) })
-  }
-  const go = session && <button class="note-go" aria-label="Go to this agent's window" title="Go to this agent's window" onClick={jump}>Go<Icon k="jump" size={11} /></button>
+  // A notice about an agent ("agent:<session>") can take you to the window that session runs in
+  // (macOS): its editor window, or its terminal app. The notch's hover has one per agent.
+  const mac = navigator.userAgent.includes('Mac')
+  const session = mac ? /^agent:(.+)$/.exec(n.kind ?? '')?.[1] : undefined
+  const goTo = (id: string, name = 'this agent') => (
+    <button class="note-go" aria-label={`Go to ${name}'s window`} title={`Go to ${name}'s window`} onClick={(e) => {
+      e.stopPropagation()
+      invoke('debug_note', { text: `Go pressed for ${id}` })
+      // Where it runs isn't known yet (learned at the session's next prompt): DeviceTally's Agents instead.
+      // (false: macOS is asking for the folder first, and a card saying so took this one's place.)
+      invoke<boolean>('focus_agent', { id }).then((went) => { if (went) invoke('card_action', { open: false }) }, (err) => { invoke('debug_note', { text: `Go failed: ${err}` }); invoke('card_action', { open: true }) })
+    }}>Go<Icon k="jump" size={11} /></button>
+  )
+  const go = session && goTo(session)
   if (q.get('p') === 'island') {
     // The row beside the notch: the app's icon and what kind of notice on the left; how long it took, the place
     // switch and close on the right. Below the notch: the notice itself.
@@ -281,17 +284,52 @@ function NoticeCard() {
     const kind = ask || doubt ? 'waiting' : state
     const label = ask ? 'Permission' : n.kind === 'update' ? 'Update' : state === 'waiting' ? 'Needs you' : doubt ? doubt : state === 'done' ? 'Done' : state === 'working' ? 'Working' : 'DeviceTally'
     const stop = (f: () => void) => (e: Event) => { e.stopPropagation(); f() }
+    // The notch's hover: every agent in a row of its own (the body is the rows), each with its Go.
+    type AgentRow = { id: string; state: string; project: string; prompt: string }
+    let agents: AgentRow[] | null = null
+    if (n.kind?.startsWith('glance')) { try { agents = JSON.parse(n.body) as AgentRow[] } catch { agents = [] } }
+    const LABEL: Record<string, string> = { waiting: 'Needs you', working: 'Working', done: 'Done' }
+    const controls = (
+      <span class="isl-r">
+        {took && !agents && <span class="num">{took[2]}</span>}
+        <button class="isl-btn" aria-label="Show notifications at the top right" title="Show notifications at the top right" onClick={stop(() => invoke('set_notice_place', { place: 'side' }))}><Icon k="side" size={11} /></button>
+        {n.kind !== 'update' && <button class="isl-btn" aria-label={ask ? 'Answer in the terminal instead' : 'Close'} title={ask ? 'Answer in the terminal instead' : 'Close'}
+          onClick={stop(() => ask ? answer('terminal') : invoke('card_action', { open: false }))}><Icon k="close" size={11} /></button>}
+      </span>
+    )
+    const shape = { '--h': `${n.h ?? 60}px` }
+    if (agents) return (
+      <div class={`isl${open ? ' open' : ''}`} style={shape} role="alert" aria-label={n.title} onClick={() => invoke('card_action', { open: true })}>
+        <div class="isl-clip"><div class="isl-in">
+          <span class="isl-l"><img src="/icon.png" width="22" height="22" alt="" draggable={false} /><b>{agents.length > 1 ? `${agents.length} agents` : agents.length ? LABEL[agents[0].state] ?? 'Agent' : 'DeviceTally'}</b></span>
+          {controls}
+          {agents.length > 1 ? (
+            <div class="isl-list">
+              {agents.map((a) => (
+                <div class="isl-row" key={a.id}>
+                  <StateBadge state={a.state} solo />
+                  <span class="isl-row-text"><b>{a.project || 'An agent'}</b>{a.prompt && <span>{a.prompt}</span>}</span>
+                  <i class="isl-row-state">{LABEL[a.state]}</i>
+                  {mac && goTo(a.id, a.project || 'this agent')}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div class="isl-body">
+              {agents[0] && <StateBadge state={agents[0].state} solo />}
+              <div class="pp-note-text"><b>{agents[0] ? agents[0].project || 'An agent' : n.title}</b><span>{agents[0] ? agents[0].prompt || LABEL[agents[0].state] : 'Click to open DeviceTally'}</span></div>
+              {agents[0] && mac && <span class="isl-btns">{goTo(agents[0].id, agents[0].project || 'this agent')}</span>}
+            </div>
+          )}
+        </div></div>
+      </div>
+    )
     return (
-      <div class={`isl${open ? ' open' : ''}`} role={ask ? 'alertdialog' : 'alert'} aria-label={n.title} title={ask ? n.body : undefined}
+      <div class={`isl${open ? ' open' : ''}`} style={shape} role={ask ? 'alertdialog' : 'alert'} aria-label={n.title} title={ask ? n.body : undefined}
         onClick={() => { if (!ask && n.kind !== 'update') invoke('card_action', { open: true }) }}>
         <div class="isl-clip"><div class="isl-in">
           <span class="isl-l"><img src="/icon.png" width="22" height="22" alt="" draggable={false} /><b>{label}</b></span>
-          <span class="isl-r">
-            {took && <span class="num">{took[2]}</span>}
-            <button class="isl-btn" aria-label="Show notifications at the top right" title="Show notifications at the top right" onClick={stop(() => invoke('set_notice_place', { place: 'side' }))}><Icon k="side" size={11} /></button>
-            {n.kind !== 'update' && <button class="isl-btn" aria-label={ask ? 'Answer in the terminal instead' : 'Close'} title={ask ? 'Answer in the terminal instead' : 'Close'}
-              onClick={stop(() => ask ? answer('terminal') : invoke('card_action', { open: false }))}><Icon k="close" size={11} /></button>}
-          </span>
+          {controls}
           <div class="isl-body">
             {kind && <StateBadge state={kind} solo />}{text}
             {ask ? <span class="isl-btns"><button class="primary" onClick={stop(() => answer('allow'))}>Allow</button><button onClick={stop(() => answer('deny'))}>Deny</button></span>

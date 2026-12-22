@@ -283,6 +283,17 @@ html[data-place='island'], html[data-place='island'] body { background: transpar
 .isl-body { position: absolute; left: 16px; right: 16px; top: var(--nt); height: var(--h); padding-bottom: 4px; display: flex; align-items: center; gap: 12px; }
 .isl-body .pp-note-text b { font-size: 13.5px; color: #fff; }
 .isl-body .pp-note-text span { color: rgb(255 255 255 / 0.68); }
+/* The notch's hover with several agents: a row each (34 px), its own Go at the right. */
+.isl-list { position: absolute; left: 16px; right: 14px; top: var(--nt); height: var(--h); padding: 6px 0 10px; display: grid; grid-auto-rows: 34px; }
+.isl-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.isl-row .note-badge.solo { width: 20px; height: 20px; }
+.isl-row .note-badge.solo svg { width: 11px; height: 11px; }
+.isl-row-text { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; font-size: 13px; white-space: nowrap; overflow: hidden; }
+.isl-row-text b { flex: none; max-width: 46%; font-weight: 600; color: #fff; overflow: hidden; text-overflow: ellipsis; }
+.isl-row-text span { min-width: 0; color: rgb(255 255 255 / 0.6); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+.isl-row-state { flex: none; font-style: normal; font-size: 11.5px; color: rgb(255 255 255 / 0.55); }
+.isl-row .note-go { align-self: center; margin: 0; padding: 4px 10px 4px 11px; color: #fff; background: rgb(255 255 255 / 0.16); }
+.isl-row .note-go:hover { background: rgb(255 255 255 / 0.26); filter: none; }
 .isl-btns { flex: none; display: flex; gap: 6px; }
 .isl-btns button { border: 0; border-radius: 999px; padding: 6px 15px; font: inherit; font-size: 12px; font-weight: 500; color: #fff; background: rgb(255 255 255 / 0.16); }
 .isl-btns button:hover { background: rgb(255 255 255 / 0.26); }
