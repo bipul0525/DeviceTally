@@ -268,7 +268,9 @@ function NoticeCard() {
   const jump = (e: Event) => {
     e.stopPropagation()
     // Where it runs isn't known yet (learned at the session's next prompt): DeviceTally's Agents instead.
-    invoke('focus_agent', { id: session }).then(() => invoke('card_action', { open: false }), () => invoke('card_action', { open: true }))
+    invoke('debug_note', { text: `Go pressed for ${session}` })
+    // (false: macOS is asking for the folder first, and a card saying so took this one's place.)
+    invoke<boolean>('focus_agent', { id: session }).then((went) => { if (went) invoke('card_action', { open: false }) }, (err) => { invoke('debug_note', { text: `Go failed: ${err}` }); invoke('card_action', { open: true }) })
   }
   const go = session && <button class="note-go" aria-label="Go to this agent's window" title="Go to this agent's window" onClick={jump}>Go<Icon k="jump" size={11} /></button>
   if (q.get('p') === 'island') {

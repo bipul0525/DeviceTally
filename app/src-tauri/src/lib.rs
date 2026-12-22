@@ -366,24 +366,47 @@ fn opens_folder(app: &str) -> bool {
 /// Brings the app a session runs in to the front: an editor reopens the window that has the
 /// session's folder; a terminal just comes forward.
 #[tauri::command]
-async fn focus_agent(id: String) -> Result<(), String> {
+async fn focus_agent(app: AppHandle, id: String) -> Result<bool, String> {
     let s = activity::read(&agent_dir().join("activity")).into_iter().find(|s| s.id == id).ok_or("That session is gone.")?;
     #[cfg(target_os = "macos")]
     {
         if s.app.is_empty() {
             return Err("DeviceTally learns where a session runs at its next prompt.".into());
         }
-        let mut cmd = std::process::Command::new("open");
-        cmd.args(["-b", &s.app]);
-        if opens_folder(&s.app) && !s.cwd.is_empty() && std::path::Path::new(&s.cwd).is_dir() {
-            cmd.arg(&s.cwd);
+        let open = |args: Vec<String>| tokio::task::spawn_blocking(move || std::process::Command::new("open").args(args).output());
+        let debug = |what: &str, out: &std::process::Output| {
+            if std::env::var("DEVICETALLY_NOTCH_DEBUG").is_ok() {
+                eprintln!("jump debug: {what}: {} {}", out.status, String::from_utf8_lossy(&out.stderr).trim());
+            }
+        };
+        // With the folder first (the folder is never looked at from here: `open` does that). The
+        // first time after an install or an update, macOS may ask whether DeviceTally may use
+        // the folder (Desktop, Documents, Downloads…) and `open` waits for the answer, with the
+        // question possibly behind a full-screen app. Not waited for: the app comes forward at
+        // once, the right window follows when the question is answered, and a card says so.
+        let mut asked = false;
+        if opens_folder(&s.app) && !s.cwd.is_empty() {
+            match tokio::time::timeout(Duration::from_millis(900), open(vec!["-b".into(), s.app.clone(), s.cwd.clone()])).await {
+                Ok(Ok(Ok(out))) => {
+                    debug("with the folder", &out);
+                    if out.status.success() {
+                        return Ok(true);
+                    }
+                }
+                Ok(_) => {}
+                Err(_) => asked = true,
+            }
         }
-        let ok = tokio::task::spawn_blocking(move || cmd.status()).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?.success();
-        return if ok { Ok(()) } else { Err("That app couldn't be opened.".into()) };
+        let out = open(vec!["-b".into(), s.app.clone()]).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+        debug(if asked { "the app only (the folder is waiting for macOS's question)" } else { "the app only" }, &out);
+        if asked {
+            show_card_as(&app, "macOS is asking for permission", "Allow DeviceTally to use the folder this project is in, so Go can show its window.", "", 12);
+        }
+        return if out.status.success() { Ok(!asked) } else { Err("That app couldn't be opened.".into()) };
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = s;
+        let _ = (s, app);
         Err("Jumping to a session's window works on macOS for now.".into())
     }
 }
@@ -3672,6 +3695,18 @@ pub fn run() {
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(Duration::from_secs(4)).await;
                     show_card_as(&h, "devicetally finished", "A sample notice · took 12 min", "", 5);
+                });
+            }
+            // Support check (DEVICETALLY_JUMP_SELFTEST, with DEVICETALLY_NOTCH_DEBUG): what the notch's
+            // Go button does, by itself, 8 s after start.
+            #[cfg(target_os = "macos")]
+            if std::env::var("DEVICETALLY_JUMP_SELFTEST").is_ok() {
+                let handle = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(8)).await;
+                    let (title, body, session) = glance(now_ms());
+                    eprintln!("jump selftest: the notch would say {title:?} / {body:?}, session {session:?}");
+                    eprintln!("jump selftest: {:?}", focus_agent(handle.clone(), session).await);
                 });
             }
             let local = !local_build_line(&handle).is_empty();

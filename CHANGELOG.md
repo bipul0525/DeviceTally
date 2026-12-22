@@ -3,6 +3,8 @@
 ## 2.4.1
 
 - **Fixed: Go did nothing visible in editors DeviceTally didn't know by name** (Antigravity, Kiro, Trae and other new ones). Only the app came forward, with whichever window it had in front, so with two projects open you stayed where you were. Every app except the known terminals is now given the session's folder, so the window with that project comes to the front.
+- **Fixed: Go did nothing at all after an install or an update** when the project is in Desktop, Documents or Downloads. macOS asks once whether DeviceTally may use that folder, the question can sit behind a full-screen app, and Go waited for the answer. Go no longer waits: the app comes forward at once, a card says macOS is asking, and the right window follows when you allow it.
+- For support: `DEVICETALLY_JUMP_SELFTEST=1` (with `DEVICETALLY_NOTCH_DEBUG=1`) runs the Go action by itself 8 s after start and prints what happened.
 
 ## 2.4.0
 
