@@ -18,7 +18,9 @@ import (
 	"syscall"
 	"time"
 
+	"devicetally/agent/internal/activity"
 	"devicetally/agent/internal/alert"
+	"devicetally/agent/internal/filter"
 	"devicetally/agent/internal/hooks"
 	"devicetally/agent/internal/state"
 )
@@ -108,9 +110,19 @@ func approveHook(in io.Reader, out io.Writer) {
 		return // a question needs answers typed in, not a button
 	}
 	host, _ := os.Hostname()
-	project := filepath.Base(req.Cwd)
-	if req.Cwd == "" {
-		project = "Claude Code"
+	// The project as the session is known everywhere else (named when it started), not the
+	// folder the agent is in for this one command: after a `cd` that is a subfolder.
+	project := "Claude Code"
+	var known struct {
+		Project string `json:"project"`
+	}
+	if b, err := os.ReadFile(filepath.Join(activity.Dir(state.Dir()), req.Session+".json")); err == nil && req.Session != "" {
+		json.Unmarshal(b, &known)
+	}
+	if known.Project != "" {
+		project = known.Project
+	} else if req.Cwd != "" {
+		project = filepath.Base(filter.ProjectRoot(req.Cwd))
 	}
 	// A hook installed by an older version is stopped by Claude Code sooner: keep inside that.
 	wait := approveWait

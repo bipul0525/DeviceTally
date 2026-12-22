@@ -32,6 +32,32 @@ func ProjectKey(cwd string) (key, name string) {
 	return "local/" + base, base
 }
 
+// ProjectRoot is the folder a session's project lives in, for the name people know it by: the
+// repository the folder is in (not the subfolder Claude Code was started in, or moved into), the
+// repository a worktree belongs to, else the folder itself. A home folder kept in git (dotfiles)
+// is not a project.
+func ProjectRoot(cwd string) string {
+	if cwd == "" {
+		return ""
+	}
+	// Claude Code's agent worktrees (<repo>/.claude/worktrees/<name>) belong to <repo>.
+	if i := strings.Index(filepath.ToSlash(cwd), "/.claude/worktrees/"); i > 0 {
+		cwd = cwd[:i]
+	}
+	root, _ := gitOrigin(cwd)
+	if home, _ := os.UserHomeDir(); root == "" || root == home || filepath.Dir(root) == root {
+		return cwd
+	}
+	// A git worktree made elsewhere: its ".git" is a file naming <repository>/.git/worktrees/<name>.
+	if b, err := os.ReadFile(filepath.Join(root, ".git")); err == nil {
+		gd := filepath.ToSlash(strings.TrimSpace(strings.TrimPrefix(string(b), "gitdir:")))
+		if i := strings.Index(gd, "/.git/worktrees/"); i > 0 {
+			return filepath.FromSlash(gd[:i])
+		}
+	}
+	return root
+}
+
 var scpLike = regexp.MustCompile(`^(?:[^@/]+@)?([^:/]+):(.+)$`)
 
 func NormalizeRemote(u string) string {

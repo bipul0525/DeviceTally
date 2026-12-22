@@ -224,7 +224,7 @@ func TestKeepsTheStartFolderAndTheAppItRunsIn(t *testing.T) {
 	}
 	Record(dir, Hook{Event: "Stop", SessionID: "s1", App: "com.mitchellh.ghostty"}, 3000) // resumed in another terminal
 	b, _ := os.ReadFile(filepath.Join(dir, "s1.json"))
-	if want := `{"state":"done","since":3000,"project":"shop","cwd":"/work/shop","app":"com.mitchellh.ghostty","started":1000}`; string(b) != want {
+	if want := `{"state":"done","since":3000,"project":"shop","cwd":"/work/shop","root":"/work/shop","app":"com.mitchellh.ghostty","started":1000}`; string(b) != want {
 		t.Fatalf("got %s\nwant %s", b, want)
 	}
 	if s := List(dir); len(s) != 1 || s[0].Cwd != "/work/shop" || s[0].App != "com.mitchellh.ghostty" {
@@ -238,5 +238,50 @@ func TestKeepsTheStartFolderAndTheAppItRunsIn(t *testing.T) {
 	// An event that changes nothing returns the session as it stands.
 	if got := Record(dir, Hook{Event: "Notification", SessionID: "s1", Kind: "idle_prompt"}, 4000); got.State != "done" || got.Since != 3000 {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// The name on a notice must be the project the person knows, whatever folder the agent is in when
+// its record is made: the repository's folder, also for a session started in a subfolder, for one
+// whose record is made anew after a `cd`, and for an agent worktree.
+func TestProjectIsNamedAfterItsRepository(t *testing.T) {
+	work := t.TempDir()
+	repo := filepath.Join(work, "shop")
+	os.MkdirAll(filepath.Join(repo, ".git"), 0o700)
+	os.MkdirAll(filepath.Join(repo, "app", "src"), 0o700)
+	os.MkdirAll(filepath.Join(repo, ".claude", "worktrees", "agent-a1b2"), 0o700)
+	os.MkdirAll(filepath.Join(work, "notes"), 0o700) // not a repository
+	dir := t.TempDir()
+
+	// Started in a subfolder of the repository.
+	Record(dir, Hook{Event: "UserPromptSubmit", SessionID: "sub", Cwd: filepath.Join(repo, "app")}, 1000)
+	if s := read(t, dir, "sub"); s.Project != "shop" || s.Root != repo || s.Cwd != filepath.Join(repo, "app") {
+		t.Fatalf("started in shop/app: %+v", s)
+	}
+	// An agent's worktree belongs to its repository.
+	Record(dir, Hook{Event: "UserPromptSubmit", SessionID: "wt", Cwd: filepath.Join(repo, ".claude", "worktrees", "agent-a1b2")}, 1000)
+	if s := read(t, dir, "wt"); s.Project != "shop" {
+		t.Fatalf("worktree: %+v", s)
+	}
+	// A git worktree made elsewhere names its repository in its .git file.
+	other := filepath.Join(work, "shop-fix")
+	os.MkdirAll(other, 0o700)
+	os.WriteFile(filepath.Join(other, ".git"), []byte("gitdir: "+filepath.ToSlash(repo)+"/.git/worktrees/shop-fix\n"), 0o600)
+	Record(dir, Hook{Event: "UserPromptSubmit", SessionID: "gwt", Cwd: other}, 1000)
+	if s := read(t, dir, "gwt"); s.Project != "shop" {
+		t.Fatalf("git worktree: %+v", s)
+	}
+	// No repository: the folder itself.
+	Record(dir, Hook{Event: "UserPromptSubmit", SessionID: "plain", Cwd: filepath.Join(work, "notes")}, 1000)
+	if s := read(t, dir, "plain"); s.Project != "notes" {
+		t.Fatalf("no repository: %+v", s)
+	}
+	// The record is made anew in the middle of a session (it was cleared), while the agent sits in
+	// a deep subfolder: the transcript still says where the session started.
+	tr := filepath.Join(work, "t.jsonl")
+	os.WriteFile(tr, []byte(`{"type":"summary"}`+"\n"+`{"type":"user","cwd":"`+filepath.ToSlash(repo)+`"}`+"\n"), 0o600)
+	Record(dir, Hook{Event: "Stop", SessionID: "anew", Cwd: filepath.Join(repo, "app", "src"), Transcript: tr}, 5000)
+	if s := read(t, dir, "anew"); s.Project != "shop" || filepath.ToSlash(s.Cwd) != filepath.ToSlash(repo) {
+		t.Fatalf("made anew after a cd: %+v", s)
 	}
 }

@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"devicetally/agent/internal/activity"
 	"devicetally/agent/internal/alert"
 	"devicetally/agent/internal/audit"
 	"devicetally/agent/internal/hooks"
@@ -202,6 +203,26 @@ func TestApproveHookAsksThePhoneOnlyWhenAway(t *testing.T) {
 	approveHook(strings.NewReader(in), &out)
 	if out.Len() != 0 || time.Since(start) > time.Second {
 		t.Fatal("app not running: no answer, at once")
+	}
+	// The card names the project the session is known by, not the subfolder the agent is in for
+	// this one command.
+	ln3, _ := net.Listen("tcp", "127.0.0.1:0")
+	defer ln3.Close()
+	os.WriteFile(filepath.Join(dir, "app.json"), []byte(fmt.Sprintf(`{"port":%d,"token":"tok"}`, ln3.Addr().(*net.TCPAddr).Port)), 0o600)
+	named := make(chan string, 1)
+	go func() {
+		if conn, err := ln3.Accept(); err == nil {
+			line, _ := bufio.NewReader(conn).ReadString('\n')
+			named <- line
+			fmt.Fprintln(conn, `{"answer":"terminal"}`)
+			conn.Close()
+		}
+	}()
+	activity.Record(activity.Dir(dir), activity.Hook{Event: "UserPromptSubmit", SessionID: "s9", Cwd: "/home/me/web-app"}, 1000)
+	out.Reset()
+	approveHook(strings.NewReader(`{"hook_event_name":"PermissionRequest","session_id":"s9","tool_name":"Bash","tool_input":{"command":"cargo test"},"cwd":"/home/me/web-app/app/src-tauri"}`), &out)
+	if got := <-named; !strings.Contains(got, `"project":"web-app"`) {
+		t.Fatalf("the card's project after a cd: %s", got)
 	}
 	// The request follows you. Away, so the phone is asked (it doesn't answer); then you're back:
 	// the phone's wait ends and the card asks.

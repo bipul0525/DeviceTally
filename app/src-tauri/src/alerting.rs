@@ -67,7 +67,8 @@ pub struct Event {
 impl Studio {
     /// The rule for a project: its own, else "every other project", else the switches from before 2.0.
     pub fn rule(&self, project: &str, legacy: &crate::menubar::Alerts) -> Rule {
-        if let Some(r) = self.rules.get(project).or_else(|| self.rules.get("")) {
+        // (A project shown with its parent folder, "client-a/web", keeps the rule set for "web".)
+        if let Some(r) = self.rules.get(project).or_else(|| project.rsplit('/').next().and_then(|n| self.rules.get(n))).or_else(|| self.rules.get("")) {
             return r.clone();
         }
         Rule {
@@ -322,7 +323,7 @@ mod tests {
     use super::*;
 
     fn sess(id: &str, state: &str, since: i64, started: i64) -> Session {
-        Session { state: state.into(), since, project: "web".into(), tool: String::new(), started, id: id.into(), prompt: "fix it".into(), transcript: String::new(), cwd: String::new(), app: String::new() }
+        Session { state: state.into(), since, project: "web".into(), tool: String::new(), started, id: id.into(), prompt: "fix it".into(), transcript: String::new(), cwd: String::new(), root: String::new(), app: String::new() }
     }
 
     #[test]

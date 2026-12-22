@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"devicetally/agent/internal/filter"
 )
 
 // Hook is the part of a Claude Code hook's input used here.
@@ -34,6 +36,7 @@ type Status struct {
 	Since   int64  `json:"since"` // ms
 	Project string `json:"project"`
 	Cwd     string `json:"cwd,omitempty"`     // the folder the session started in
+	Root    string `json:"root,omitempty"`    // the folder of its project (the repository `cwd` is in): what `project` names
 	App     string `json:"app,omitempty"`     // the app it runs in, to bring its window forward: com.apple.Terminal, com.microsoft.VSCode (macOS); elsewhere TERM_PROGRAM
 	Tool    string `json:"tool,omitempty"`    // "" = Claude Code, "codex"
 	Started int64  `json:"started,omitempty"` // ms, when the current task began (the prompt)
@@ -102,12 +105,24 @@ func Record(dir string, h Hook, now int64) (next Status) {
 	}
 	next.Since = now
 	next.Tool = h.Tool
-	// The project is where the session started: a later `cd` into a subfolder isn't another project.
-	if h.Cwd != "" && prev.Project == "" {
-		next.Project = filepath.Base(h.Cwd)
-	}
-	if h.Cwd != "" && prev.Cwd == "" {
-		next.Cwd = h.Cwd
+	// The project is named once, from where the session started: the folder its transcript
+	// records first (the hook's own folder is where the agent is now, which after a `cd` is a
+	// subfolder, and this record can be made anew in the middle of a session). Its name is the
+	// repository that folder is in, so a session started in <repo>/app is still <repo>.
+	if prev.Project == "" || prev.Cwd == "" {
+		start := h.Cwd
+		if c := Cwd(next.Transcript); c != "" {
+			start = c
+		} else if c := Cwd(h.Transcript); c != "" {
+			start = c
+		}
+		if start != "" && prev.Cwd == "" {
+			next.Cwd = start
+		}
+		if start != "" && prev.Project == "" {
+			next.Root = filter.ProjectRoot(start)
+			next.Project = filepath.Base(next.Root)
+		}
 	}
 	if h.App != "" {
 		next.App = h.App

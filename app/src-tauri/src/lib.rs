@@ -381,13 +381,21 @@ fn ide_folders() -> Vec<String> {
     out
 }
 
-/// The folder to ask the editor for, so the window that has the session comes forward: the
-/// session's own folder, or the folder a window has open that it lies in (the session was
-/// started in a subfolder of the project the window shows; asking for the subfolder would open a
-/// new window for it). The deepest such folder when several windows fit.
+/// The folder to ask the editor for, so the window that has the session comes forward (asking
+/// for a folder no window has open makes the editor open a new window for it):
+/// 1. the folder a window has open that the session's start folder lies in, the deepest when
+///    several fit (`open`: what Claude Code's editor extension notes per window);
+/// 2. no window known for it: the project's folder (`root`, the repository), which is what an
+///    editor window nearly always has open, also when the session was started in a subfolder;
+/// 3. the start folder itself when nothing else is known.
 #[cfg(any(target_os = "macos", test))]
-fn window_folder(cwd: &str, open: &[String]) -> String {
-    open.iter().map(|f| f.trim_end_matches('/')).filter(|f| !f.is_empty() && (cwd == *f || cwd.starts_with(&format!("{f}/")))).max_by_key(|f| f.len()).unwrap_or(cwd).to_string()
+fn window_folder(cwd: &str, root: &str, open: &[String]) -> String {
+    let within = |f: &str| cwd == f || cwd.starts_with(&format!("{f}/"));
+    if let Some(f) = open.iter().map(|f| f.trim_end_matches('/')).filter(|f| !f.is_empty() && within(f)).max_by_key(|f| f.len()) {
+        return f.to_string();
+    }
+    let root = root.trim_end_matches('/');
+    if !root.is_empty() && within(root) { root } else { cwd }.to_string()
 }
 
 /// Whether an app (by bundle identifier) has a window on the screen that is showing now. None: it
@@ -478,7 +486,7 @@ async fn focus_agent(app: AppHandle, id: String) -> Result<bool, String> {
         // once, the right window follows when the question is answered, and a card says so.
         let mut asked = false;
         if opens_folder(&s.app) && !s.cwd.is_empty() {
-            let folder = window_folder(&s.cwd, &ide_folders());
+            let folder = window_folder(&s.cwd, &s.root, &ide_folders());
             match tokio::time::timeout(Duration::from_millis(900), open(vec!["-b".into(), s.app.clone(), folder])).await {
                 Ok(Ok(Ok(out))) => {
                     debug("with the folder", &out);
@@ -4068,12 +4076,15 @@ mod jump_tests {
         let open = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         let f = super::window_folder;
         // A session in a subfolder of the project a window shows: that window, not a new one.
-        assert_eq!(f("/p/shop/api", &open(&["/p/shop", "/p/blog"])), "/p/shop");
+        assert_eq!(f("/p/shop/api", "/p/shop", &open(&["/p/shop", "/p/blog"])), "/p/shop");
         // Its own window when there is one, even inside another window's folder.
-        assert_eq!(f("/p/shop/api", &open(&["/p", "/p/shop/api/"])), "/p/shop/api");
-        // No window known for it (a terminal, or the extension isn't there): its own folder.
-        assert_eq!(f("/p/shop", &open(&["/p/shopping", "/p/blog"])), "/p/shop");
-        assert_eq!(f("/p/shop", &[]), "/p/shop");
+        assert_eq!(f("/p/shop/api", "/p/shop", &open(&["/p", "/p/shop/api/"])), "/p/shop/api");
+        // No window known for it (the extension isn't there): the project's folder, not the subfolder.
+        assert_eq!(f("/p/shop/api", "/p/shop", &open(&["/p/shopping", "/p/blog"])), "/p/shop");
+        assert_eq!(f("/p/shop", "/p/shop", &[]), "/p/shop");
+        // From an older tracker (no project folder known), or a root that isn't above it: the start folder.
+        assert_eq!(f("/p/shop/api", "", &[]), "/p/shop/api");
+        assert_eq!(f("/p/shop/api", "/q/other", &[]), "/p/shop/api");
     }
 
     #[test]

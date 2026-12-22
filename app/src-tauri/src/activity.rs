@@ -23,6 +23,8 @@ pub struct Session {
     #[serde(default)]
     pub cwd: String, // the folder the session started in ("" = unknown)
     #[serde(default)]
+    pub root: String, // the folder of its project: the repository `cwd` is in ("" = from an older tracker)
+    #[serde(default)]
     pub app: String, // the app it runs in (macOS bundle identifier, else TERM_PROGRAM; "" = unknown)
 }
 
@@ -200,8 +202,35 @@ pub fn read(dir: &Path) -> Vec<Session> {
             s.id = e.path().file_stem()?.to_string_lossy().into_owned();
             settle(s)
         })
-        .collect()
+        .collect::<Vec<_>>()
+        .pipe(tell_apart)
 }
+
+/// Two projects whose folders have the same name (client-a/web and client-b/web) would show as
+/// one: each then carries the folder it is in ("client-a/web"). Sessions of one project keep its
+/// plain name.
+fn tell_apart(mut list: Vec<Session>) -> Vec<Session> {
+    let place = |s: &Session| if s.root.is_empty() { s.cwd.clone() } else { s.root.clone() };
+    let mut places: std::collections::BTreeMap<String, std::collections::BTreeSet<String>> = Default::default();
+    for s in list.iter().filter(|s| !s.project.is_empty() && !place(s).is_empty()) {
+        places.entry(s.project.clone()).or_default().insert(place(s));
+    }
+    for s in list.iter_mut() {
+        if places.get(&s.project).is_some_and(|p| p.len() > 1) {
+            if let Some(parent) = Path::new(&place(s)).parent().and_then(|p| p.file_name()) {
+                s.project = format!("{}/{}", parent.to_string_lossy(), s.project);
+            }
+        }
+    }
+    list
+}
+
+trait Pipe: Sized {
+    fn pipe<T>(self, f: impl FnOnce(Self) -> T) -> T {
+        f(self)
+    }
+}
+impl<T> Pipe for T {}
 
 /// Claude Code runs no hook when a turn is stopped (Esc, the stop button, declining a permission in
 /// the VS Code extension) or when a permission prompt is answered. The transcript tells: a stopped
@@ -273,10 +302,24 @@ pub fn dot(sessions: &[Session], now: i64, seen: i64) -> Option<Dot> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn projects_with_the_same_folder_name_are_told_apart() {
+        let s = |id: &str, project: &str, root: &str, cwd: &str| super::Session { id: id.into(), project: project.into(), root: root.into(), cwd: cwd.into(), ..Default::default() };
+        let out = super::tell_apart(vec![
+            s("a", "web", "/work/client-a/web", "/work/client-a/web/app"),
+            s("b", "web", "/work/client-b/web", "/work/client-b/web"),
+            s("c", "web", "/work/client-a/web", "/work/client-a/web"), // the same project twice: the same name
+            s("d", "api", "/work/api", "/work/api"),
+            s("e", "notes", "", "/home/me/notes"), // from an older tracker: its start folder
+            s("f", "notes", "", "/home/me/notes"),
+        ]);
+        assert_eq!(out.iter().map(|s| s.project.as_str()).collect::<Vec<_>>(), vec!["client-a/web", "client-b/web", "client-a/web", "api", "notes", "notes"]);
+    }
+
     use super::*;
 
     fn s(state: &str, since: i64) -> Session {
-        Session { state: state.into(), since, project: "p".into(), tool: String::new(), started: 0, id: "s".into(), prompt: String::new(), transcript: String::new(), cwd: String::new(), app: String::new() }
+        Session { state: state.into(), since, project: "p".into(), tool: String::new(), started: 0, id: "s".into(), prompt: String::new(), transcript: String::new(), cwd: String::new(), root: String::new(), app: String::new() }
     }
 
     #[test]
@@ -304,7 +347,7 @@ mod tests {
     #[test]
     fn changes_are_new_states_and_closed_sessions() {
         let now = 100_000_000;
-        let s = |id: &str, state: &str, since: i64| Session { state: state.into(), since, project: "p".into(), tool: String::new(), started: 0, id: id.into(), prompt: String::new(), transcript: String::new(), cwd: String::new(), app: String::new() };
+        let s = |id: &str, state: &str, since: i64| Session { state: state.into(), since, project: "p".into(), tool: String::new(), started: 0, id: id.into(), prompt: String::new(), transcript: String::new(), cwd: String::new(), root: String::new(), app: String::new() };
         let mut seen = Seen::new();
         seen.insert("a".into(), ("working".into(), now - 5000));
         seen.insert("b".into(), ("working".into(), now - 9000));
@@ -316,7 +359,7 @@ mod tests {
     #[test]
     fn alerts_once_per_change_and_skip_quick_tasks() {
         let now = 100_000_000;
-        let sess = |id: &str, state: &str, started: i64| Session { state: state.into(), since: now, project: "devicetally".into(), tool: String::new(), started, id: id.into(), prompt: String::new(), transcript: String::new(), cwd: String::new(), app: String::new() };
+        let sess = |id: &str, state: &str, started: i64| Session { state: state.into(), since: now, project: "devicetally".into(), tool: String::new(), started, id: id.into(), prompt: String::new(), transcript: String::new(), cwd: String::new(), root: String::new(), app: String::new() };
         let mut seen = Seen::new();
         let mut log = vec![];
         // Starting the app: old states are recorded, not announced.
@@ -344,7 +387,7 @@ mod tests {
         std::fs::write(dir.join("a.json"), r#"{"state":"done","since":5,"project":"devicetally"}"#).unwrap();
         std::fs::write(dir.join("b.json.tmp"), "partial").unwrap();
         std::fs::write(dir.join("c.json"), "not json").unwrap();
-        assert_eq!(read(&dir), vec![Session { state: "done".into(), since: 5, project: "devicetally".into(), tool: String::new(), started: 0, id: "a".into(), prompt: String::new(), transcript: String::new(), cwd: String::new(), app: String::new() }]);
+        assert_eq!(read(&dir), vec![Session { state: "done".into(), since: 5, project: "devicetally".into(), tool: String::new(), started: 0, id: "a".into(), prompt: String::new(), transcript: String::new(), cwd: String::new(), root: String::new(), app: String::new() }]);
         std::fs::remove_dir_all(dir).ok();
     }
 
