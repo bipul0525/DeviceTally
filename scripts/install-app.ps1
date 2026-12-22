@@ -27,7 +27,11 @@
     $got = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
     if (-not $want -or $got -ne $want.ToLower()) { Remove-Item $exe -ErrorAction SilentlyContinue; throw "The download does not match the release's checksum; nothing was installed." }
     Write-Host "Checked: the download matches the release's checksum."
-  } else { Write-Host '(This release has no checksum list: the download was not checked.)' }
+  } elseif ([version]($rel.tag_name -replace '^v', '' -replace '[^0-9.].*$', '') -ge [version]'2.4.1') {
+    # From 2.4.1 every release has the list; it is written last, so this one is still being published.
+    Remove-Item $exe -ErrorAction SilentlyContinue
+    throw "DeviceTally $($rel.tag_name) is still being published (its checksum list isn't there yet). Try again in a few minutes; nothing was installed."
+  } else { Write-Host "(DeviceTally $($rel.tag_name) has no checksum list: the download was not checked.)" }
   Get-Process DeviceTally -ErrorAction SilentlyContinue | Stop-Process -Force
   Start-Process $exe -ArgumentList '/S' -Wait
   Remove-Item $exe -ErrorAction SilentlyContinue

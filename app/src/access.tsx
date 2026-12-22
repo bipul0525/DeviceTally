@@ -19,8 +19,8 @@ const Row = ({ title, why, children }: { title: string; why: ComponentChildren; 
   <div class="field access-row"><span><b>{title}</b><div class="hint" style={{ margin: '2px 0 0' }}>{why}</div></span><span class="btn-row">{children}</span></div>
 )
 
-/** The rows. `first`: on first run, "Open at login" is a choice kept in `login` until Continue. */
-function Rows({ first, login, setLogin }: { first?: boolean; login: boolean; setLogin: (on: boolean) => void }) {
+/** The rows. */
+function Rows({ login, setLogin }: { login: boolean; setLogin: (on: boolean) => void }) {
   const [st, setSt] = useState<Status | null>(null)
   const [err, setErr] = useState('')
   const load = (ask: string[] = []) => invoke<Status>('access_status', { ask }).then(setSt, () => {})
@@ -66,7 +66,7 @@ function Rows({ first, login, setLogin }: { first?: boolean; login: boolean; set
         </Row>
       )}
       <Row title="Open at login" why="So agent alerts work after a restart, without opening DeviceTally first.">
-        <input type="checkbox" aria-label="Open at login" checked={login} onChange={(e) => { const on = e.currentTarget.checked; setLogin(on); if (!first) (on ? enable() : disable()).catch(() => {}) }} />
+        <input type="checkbox" aria-label="Open at login" checked={login} onChange={(e) => { const on = e.currentTarget.checked; setLogin(on); (on ? enable() : disable()).catch(() => {}) }} />
       </Row>
       {st.mac && (
         <Row title="Full Disk Access (optional)" why="Only for Storage, to measure folders macOS guards, such as Mail and Safari data. Agents, proof of done and Go don't need it.">
@@ -93,9 +93,9 @@ export function AccessGroup() {
 
 /** The last step of first run: the same rows, before anything is asked of macOS. */
 export function AccessStep({ done }: { done: () => void }) {
+  // On since set-up finished a moment ago (see Onboarding); the switch here turns it off at once.
   const [login, setLogin] = useState(true)
   const finish = () => {
-    (login ? enable() : disable()).catch(() => {})
     done()
     // What DeviceTally is for, on your own screen in the first minute: a "done" backed by its
     // tests, then one that isn't. (Samples; Alerts → Try a notification shows them again.)
@@ -106,7 +106,7 @@ export function AccessStep({ done }: { done: () => void }) {
   return (
     <div class="ob">
       <div class="ob-hero"><Logo size={56} /><h1>What DeviceTally uses on this computer</h1><p class="quiet">Each one says why. Skip any of them now and change it later in Settings → Permissions.</p></div>
-      <div class="card ob-dock"><Rows first login={login} setLogin={setLogin} /></div>
+      <div class="card ob-dock"><Rows login={login} setLogin={setLogin} /></div>
       <p class="quiet" style={{ textAlign: 'center', margin: 0 }}>{NEVER}</p>
       <div class="actions" style={{ justifyContent: 'center' }}><button class="btn primary" onClick={finish}>Continue</button></div>
     </div>

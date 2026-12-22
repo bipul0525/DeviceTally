@@ -484,10 +484,11 @@ async fn focus_agent(app: AppHandle, id: String) -> Result<bool, String> {
         // the folder (Desktop, Documents, Downloads…) and `open` waits for the answer, with the
         // question possibly behind a full-screen app. Not waited for: the app comes forward at
         // once, the right window follows when the question is answered, and a card says so.
-        let mut asked = false;
+        let mut waiting = None;
         if opens_folder(&s.app) && !s.cwd.is_empty() {
             let folder = window_folder(&s.cwd, &s.root, &ide_folders());
-            match tokio::time::timeout(Duration::from_millis(900), open(vec!["-b".into(), s.app.clone(), folder])).await {
+            let mut with = open(vec!["-b".into(), s.app.clone(), folder]);
+            match tokio::time::timeout(Duration::from_millis(900), &mut with).await {
                 Ok(Ok(Ok(out))) => {
                     debug("with the folder", &out);
                     if out.status.success() {
@@ -496,17 +497,29 @@ async fn focus_agent(app: AppHandle, id: String) -> Result<bool, String> {
                     }
                 }
                 Ok(_) => {}
-                Err(_) => asked = true,
+                Err(_) => waiting = Some(with),
             }
         }
         let out = open(vec!["-b".into(), s.app.clone()]).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
-        debug(if asked { "the app only (the folder is waiting for macOS's question)" } else { "the app only" }, &out);
-        if asked {
-            show_card_as(&app, "macOS is asking for permission", "Allow DeviceTally to use the folder this project is in, so Go can show its window.", "", 12);
-        } else if out.status.success() {
-            check_followed(&app, &s.app);
+        debug(if waiting.is_some() { "the app only (the folder is taking its time)" } else { "the app only" }, &out);
+        if !out.status.success() {
+            return Err("That app couldn't be opened.".into());
         }
-        return if out.status.success() { Ok(!asked) } else { Err("That app couldn't be opened.".into()) };
+        match waiting {
+            // Slow is not yet a question from macOS (an editor starting cold takes a moment too):
+            // the card comes only when the folder is still waiting three seconds on.
+            Some(with) => {
+                let (app, bundle) = (app.clone(), s.app.clone());
+                tauri::async_runtime::spawn(async move {
+                    match tokio::time::timeout(Duration::from_secs(3), with).await {
+                        Ok(_) => check_followed(&app, &bundle),
+                        Err(_) => show_card_as(&app, "macOS is asking for permission", "Allow DeviceTally to use the folder this project is in, so Go can show its window.", "", 12),
+                    }
+                });
+            }
+            None => check_followed(&app, &s.app),
+        }
+        return Ok(true);
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -733,8 +746,11 @@ fn plan_limits(state: State<'_, AppState>) -> Option<alerting::Limits> {
 /// Projects seen lately (sessions now and finished tasks), for the alert grid's rows.
 #[tauri::command]
 fn recent_projects(state: State<'_, AppState>) -> Vec<String> {
-    let mut v: Vec<String> = activity::read(&agent_dir().join("activity")).into_iter().map(|s| s.project).collect();
-    v.extend(state.agent_log.lock().unwrap().iter().map(|f| f.project.clone()));
+    // By the plain name: "client-a/web" is only how two same-named projects are told apart while
+    // both run, and a rule kept under it would stop matching afterwards.
+    let plain = |p: String| p.rsplit('/').next().unwrap_or_default().to_string();
+    let mut v: Vec<String> = activity::read(&agent_dir().join("activity")).into_iter().map(|s| plain(s.project)).collect();
+    v.extend(state.agent_log.lock().unwrap().iter().map(|f| plain(f.project.clone())));
     v.retain(|p| !p.is_empty());
     let mut seen = std::collections::HashSet::new();
     v.retain(|p| seen.insert(p.clone()));
@@ -1291,6 +1307,11 @@ objc2::define_class!(
                         let tap: objc2::rc::Retained<objc2::runtime::AnyObject> = objc2::msg_send![objc2::class!(NSHapticFeedbackManager), defaultPerformer];
                         let _: () = objc2::msg_send![&*tap, performFeedbackPattern: 1isize, performanceTime: 0usize];
                     }
+                    // Only as the island: its rows are drawn there (the screen with the notch may
+                    // no longer be the one with the menu bar).
+                    if notch_span().is_none() {
+                        return;
+                    }
                     let (title, rows, n) = glance(now_ms());
                     show_card_as(&a, &title, &rows, &format!("glance:{n}"), 5);
                 });
@@ -1414,6 +1435,11 @@ fn island_height(kind: &str) -> f64 {
 /// button, "glance:<rows>" the notch's hover (its body is the agents as JSON), "approve:<id>"),
 /// shown for `secs` seconds.
 fn show_card_as(app: &AppHandle, title: &str, body: &str, kind: &str, secs: u64) {
+    show_card_in(app, title, body, kind, secs, false)
+}
+
+/// `again`: the second try after the kept window, made for another place, was asked to close.
+fn show_card_in(app: &AppHandle, title: &str, body: &str, kind: &str, secs: u64, again: bool) {
     // A permission prompt waiting for Allow or Deny keeps the card.
     if !kind.starts_with("approve:") && approve::waiting(app) {
         return;
@@ -1463,16 +1489,23 @@ fn show_card_as(app: &AppHandle, title: &str, body: &str, kind: &str, secs: u64)
         // island, the capsule or the side card): another screen arrangement since then, and it is
         // closed and this notice comes a moment later in a new one.
         let made_for = |w: &tauri::WebviewWindow| w.url().ok().and_then(|u| u.query().map(|q| q.split('&').find_map(|kv| kv.strip_prefix("p=")).unwrap_or("").to_string())).unwrap_or_default();
+        let page = format!("view=card&t={}&b={}&k={}&p={}", pct(&title), pct(&body), pct(&kind), place);
         if let Some(old) = app2.get_webview_window("card").filter(|w| made_for(w) != place.split('&').next().unwrap_or("")) {
-            close_floating(&old);
-            let (a, t, b, k) = (app2.clone(), title.clone(), body.clone(), kind.clone());
-            tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(300)).await;
-                if a.get_webview_window("card").is_none() {
-                    show_card_as(&a, &t, &b, &k, secs);
-                }
-            });
-            return;
+            if !again {
+                close_floating(&old);
+                let (a, t, b, k) = (app2.clone(), title.clone(), body.clone(), kind.clone());
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    show_card_in(&a, &t, &b, &k, secs, true);
+                });
+                return;
+            }
+            // It could not be closed (macOS keeps a window something still watches, see `unfloat`),
+            // or is slow to go: the notice shows in it all the same, its page loaded for the new place.
+            if let Ok(mut url) = old.url() {
+                url.set_query(Some(&page));
+                let _ = old.navigate(url);
+            }
         }
         let w = match app2.get_webview_window("card") {
             Some(w) => {
@@ -1481,7 +1514,7 @@ fn show_card_as(app: &AppHandle, title: &str, body: &str, kind: &str, secs: u64)
                 w
             }
             None => {
-                let b = WebviewWindowBuilder::new(&app2, "card", WebviewUrl::App(format!("index.html?view=card&t={}&b={}&k={}&p={}", pct(&title), pct(&body), pct(&kind), place).into()))
+                let b = WebviewWindowBuilder::new(&app2, "card", WebviewUrl::App(format!("index.html?{page}").into()))
                     .title("DeviceTally")
                     .inner_size(width, height);
                 // macOS: the system's own dark glass (as its volume and brightness overlays), always

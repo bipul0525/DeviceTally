@@ -14,8 +14,24 @@ echo "Downloading DeviceTally $tag..."
 # The download must be the file the release names: its sha256 is compared with the release's list
 # (app-checksums.txt, in every release since 2.4.1; signed, see the README). Nothing is installed
 # when it differs.
+# Only a release from before 2.4.1 may go unchecked. A newer one without its list is still being
+# published (the list is written last), and a list that can't be fetched is a reason to stop.
+since_241() { # <version>: true from 2.4.1 on
+  IFS=. read -r a b c <<EOF_V
+${1%%[!0-9.]*}
+EOF_V
+  [ "${a:-0}" -gt 2 ] || { [ "${a:-0}" -eq 2 ] && { [ "${b:-0}" -gt 4 ] || { [ "${b:-0}" -eq 4 ] && [ "${c:-0}" -ge 1 ]; }; }; }
+}
 verify() { # <file> <its name in the release>
-  sums=$(curl -fsSL "$base/app-checksums.txt" 2>/dev/null) || { echo "(This release has no checksum list: the download was not checked.)"; return 0; }
+  code=$(curl -sSL -o "$tmp/sums" -w '%{http_code}' "$base/app-checksums.txt" 2>/dev/null) || code=000
+  if [ "$code" = 404 ] && ! since_241 "${tag#v}"; then
+    echo "(DeviceTally ${tag#v} has no checksum list: the download was not checked.)"; return 0
+  elif [ "$code" = 404 ]; then
+    echo "DeviceTally $tag is still being published (its checksum list isn't there yet). Try again in a few minutes; nothing was installed." >&2; exit 1
+  elif [ "$code" != 200 ]; then
+    echo "Could not get this release's checksum list (HTTP $code); nothing was installed." >&2; exit 1
+  fi
+  sums=$(cat "$tmp/sums")
   want=$(printf '%s\n' "$sums" | awk -v f="$2" '$2 == f { print $1 }')
   [ -n "$want" ] || { echo "$2 is not in this release's checksum list; nothing was installed." >&2; exit 1; }
   if command -v shasum >/dev/null 2>&1; then got=$(shasum -a 256 "$1" | cut -d' ' -f1); else got=$(sha256sum "$1" | cut -d' ' -f1); fi

@@ -197,7 +197,11 @@ export function Onboarding({ done: finished, again }: { done: () => void; again?
   const [access, setAccess] = useState(false)
   const done = () => {
     try { localStorage.setItem('dt-autostart-default', '1') } catch { /* fine */ }
-    if (again) { import('@tauri-apps/plugin-autostart').then((m) => m.enable()).catch(() => {}); finished() } else setAccess(true)
+    // Open at login from now on, also when the window is closed at the next step; that step
+    // shows the switch.
+    import('@tauri-apps/plugin-autostart').then((m) => m.enable()).catch(() => {})
+    if (again) finished()
+    else setAccess(true)
   }
   const [path, setPath] = useState<'choose' | 'setup' | 'join' | 'signin'>('choose')
   const [busy, setBusy] = useState(false)

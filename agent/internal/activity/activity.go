@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"devicetally/agent/internal/filter"
@@ -132,9 +133,16 @@ func Record(dir string, h Hook, now int64) (next Status) {
 	}
 	b, _ := json.Marshal(next)
 	os.MkdirAll(dir, 0o700)
-	tmp := path + ".tmp"
+	// A file of this process's own, then renamed over the record: two hooks of one session can
+	// run at once (a Stop and a Notification), and one shared ".tmp" let their writes mix into a
+	// record that could not be read, which was then made anew without its prompt and start.
+	tmp := path + "." + strconv.Itoa(os.Getpid()) + ".tmp"
 	if os.WriteFile(tmp, b, 0o600) == nil {
-		os.Rename(tmp, path)
+		if os.Rename(tmp, path) != nil {
+			os.Remove(tmp)
+		}
+	} else {
+		os.Remove(tmp)
 	}
 	return next
 }
