@@ -52,7 +52,7 @@ export function Card({ label, take, right, children, class: cls, span: sp }: { l
 export function Ring({ value, size = 64, label, sub, tone, text }: { value: number | null; size?: number; label?: string; sub?: string; tone?: string; text?: string }) {
   const sw = Math.max(5, size / 11), r = size / 2 - sw / 2 - 1, c = 2 * Math.PI * r
   const v = value == null ? 0 : Math.max(0, Math.min(1, value))
-  const col = tone ?? (v >= 0.9 ? 'var(--c-bad)' : v >= 0.75 ? 'var(--c-wait)' : 'var(--fg)')
+  const col = tone ?? (v >= 0.9 ? 'var(--c-bad)' : v >= 0.75 ? 'var(--c-wait)' : INK_BAR)
   const shown = text ?? (value == null ? '–' : `${Math.round(v * 100)}%`)
   return (
     <div class="dt-ring" style={{ width: size }} title={sub} role="img" aria-label={`${label ?? ''} ${shown}`}>

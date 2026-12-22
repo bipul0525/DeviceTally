@@ -14,7 +14,7 @@ import { AgentsTab, WeekTab, type Live } from './agents'
 import { AlertsTab } from './alerts'
 import { AccessGroup } from './access'
 import { AboutMe, AuditLog, Requests, TrustSettings } from './trust'
-import { Card, Chip as StatusChip, Heat, Logo, Meter, ramp, Ring as LimitRing, Share, short, Stat, StateMark, Strip } from './ui'
+import { Card, Chip as StatusChip, Heat, Logo, Meter, ramp, Ring as LimitRing, Share, short, span, Stat, StateMark, Strip } from './ui'
 import { DayGrid, DayStrip, PaceBar, RankRows, Trend } from './charts'
 import './screens.css'
 import { ContextTab } from './context'
@@ -28,7 +28,8 @@ const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFracti
 const whole = new Intl.NumberFormat('en')
 export const fmt = (n: number) => (n < 10_000 ? whole.format(n) : compact.format(n))
 const usd = (n: number) => new Intl.NumberFormat('en', { style: 'currency', currency: 'USD' }).format(n)
-const dur = (s: number) => (s >= 3600 ? `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m` : s >= 60 ? `${Math.floor(s / 60)}m` : `${Math.round(s)}s`)
+// Durations read the same everywhere ("1 h 37 min", as `span`); under a minute in seconds.
+const dur = (s: number) => (s < 60 ? `${Math.round(s)} s` : span(s * 1000))
 const when = (ts: number) => new Date(ts).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 const time = (ts: number) => new Date(ts).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
 // Device health from "last seen": computers with the app check in every 5 minutes.
@@ -352,7 +353,7 @@ function OverviewTab({ admin }: { admin: boolean }) {
                     <RankRows items={d.by.device.map((x) => ({ key: x.key, label: <><Chip i={devIndex(x.key)} /> {d.labels.devices.find((v) => v.id === x.key)?.name ?? 'Unknown'}</>, value: x.tokens, text: fmt(x.tokens) }))} />
                   </Card>
                 ) : (
-                  <Card span={4} label="Replies" take={t.prompts ? `${fmt(t.turns)} replies to ${fmt(t.prompts)} prompts` : `${fmt(t.turns)} replies`}>
+                  <Card span={4} label="Replies" take={t.prompts ? `${fmt(t.turns)} ${t.turns === 1 ? 'reply' : 'replies'} to ${fmt(t.prompts)} ${t.prompts === 1 ? 'prompt' : 'prompts'}` : `${fmt(t.turns)} replies`}>
                     <div class="strip-stats">{t.prompts > 0 && <Stat value={(t.turns / t.prompts).toFixed(1)} label="Replies per prompt" />}<Stat value={t.turns ? fmt(Math.round(t.tokens / t.turns)) : '–'} label="Tokens per reply" /></div>
                   </Card>
                 )}
@@ -412,7 +413,7 @@ function SessionsTab({ admin }: { admin: boolean }) {
           const top = Math.max(1, ...rows.map((r) => r.tokens))
           const active = rows.reduce((n, r) => n + r.active_seconds, 0)
           return (<>
-            <Card label={`The latest ${rows.length} sessions`} take={`${dur(active)} of active time, ${fmt(rows.reduce((n, r) => n + r.tokens, 0))} tokens`}>
+            <Card class={perDay.length <= 20 * 7 ? 'beside' : undefined} label={rows.length === 1 ? 'The latest session' : `The latest ${rows.length} sessions`} take={`${dur(active)} of active time, ${fmt(rows.reduce((n, r) => n + r.tokens, 0))} tokens`}>
               <DayGrid days={perDay.map(([day, n]) => ({ day, value: n }))} format={(v) => `${v} ${v === 1 ? 'session' : 'sessions'}`} />
             </Card>
             <Card>
@@ -801,7 +802,7 @@ function AccountsSection() {
                   <span><Flag kind={kind} title={hint}>{label}</Flag></span>
                   <span class="fill-cell" title={`Today ${fmt(p.today)} · 7 days ${fmt(p.week)} · 30 days ${fmt(p.month)}`}>
                     <i class="rank-fill" style={{ width: `${(p.month / top) * 100}%`, background: 'var(--c-work)' }} />
-                    <span class="clip num">{fmt(p.today)} today</span><b class="num">{fmt(p.month)} in 30 days</b></span>
+                    <b class="num">{fmt(p.month)} in 30 days</b></span>
                   <span class="quiet num" title="Last active">{ago(p.last_active)}</span>
                   <span class="btn-row">
                     {p.status === 'pending' && <button class="btn" onClick={() => set(p.uuid, 'ignored')}>Ignore</button>}

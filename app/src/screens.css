@@ -162,7 +162,7 @@ label.inline { display: inline-flex; align-items: center; gap: 8px; }
 .upd { display: grid; gap: 10px; }
 .upd-foot { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; flex-wrap: wrap; }
 .upd-foot > b { font-weight: 500; font-size: 12px; }
-.notes { margin: 0; white-space: pre-wrap; max-height: 104px; overflow: auto; color: var(--muted); font-size: 12px; line-height: 1.5; padding: 8px 10px; background: var(--fill); border-radius: 8px; user-select: text; }
+p.notes { margin: 0; white-space: pre-wrap; max-height: 104px; overflow: auto; color: var(--muted); font-size: 12px; line-height: 1.5; padding: 8px 10px; background: var(--fill); border-radius: 8px; user-select: text; }
 
 /* ---------- Menu bar tab: the preview on top, items on the left, the chosen one's cards on the right ---------- */
 .mbx-top { position: sticky; top: 0; z-index: 4; background: var(--win); margin: -10px 0; padding: 10px 0; }

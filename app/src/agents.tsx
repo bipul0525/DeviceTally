@@ -139,8 +139,8 @@ function AgentCard({ l, d, now }: { l: Live; d?: Detail; now: number }) {
       <div class="facts">
         {d?.model && <Chip title={d.model}>{modelName(d.model)}</Chip>}
         {files.length > 0 && <Chip title={files.map((f) => `${f.path} (${f.edits})`).join('\n')}>{files.length} {files.length === 1 ? 'file' : 'files'}{(d?.lines_added || d?.lines_removed) ? ` · +${d?.lines_added ?? 0} −${d?.lines_removed ?? 0}` : ''}</Chip>}
-        {(d?.subagents?.length ?? 0) > 0 && <Chip color="var(--c-alt)" title={d!.subagents!.map((s) => `${s.type}: ${s.description}`).join('\n')}>{d!.subagents!.reduce((n, s) => n + s.count, 0)} subagents</Chip>}
-        {d?.skills?.map((s) => <Chip key={s} color="var(--c-done)" title="Skill used in this task">{s}</Chip>)}
+        {(d?.subagents?.length ?? 0) > 0 && (() => { const n = d!.subagents!.reduce((k, s) => k + s.count, 0); return <Chip title={d!.subagents!.map((s) => `${s.type}: ${s.description}`).join('\n')}>{n} {n === 1 ? 'subagent' : 'subagents'}</Chip> })()}
+        {d?.skills?.map((s) => <Chip key={s} title="Skill used in this task">{s}</Chip>)}
         {d?.mcp?.map((m) => <Chip key={m.server} title={`MCP server, ${m.count} calls`}>{m.server}</Chip>)}
         {d?.todos && <Chip title={d.todos.current}>To-do {d.todos.done}/{d.todos.done + d.todos.doing + d.todos.todo}</Chip>}
         {d?.proof && d.proof.tests !== 'none' && <Chip color={d.proof.tests === 'passed' ? 'var(--c-done)' : d.proof.tests === 'failed' ? 'var(--c-bad)' : 'var(--c-wait)'} title={d.proof.command}>{d.proof.tests === 'passed' ? 'Tests passed' : d.proof.tests === 'failed' ? 'Tests failed' : `Tests ran before ${d.proof.edits_after} more edits`}</Chip>}

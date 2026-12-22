@@ -5,7 +5,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { Fragment } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
-import { Card, Chip, Share } from './ui'
+import { Card, Chip, INK_BAR, Share } from './ui'
 import { RankRows, Rings, Trend } from './charts'
 
 type Risk = '' | 'safe' | 'caution' | 'risky'
@@ -132,6 +132,8 @@ export function StorageTab() {
   const used = disk ? Math.max(0, disk.total - disk.free) : 0
   const ai = sum('AI tools'), dev = sum('Developer caches')
   const change = days.length > 1 ? days[days.length - 1].free - days[0].free : 0
+  const lo = days.length ? Math.min(...days.map((d) => d.free)) : 0, hi = days.length ? Math.max(...days.map((d) => d.free)) : 0
+  const floor = Math.max(0, lo - (hi - lo) * 0.35)
   return (
     <div class="page">
       <div class="page-head" data-tauri-drag-region><h1>Storage</h1>
@@ -168,9 +170,10 @@ export function StorageTab() {
       {err && <div class="notice bad" role="alert"><span>{err}</span></div>}
 
       <div class="grid">
+        {/* Drawn over the range it moved in (not from zero), so a change of a few GB on a large disk shows. */}
         <Card span={scan ? 7 : 12} label="Free space, last 30 days" take={days.length > 1 ? `${change >= 0 ? 'Up' : 'Down'} ${gbText(Math.abs(change))} since ${fmtDay(days[0].day)}` : 'The trend starts today'}>
           {days.length > 1 ? <div class="chart-foot">
-            <Trend values={days.map((d) => d.free)} height={120} max={Math.max(...days.map((d) => d.total || 0), ...days.map((d) => d.free))} label={`Free space from ${gbText(days[0].free)} to ${gbText(days[days.length - 1].free)}`} format={(v, i) => `${fmtDay(days[i].day)} · ${gbText(v)} free`} />
+            <Trend values={days.map((d) => d.free - floor)} height={120} color={INK_BAR} label={`Free space from ${gbText(days[0].free)} to ${gbText(days[days.length - 1].free)}`} format={(_, i) => `${fmtDay(days[i].day)} · ${gbText(days[i].free)} free`} />
             <div class="ends"><span>{fmtDay(days[0].day)}</span><span>{days[days.length - 1].day === isoDay(new Date()) ? 'Today' : fmtDay(days[days.length - 1].day)}</span></div>
           </div> : <span class="quiet">DeviceTally notes your free space once a day{days.length ? `; today ${gbText(days[0].free)}` : ''}.</span>}
         </Card>

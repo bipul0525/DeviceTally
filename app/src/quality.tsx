@@ -3,7 +3,7 @@
 // its transcripts by the tracker; signals, not proof.
 import { invoke } from '@tauri-apps/api/core'
 import { useEffect, useState } from 'preact/hooks'
-import { Card, Chip, Empty, StateMark, short } from './ui'
+import { Card, Chip, Empty, INK_BAR, StateMark, short } from './ui'
 import { Trend } from './charts'
 import { modelName } from './brands'
 
@@ -66,7 +66,7 @@ export function QualityTab() {
             <Card key={m.key} span={4} label={<span title={m.hint}>{m.label}</span>} take={recent != null ? m.show(recent) : '–'}
               right={change !== null && change !== 0 ? <span class="stat-label num" title={`${m.show(before!)} in the two weeks before`}>{change > 0 ? '↑' : '↓'} {Math.abs(change)}%</span> : undefined}>
               {pts.length > 1
-                ? <Trend values={pts.map((p) => p.v)} height={64} label={`${m.label} per day`} format={(v, i) => `${dayText(pts[i].day)} · ${m.show(v)}`}
+                ? <Trend values={pts.map((p) => p.v)} height={64} color={INK_BAR} label={`${m.label} per day`} format={(v, i) => `${dayText(pts[i].day)} · ${m.show(v)}`}
                     marks={versionDays.map((v) => ({ i: pts.findIndex((p) => p.day >= v.first_day), title: `Claude Code ${v.version}` })).filter((x) => x.i > 0)} />
                 : <span class="stat-label">Not enough days yet</span>}
             </Card>

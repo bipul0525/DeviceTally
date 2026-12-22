@@ -78,7 +78,7 @@ export function ContextTab() {
           <div class="rows">{mcp.map((m) => <div class="agent-row" key={m.name + m.source} style={{ gridTemplateColumns: 'minmax(0,1fr) auto' }}><span class="what"><b>{m.name}</b><small>{m.target}</small></span><Chip>{m.transport}</Chip></div>)}</div>
         </Card>
         <Card span={4} label="Hooks and commands" take={`${hookCount} ${hookCount === 1 ? 'hook' : 'hooks'} · ${commands.length} ${commands.length === 1 ? 'command' : 'commands'}`}>
-          <RankRows color="var(--fg)" items={[...hooks].sort((a, b) => b[1].count - a[1].count).map(([event, h]) => ({ key: event, label: event, value: h.count, text: h.ours ? `${h.count} · ${h.ours} DeviceTally` : String(h.count) }))} />
+          <RankRows color="color-mix(in srgb, var(--fg) 55%, transparent)" items={[...hooks].sort((a, b) => b[1].count - a[1].count).map(([event, h]) => ({ key: event, label: event, value: h.count, text: h.ours ? `${h.count} · ${h.ours} DeviceTally` : String(h.count) }))} />
           {plugins.length > 0 && <div class="facts" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>{plugins.map((p) => <Chip key={p.name} title={`Plugin from ${p.marketplace}`}>{p.name}</Chip>)}</div>}
         </Card>
       </div>

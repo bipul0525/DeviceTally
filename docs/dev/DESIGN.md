@@ -181,7 +181,7 @@ A tally gate: four upright pills and one slash, the slash in the accent blue, wi
 Research: `docs/dev/RESEARCH-2.2.md`. Builds on 2.1 (palette, tokens, window); changes below.
 
 ### No bar charts
-Column charts with axes and gridlines are gone everywhere. In their place (`app/src/charts.tsx`): a smooth monotone trend with a fading fill and a scrub read-out (`Trend`), a day strip or calendar grid for days (`DayStrip`, `DayGrid`), week ribbons for when agents worked (`WeekRibbons`), ranked rows with an inline fill (`RankRows`), a limit bar with an even-pace tick (`PaceBar`), dot grids for parts of a whole (`Waffle`), and a ring only for a single share. No gridlines in panels; numeric inline styles get `px` via `app/src/px.ts` (Preact 11 dropped it).
+Column charts with axes and gridlines are gone everywhere. In their place (`app/src/charts.tsx`): a smooth monotone trend over a flat light fill, with a scrub read-out (`Trend`), a day strip or calendar grid for days (`DayStrip`, `DayGrid`), week ribbons for when agents worked (`WeekRibbons`), ranked rows with a thin bar under each (`RankRows`), a limit bar with an even-pace tick (`PaceBar`), dot grids for parts of a whole (`Waffle`), and a ring only for a single share. No gridlines in panels; numeric inline styles get `px` via `app/src/px.ts` (Preact 11 dropped it).
 
 ### Menu-bar panels
 One kit for every panel, 340 px wide: a 44 px header (glyph, title, live value), one hero number with its takeaway, one bare chart, at most five rows, a 36 px footer (Open DeviceTally, settings). One ring per panel at most. Entrance under 400 ms; Reduce Motion shows the final state.

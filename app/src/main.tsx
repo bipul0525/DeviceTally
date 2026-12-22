@@ -2,7 +2,7 @@ import './px'
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { render } from 'preact'
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import './styles.css'
 import './panels.css'
 import { ErrorState, FallbackNote, MainWindow, type Modules } from './window'
@@ -240,14 +240,27 @@ function NoticeCard() {
   const [open, setOpen] = useState(false)
   // The pointer is on the card (from the app: this window gets no hover of its own on macOS).
   const [hover, setHover] = useState(false)
+  // A notice that comes while the island is open changes it over (a bump, `swap`); `gen` remounts
+  // the island already open, so that plays. From closed it opens a moment later: the app shows the
+  // kept window just after telling it, and the opening should not start out of sight.
+  const [gen, setGen] = useState(0)
+  const isOpen = useRef(false)
+  useEffect(() => { isOpen.current = open }, [open])
   useEffect(() => {
-    const u = listen<{ title: string; body: string; kind?: string; h?: number }>('dt:card', (e) => { setN(e.payload); setOpen(true) })
-    const out = listen('dt:card-out', () => setOpen(false))
+    let later = 0
+    const u = listen<{ title: string; body: string; kind?: string; h?: number }>('dt:card', (e) => {
+      setN(e.payload)
+      if (isOpen.current) { setGen((g) => g + 1); return }
+      setGen(0)
+      clearTimeout(later)
+      later = window.setTimeout(() => setOpen(true), 40)
+    })
+    const out = listen('dt:card-out', () => { clearTimeout(later); setOpen(false) })
     const over = listen<boolean>('dt:card-hover', (e) => setHover(e.payload))
     // (Needs the card's own permission file, capabilities/card.json: without it nothing is heard.)
     over.catch((err) => invoke('debug_note', { text: `listen failed: ${err}` }))
     const t = setTimeout(() => setOpen(true), 60)
-    return () => { clearTimeout(t); u.then((f) => f()); out.then((f) => f()); over.then((f) => f()) }
+    return () => { clearTimeout(t); clearTimeout(later); u.then((f) => f()); out.then((f) => f()); over.then((f) => f()) }
   }, [])
   if (!n) return null
   // A small switch on every notice: to the side (top right), or back under the notch.
@@ -299,7 +312,7 @@ function NoticeCard() {
     )
     const shape = { '--h': `${n.h ?? 60}px` }
     if (agents) return (
-      <div class={`isl${open ? ' open' : ''}`} style={shape} role="alert" aria-label={n.title} onClick={() => invoke('card_action', { open: true })}>
+      <div key={gen} class={`isl${open ? ' open' : ''}${hover ? ' hover' : ''}${gen ? ' swap' : ''}`} style={shape} role="alert" aria-label={n.title} onClick={() => invoke('card_action', { open: true })}>
         <div class="isl-clip"><div class="isl-in">
           <span class="isl-l"><img src="/icon.png" width="22" height="22" alt="" draggable={false} /><b>{agents.length > 1 ? `${agents.length} agents` : agents.length ? LABEL[agents[0].state] ?? 'Agent' : 'DeviceTally'}</b></span>
           {controls}
@@ -325,7 +338,7 @@ function NoticeCard() {
       </div>
     )
     return (
-      <div class={`isl${open ? ' open' : ''}`} style={shape} role={ask ? 'alertdialog' : 'alert'} aria-label={n.title} title={ask ? n.body : undefined}
+      <div key={gen} class={`isl${open ? ' open' : ''}${hover ? ' hover' : ''}${gen ? ' swap' : ''}`} style={shape} role={ask ? 'alertdialog' : 'alert'} aria-label={n.title} title={ask ? n.body : undefined}
         onClick={() => { if (!ask && n.kind !== 'update') invoke('card_action', { open: true }) }}>
         <div class="isl-clip"><div class="isl-in">
           <span class="isl-l"><img src="/icon.png" width="22" height="22" alt="" draggable={false} /><b>{label}</b></span>

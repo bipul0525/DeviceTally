@@ -76,9 +76,8 @@
 .pp-row-v { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
 .pp-more { border: 0; background: none; justify-self: start; display: inline-flex; align-items: center; gap: 2px; height: 24px; padding: 0 4px 0 7px; margin: -2px 0 -4px -7px; border-radius: 6px; font-size: 12px; color: var(--muted); }
 .pp-more:hover { background: var(--fill); color: var(--fg); }
-.pop .rank { gap: 2px; margin: 0 -8px; }
-.pop .rank-row { min-height: 28px; padding: 3px 8px; border-radius: 6px; }
-.pop .rank-fill { border-radius: 6px; }
+.pop .rank { gap: 0; }
+.pop .rank-row { min-height: 28px; padding: 3px 0 10px; }
 .pop .rank-row > b { font-size: 11.5px; }
 .pop .ring-arc, .pop .rank-fill, .pop .pace-fill, .pop .battery-fill { transition-duration: 0.4s; }
 
@@ -105,8 +104,8 @@
 
 /* ---------- Usage ---------- */
 .pp-usage-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 30px; }
-.pop .pp-seg { flex: none; }
-.pop .pp-seg button { padding: 2px 9px; font-size: 11.5px; }
+.pop .pp-seg { flex: none; grid-auto-columns: auto; }
+.pop .pp-seg button { padding: 2px 8px; font-size: 11.5px; }
 .pp-usage .pp-take { margin-top: -4px; }
 .pp-usage .trend { margin-top: 2px; }
 .pp-limits { display: grid; gap: 9px; min-width: 0; }
@@ -253,32 +252,58 @@ html[data-os='mac']:not([data-place]) .pp-note:is(.hover, :hover):has(.pp-note-m
 /* ---------- The island: on a Mac with a notch, the notch itself grows ---------- */
 /* One black shape, flush with the top of the screen, in a see-through window. Closed it is
    exactly the notch (--nw x --nt); open it is 460 wide and 60 taller, with the notch's own small
-   outward curves where it meets the screen edge. It opens on a spring (a little past, then back)
-   and closes without one; what is in it comes into focus a moment after the shape starts. */
+   outward curves where it meets the screen edge.
+   Opening: the width leads on a spring (about 2% past, then back), the height follows a beat
+   later; then what is in it comes into focus in turn: the row beside the notch, the notice, its
+   buttons. Closing: the content blurs away first, then the shape goes back into the notch, height
+   before width (the app hides the window 360 ms after it starts). A new notice while it is open:
+   a small bump and the content changes over. */
 html[data-place='island'], html[data-place='island'] body { background: transparent !important; overflow: hidden; }
-.isl { --w: 460px; --h: 60px; --spring: linear(0, 0.064, 0.212, 0.392, 0.569, 0.724, 0.847, 0.937, 0.998, 1.033, 1.05, 1.054, 1.05, 1.042, 1.032, 1.023, 1.014, 1.008, 1.003, 1, 0.998, 0.997, 0.997, 0.997, 1);
-  position: fixed; top: 0; left: 50%; translate: -50% 0; width: var(--nw); height: var(--nt); border-radius: 0 0 10px 10px; background: #000; color: #fff; cursor: default;
+.isl { --w: 460px; --h: 60px;
+  /* A damped spring (damping 0.78, response 0.5 s), sampled. */
+  --spring: linear(0, 0.029, 0.103, 0.201, 0.31, 0.422, 0.528, 0.624, 0.71, 0.782, 0.843, 0.892, 0.931, 0.96, 0.982, 0.998, 1.008, 1.015, 1.019, 1.02, 1.02, 1.018, 1.017, 1.014, 1.012, 1.01, 1.008, 1.006, 1.005, 1.004, 1);
+  --in: cubic-bezier(0.4, 0, 0.6, 1);
+  position: fixed; top: 0; left: 50%; translate: -50% 0; transform-origin: 50% 0; width: var(--nw); height: var(--nt); border-radius: 0 0 10px 10px; background: #000; color: #fff; cursor: default;
   will-change: width, height;
-  /* Closing: off at once and quickly, easing into the notch (no bounce). */
-  transition: width 0.24s cubic-bezier(0.2, 0.8, 0.2, 1), height 0.24s cubic-bezier(0.2, 0.8, 0.2, 1), border-radius 0.24s, box-shadow 0.1s; }
-.isl.open { width: var(--w); height: calc(var(--nt) + var(--h)); border-radius: 0 0 26px 26px; box-shadow: 0 12px 28px rgb(0 0 0 / 0.32);
-  transition: width 0.6s var(--spring), height 0.6s var(--spring), border-radius 0.4s, box-shadow 0.5s 0.1s; }
-.isl::before, .isl::after { content: ''; position: absolute; top: 0; width: 6px; height: 6px; transition: width 0.24s, height 0.24s; }
-.isl.open::before, .isl.open::after { width: 14px; height: 14px; transition: width 0.5s, height 0.5s; }
+  transition: height 0.24s var(--in) 0.06s, width 0.26s var(--in) 0.1s, border-radius 0.26s var(--in) 0.06s, box-shadow 0.15s; }
+.isl.open { width: var(--w); height: calc(var(--nt) + var(--h)); border-radius: 0 0 26px 26px; box-shadow: 0 14px 30px rgb(0 0 0 / 0.3);
+  transition: width 0.62s var(--spring), height 0.62s var(--spring) 0.05s, border-radius 0.45s var(--spring), box-shadow 0.5s 0.15s; }
+.isl::before, .isl::after { content: ''; position: absolute; top: 0; width: 6px; height: 6px; transition: width 0.22s var(--in) 0.08s, height 0.22s var(--in) 0.08s; }
+.isl.open::before, .isl.open::after { width: 14px; height: 14px; transition: width 0.5s var(--spring), height 0.5s var(--spring); }
 .isl::before { right: 100%; background: radial-gradient(farthest-side at 0 100%, transparent calc(100% - 0.5px), #000 100%); }
 .isl::after { left: 100%; background: radial-gradient(farthest-side at 100% 100%, transparent calc(100% - 0.5px), #000 100%); }
 .isl-clip { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; }
 /* Laid out at the open size whatever the shape is doing, so nothing reflows while it moves. */
-.isl-in { position: absolute; top: 0; left: 50%; width: var(--w); height: calc(var(--nt) + var(--h)); margin-left: calc(var(--w) / -2); opacity: 0; filter: blur(8px); scale: 0.92; transform-origin: 50% 0;
-  transition: opacity 0.09s, filter 0s 0.09s, scale 0.2s; }
-.isl.open .isl-in { opacity: 1; filter: none; scale: 1; transition: opacity 0.3s 0.1s, filter 0.3s 0.1s, scale 0.55s var(--spring) 0.05s; }
+.isl-in { position: absolute; top: 0; left: 50%; width: var(--w); height: calc(var(--nt) + var(--h)); margin-left: calc(var(--w) / -2); opacity: 0; filter: blur(4px); scale: 0.97; transform-origin: 50% 0;
+  transition: opacity 0.12s, filter 0.12s, scale 0.2s var(--in); }
+.isl.open .isl-in { opacity: 1; filter: none; scale: 1; transition: opacity 0.2s 0.08s, filter 0.3s 0.08s, scale 0.6s var(--spring) 0.05s; }
+/* In turn: the row beside the notch, the notice (or the list), its buttons. Out: all at once. */
+.isl-in > .isl-l, .isl-in > .isl-r, .isl-body, .isl-list, .isl-btns { opacity: 0; translate: 0 -5px; transition: opacity 0.1s, translate 0.15s; }
+.isl-btns { translate: none; scale: 0.92; transition: opacity 0.1s, scale 0.15s; }
+.isl.open .isl-in > .isl-l, .isl.open .isl-in > .isl-r { opacity: 1; translate: none; transition: opacity 0.25s 0.12s, translate 0.5s var(--spring) 0.12s; }
+.isl.open .isl-body, .isl.open .isl-list { opacity: 1; translate: none; transition: opacity 0.3s 0.17s, translate 0.55s var(--spring) 0.17s; }
+.isl.open .isl-btns { opacity: 1; scale: 1; transition: opacity 0.25s 0.24s, scale 0.5s var(--spring) 0.24s; }
+/* A new notice while it is open: the island bumps and the new content comes into focus. */
+.isl.swap { animation: isl-bump 0.42s var(--spring); }
+.isl.swap .isl-in > * { animation: isl-swap 0.32s ease-out both; }
+.isl.swap .isl-in > .isl-body, .isl.swap .isl-in > .isl-list { animation-delay: 0.04s; }
+@keyframes isl-bump { 0% { scale: 1; } 30% { scale: 1.025 1.05; } 100% { scale: 1; } }
+@keyframes isl-swap { from { opacity: 0; filter: blur(5px); translate: 0 -4px; } }
 .isl-l, .isl-r { position: absolute; top: 0; height: var(--nt); width: calc((var(--w) - var(--nw)) / 2 - 22px); display: flex; align-items: center; gap: 7px; font-size: 12px; color: rgb(255 255 255 / 0.66); }
 .isl-l { left: 12px; } .isl-l img { flex: none; margin: 0 -1px; } .isl-r { right: 12px; justify-content: flex-end; gap: 6px; }
-.isl-l b { font-weight: 600; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.isl-l b { font-weight: 500; color: rgb(255 255 255 / 0.62); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .isl-l > .logo { flex: none; }
 .isl-dot { flex: none; width: 7px; height: 7px; margin: 0 2px; border-radius: 50%; --c: rgb(255 255 255 / 0.5); background: var(--c); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 24%, transparent); }
 .isl-dot.waiting { --c: var(--c-wait); } .isl-dot.done { --c: var(--c-done); } .isl-dot.working { --c: var(--c-work); }
 .isl-btn { flex: none; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; background: rgb(255 255 255 / 0.13); color: rgb(255 255 255 / 0.8); }
+/* Not on it: how long it took, at the right edge. On it: the place switch and close take that spot (nothing moves). */
+.isl-r .num { position: absolute; right: 0; transition: opacity 0.15s; }
+.isl.hover .isl-r .num { opacity: 0; }
+.isl-btn { transition: opacity 0.15s, background 0.15s; }
+.isl:not(.hover) .isl-btn:not(:focus-visible) { opacity: 0; pointer-events: none; }
+/* The capsule at the top centre: its two small buttons only while the pointer is on it. */
+html[data-place='notch'] .pp-note .pp-note-x { transition: opacity 0.15s; }
+html[data-place='notch'] .pp-note:not(.hover):not(:hover) .pp-note-x:not(:focus-visible) { opacity: 0; pointer-events: none; }
 .isl-btn:hover { background: rgb(255 255 255 / 0.26); color: #fff; }
 .isl-body { position: absolute; left: 16px; right: 16px; top: var(--nt); height: var(--h); padding-bottom: 4px; display: flex; align-items: center; gap: 12px; }
 .isl-body .pp-note-text b { font-size: 13.5px; color: #fff; }
@@ -299,6 +324,10 @@ html[data-place='island'], html[data-place='island'] body { background: transpar
 .isl-btns button:hover { background: rgb(255 255 255 / 0.26); }
 .isl-btns button.primary { background: #fff; color: #111; }
 .isl-btns button.primary:hover { background: rgb(255 255 255 / 0.86); }
-@media (prefers-reduced-motion: reduce) { .isl, .isl.open, .isl-in, .isl.open .isl-in { transition: opacity 0.15s; } }
+@media (prefers-reduced-motion: reduce) {
+  .isl, .isl.open, .isl-in, .isl.open .isl-in, .isl-in *, .isl.open .isl-in * { transition: opacity 0.15s !important; }
+  .isl-in, .isl-in * { translate: none !important; scale: none !important; filter: none !important; }
+  .isl.swap, .isl.swap .isl-in > * { animation: none; }
+}
 html[data-place='notch'] .pp-note-move { right: 30px; }
 html[data-place='notch'] .pp-note-btns ~ .pp-note-move { right: 32px; }

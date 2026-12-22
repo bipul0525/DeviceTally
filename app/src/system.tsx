@@ -2,7 +2,7 @@
 // (docs/dev/DESIGN.md, 2.1). Live while shown (every 2 s); nothing is read while it's closed.
 import { invoke } from '@tauri-apps/api/core'
 import { useEffect, useState } from 'preact/hooks'
-import { Card, Ring, Stat } from './ui'
+import { Card, INK_BAR, Ring, Stat } from './ui'
 import { Mirror, RankRows, Trend } from './charts'
 import { useLive, type Proc } from './panels'
 
@@ -30,18 +30,18 @@ export function SystemTab({ storage }: { storage: boolean }) {
           <Ring value={s.cpu / 100} size={84} label="CPU" />
           <Ring value={memPct} size={84} label="Memory" />
           <Ring value={diskUsed} size={84} label="Disk used" />
-          {s.battery !== null && <Ring value={s.battery / 100} size={84} label={s.charging ? 'Battery, charging' : 'Battery'} tone={s.battery < 20 ? 'var(--c-bad)' : 'var(--fg)'} />}
-          {s.cpu_temp !== null && <Ring value={Math.min(1, s.cpu_temp / 100)} size={84} label="CPU temperature" text={`${Math.round(s.cpu_temp)}°`} tone={s.cpu_temp > 85 ? 'var(--c-bad)' : 'var(--fg)'} />}
+          {s.battery !== null && <Ring value={s.battery / 100} size={84} label={s.charging ? 'Battery, charging' : 'Battery'} tone={s.battery < 20 ? 'var(--c-bad)' : INK_BAR} />}
+          {s.cpu_temp !== null && <Ring value={Math.min(1, s.cpu_temp / 100)} size={84} label="CPU temperature" text={`${Math.round(s.cpu_temp)}°`} tone={s.cpu_temp > 85 ? 'var(--c-bad)' : INK_BAR} />}
         </div>
       </Card>
       <div class="grid">
         <Card span={6} label="CPU" take={`${Math.round(s.cpu)}% in use`}>
           <Trend values={h.map((x) => x.cpu)} max={100} label="CPU over the last minutes" height={64} format={(v) => `${Math.round(v)}%`} />
-          <RankRows color="var(--fg)" max={100} items={p.slice(0, 5).map((x) => ({ key: x.name, label: x.name, value: x.cpu, text: `${x.cpu.toFixed(1)}%` }))} />
+          <RankRows color="color-mix(in srgb, var(--fg) 55%, transparent)" max={100} items={p.slice(0, 5).map((x) => ({ key: x.name, label: x.name, value: x.cpu, text: `${x.cpu.toFixed(1)}%` }))} />
         </Card>
         <Card span={6} label="Memory" take={`${gb(s.mem_used)} of ${gb(s.mem_total)} in use`}>
           <Trend values={h.map((x) => x.mem)} max={100} label="Memory over the last minutes" height={64} color="var(--c-alt)" format={(v) => `${Math.round(v)}%`} />
-          <RankRows color="var(--fg)" items={mem.slice(0, 5).map((x) => ({ key: x.name, label: x.name, value: x.mem, text: gb(x.mem) }))} />
+          <RankRows color="color-mix(in srgb, var(--fg) 55%, transparent)" items={mem.slice(0, 5).map((x) => ({ key: x.name, label: x.name, value: x.mem, text: gb(x.mem) }))} />
         </Card>
         <Card span={8} label={`Network${s.net_iface ? ` · ${s.net_iface}` : ''}`} take={<>↓ {rate(s.net_down)} &nbsp; ↑ {rate(s.net_up)}</>}
           right={<span class="legend"><span><i class="dot" style={{ background: 'var(--c-work)' }} />Down</span><span><i class="dot" style={{ background: 'var(--c-alt)' }} />Up</span></span>}>

@@ -1,11 +1,8 @@
 // Chart kit (docs/dev/DESIGN.md, "DeviceTally 2.2"): the same few graphics on every panel and
-// screen. Smooth lines with a fading fill, a read-out where the pointer is, rings that draw in
+// screen. Smooth lines over a flat light fill, a read-out where the pointer is, rings that draw in
 // once, bars with round tops. Plain SVG and HTML; no chart library.
 import type { ComponentChildren } from 'preact'
-import { useEffect, useRef, useState } from 'preact/hooks'
-
-let uid = 0
-const useId = () => useRef(`c${++uid}`).current
+import { useEffect, useState } from 'preact/hooks'
 
 /** A smooth path through the points that never overshoots them (monotone cubic). */
 export function smooth(p: [number, number][]): string {
@@ -49,9 +46,8 @@ type TrendProps = {
   marks?: { i: number; title: string }[]
 }
 
-/** A smooth line with a fill that fades out, newest on the right. Hover reads out a value. */
+/** A smooth line over a flat, light fill, newest on the right. Hover reads out a value. */
 export function Trend({ values, max, color = 'var(--c-work)', height = 56, label, format, flip, dot = true, marks }: TrendProps) {
-  const id = useId()
   const [at, setAt] = useState<number | null>(null)
   const W = 300, pad = 3
   const top = Math.max(max ?? 0, ...values, 1e-9)
@@ -70,11 +66,8 @@ export function Trend({ values, max, color = 'var(--c-work)', height = 56, label
   return (
     <div class="trend" style={{ height }} onPointerMove={move} onPointerLeave={() => setAt(null)} role="img" aria-label={label}>
       <svg viewBox={`0 0 ${W} ${height}`} preserveAspectRatio="none" aria-hidden="true">
-        <defs><linearGradient id={id} x1="0" y1={flip ? '1' : '0'} x2="0" y2={flip ? '0' : '1'}>
-          <stop offset="0" stop-color={color} stop-opacity="0.32" /><stop offset="1" stop-color={color} stop-opacity="0" />
-        </linearGradient></defs>
         {n > 1 && <>
-          <path d={`${line}L${W},${base}L0,${base}Z`} fill={`url(#${id})`} />
+          <path d={`${line}L${W},${base}L0,${base}Z`} fill={color} fill-opacity="0.1" />
           <path d={line} fill="none" stroke={color} stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" />
         </>}
       </svg>
@@ -130,7 +123,8 @@ export function Rings({ rings, size = 72, children, label }: { rings: { value: n
 export function PaceBar({ used, pace, color }: { used: number; pace?: number | null; color?: string }) {
   const drawn = useDrawn()
   const v = Math.max(0, Math.min(1, used))
-  const col = color ?? (v >= 0.9 ? 'var(--c-bad)' : v >= 0.75 ? 'var(--c-wait)' : 'var(--c-work)')
+  // Neutral ink until it matters (docs/dev/DESIGN.md: amber over 75%, red over 90%).
+  const col = color ?? (v >= 0.9 ? 'var(--c-bad)' : v >= 0.75 ? 'var(--c-wait)' : 'color-mix(in srgb, var(--fg) 55%, transparent)')
   return (
     <div class="pace" aria-hidden="true">
       <i class="pace-fill" style={{ width: `${(drawn ? v : 0) * 100}%`, background: col }} />

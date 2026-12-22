@@ -185,7 +185,7 @@ function AgentTile({ l, d, segs, now }: { l: Live; d?: Detail; segs: Stretch[]; 
         <StateMark state={l.state} />
         <b class="clip">{place(l.project, l.tool)}</b>
         <Lane small segs={segs} from={now - HOUR} to={now} label="The last hour" />
-        {l.state === 'waiting' ? <Chip color="var(--c-wait)">Needs you · {span(now - l.since)}</Chip> : <span class="pp-timer num">{timer(now - (l.started || l.since))}</span>}
+        {l.state === 'waiting' ? <Chip color="var(--c-wait)" title="Needs you">{span(now - l.since)}</Chip> : <span class="pp-timer num">{timer(now - (l.started || l.since))}</span>}
       </div>
       <div class="pp-agent-line" title={l.prompt}>
         <span class="clip">{d?.title || l.prompt || (l.state === 'working' ? `${toolName(l.tool)} is working` : 'Waiting for a permission or an answer')}</span>
@@ -323,7 +323,7 @@ function Processes({ list, by }: { list: Proc[]; by: 'cpu' | 'mem' }) {
   return (
     <div class="tile wide">
       <Label>Top processes</Label>
-      <RankRows color="var(--fg)" items={list.slice(0, 5).map((p, i) => ({ key: `${p.name}-${i}`, label: p.name, value: by === 'cpu' ? p.cpu : p.mem, text: by === 'cpu' ? `${p.cpu.toFixed(1)}%` : mb(p.mem) }))} />
+      <RankRows color="color-mix(in srgb, var(--fg) 55%, transparent)" items={list.slice(0, 5).map((p, i) => ({ key: `${p.name}-${i}`, label: p.name, value: by === 'cpu' ? p.cpu : p.mem, text: by === 'cpu' ? `${p.cpu.toFixed(1)}%` : mb(p.mem) }))} />
     </div>
   )
 }
@@ -471,7 +471,7 @@ function DiskPanel() {
       {days.length > 1 && (
         <div class="tile wide">
           <Label right={<span class="num">{Math.abs(change) < 5e8 ? 'steady' : `${change > 0 ? '+' : '−'}${gb(Math.abs(change))}`}</span>}>Free space since {dayText(days[0].day)}</Label>
-          <Trend values={free.map((v) => v - floor)} height={56} label="Free space over the last days" format={(_, i) => `${dayText(days[i].day)} · ${gb(days[i].free)}`} />
+          <Trend values={free.map((v) => v - floor)} height={56} color={INK} label="Free space over the last days" format={(_, i) => `${dayText(days[i].day)} · ${gb(days[i].free)}`} />
         </div>
       )}
       <button class="tile wide pp-link" onClick={() => openTab('storage')}>What's using space<Icon k="go" size={13} /></button>
