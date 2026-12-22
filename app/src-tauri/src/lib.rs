@@ -363,6 +363,71 @@ fn opens_folder(app: &str) -> bool {
     !PLAIN.iter().any(|p| app.starts_with(p))
 }
 
+/// Whether an app (by bundle identifier) has a window on the screen that is showing now. None: it
+/// isn't running. (Needs no permission: only who owns each window is read, not its title.)
+#[cfg(target_os = "macos")]
+fn app_on_screen(bundle: &str) -> Option<bool> {
+    use objc2::msg_send;
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2_foundation::NSString;
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *mut AnyObject;
+    }
+    // SAFETY: plain Foundation collections read through their own accessors; the window list is
+    // a new array this takes ownership of (Copy rule).
+    unsafe {
+        let apps: Retained<AnyObject> = msg_send![objc2::class!(NSRunningApplication), runningApplicationsWithBundleIdentifier: &*NSString::from_str(bundle)];
+        let n: usize = msg_send![&*apps, count];
+        let pids: Vec<i64> = (0..n)
+            .map(|i| {
+                let a: Retained<AnyObject> = msg_send![&*apps, objectAtIndex: i];
+                let pid: i32 = msg_send![&*a, processIdentifier];
+                i64::from(pid)
+            })
+            .collect();
+        if pids.is_empty() {
+            return None;
+        }
+        // On screen only (1), without the desktop's own elements (16).
+        let list = Retained::from_raw(CGWindowListCopyWindowInfo(1 | 16, 0))?;
+        let n: usize = msg_send![&*list, count];
+        for i in 0..n {
+            let w: Retained<AnyObject> = msg_send![&*list, objectAtIndex: i];
+            let num = |k: &str| -> i64 {
+                let v: Option<Retained<AnyObject>> = msg_send![&*w, objectForKey: &*NSString::from_str(k)];
+                v.map_or(-1, |v| msg_send![&*v, longLongValue])
+            };
+            if num("kCGWindowLayer") == 0 && pids.contains(&num("kCGWindowOwnerPID")) {
+                return Some(true);
+            }
+        }
+        Some(false)
+    }
+}
+
+/// After a jump: a moment later, is the app's window really showing? With Mission Control's
+/// "When switching to an application, switch to a Space with open windows for the application"
+/// turned off, macOS makes the app the active one and stays on the screen (Space) you were on,
+/// whoever asks; a full-screen editor then never appears. Nothing can switch Spaces for macOS
+/// without that setting, so a card says which one to turn on (its click opens the settings).
+#[cfg(target_os = "macos")]
+fn check_followed(app: &AppHandle, bundle: &str) {
+    let (app, bundle) = (app.clone(), bundle.to_string());
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let shown = app_on_screen(&bundle);
+        let follows = std::process::Command::new("defaults").args(["read", "com.apple.dock", "workspaces-auto-swoosh"]).output().map_or(true, |o| String::from_utf8_lossy(&o.stdout).trim() != "0");
+        if std::env::var("DEVICETALLY_NOTCH_DEBUG").is_ok() {
+            eprintln!("jump debug: {bundle} has a window on this screen: {shown:?}; macOS follows apps to their Space: {follows}");
+        }
+        if shown == Some(false) && !follows {
+            show_card_as(&app, "Go couldn't change screens", "Click, then turn on “…switch to a Space with open windows”", "spaces", 20);
+        }
+    });
+}
+
 /// Brings the app a session runs in to the front: an editor reopens the window that has the
 /// session's folder; a terminal just comes forward.
 #[tauri::command]
@@ -390,6 +455,7 @@ async fn focus_agent(app: AppHandle, id: String) -> Result<bool, String> {
                 Ok(Ok(Ok(out))) => {
                     debug("with the folder", &out);
                     if out.status.success() {
+                        check_followed(&app, &s.app);
                         return Ok(true);
                     }
                 }
@@ -401,6 +467,8 @@ async fn focus_agent(app: AppHandle, id: String) -> Result<bool, String> {
         debug(if asked { "the app only (the folder is waiting for macOS's question)" } else { "the app only" }, &out);
         if asked {
             show_card_as(&app, "macOS is asking for permission", "Allow DeviceTally to use the folder this project is in, so Go can show its window.", "", 12);
+        } else if out.status.success() {
+            check_followed(&app, &s.app);
         }
         return if out.status.success() { Ok(!asked) } else { Err("That app couldn't be opened.".into()) };
     }
@@ -1295,6 +1363,7 @@ fn show_card_as(app: &AppHandle, title: &str, body: &str, kind: &str, secs: u64)
     let pct = |s: &str| s.bytes().map(|c| if c.is_ascii_alphanumeric() { (c as char).to_string() } else { format!("%{c:02X}") }).collect::<String>();
     let (title, body) = (title.to_string(), body.to_string());
     let kind = kind.to_string();
+    *CARD_KIND.lock().unwrap() = kind.clone();
     let payload = serde_json::json!({ "title": &title, "body": &body, "kind": &kind, "id": now_ms() });
     let app2 = app.clone();
     let notch = app.state::<AppState>().config.lock().unwrap().notice_place != "side";
@@ -1559,10 +1628,17 @@ fn policy_of(config: &Value) -> (String, i64) {
 #[tauri::command]
 fn card_action(app: AppHandle, open: bool) {
     close_card(&app);
-    if open {
+    if open && CARD_KIND.lock().unwrap().as_str() == "spaces" {
+        // Desktop & Dock, where Mission Control's switches are.
+        #[cfg(target_os = "macos")]
+        let _ = std::process::Command::new("open").arg("x-apple.systempreferences:com.apple.Desktop-Settings.extension").spawn();
+    } else if open {
         let _ = show_main(&app, "agents");
     }
 }
+
+/// The kind of the card showing (what its click opens).
+static CARD_KIND: Mutex<String> = Mutex::new(String::new());
 
 /// An alert sound by name, from the user's or the system's sound folders, without blocking: afplay on
 /// macOS; on Linux the first player there is (PulseAudio's paplay, PipeWire's pw-play, ALSA's aplay);
@@ -3707,6 +3783,10 @@ pub fn run() {
                     let (title, body, session) = glance(now_ms());
                     eprintln!("jump selftest: the notch would say {title:?} / {body:?}, session {session:?}");
                     eprintln!("jump selftest: {:?}", focus_agent(handle.clone(), session).await);
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    for b in ["com.google.antigravity-ide", "com.google.Chrome", "com.apple.finder", "not.running.app"] {
+                        eprintln!("jump selftest: {b} has a window on this screen: {:?}", app_on_screen(b));
+                    }
                 });
             }
             let local = !local_build_line(&handle).is_empty();
