@@ -3,7 +3,7 @@
 // unit back for every style object, once, before anything renders.
 import { options } from 'preact'
 
-const UNITLESS = /^(--|opacity$|flex$|flexGrow$|flexShrink$|fontWeight$|lineHeight$|zIndex$|order$|zoom$|aspectRatio$|gridColumn|gridRow|gridArea$|scale$|fillOpacity$|strokeOpacity$|stopOpacity$|tabSize$|columnCount$)/
+const UNITLESS = /^(--|opacity$|flex$|flexGrow$|flexShrink$|fontWeight$|lineHeight$|zIndex$|order$|zoom$|aspectRatio$|gridColumn|gridRow|gridArea$|scale$|fillOpacity$|strokeOpacity$|stopOpacity$|tabSize$|columnCount$|WebkitLineClamp$|lineClamp$)/
 
 const next = options.vnode
 options.vnode = (v) => {
