@@ -1956,12 +1956,20 @@ fn show_card_in(app: &AppHandle, title: &str, body: &str, kind: &str, extra: Ext
             }
         }
         let _ = w.emit("dt:card", payload.clone());
+        // A kept window that is no longer a panel (it was being closed for another screen
+        // arrangement and was reused before it went) shows on no full-screen Space: a panel again.
+        #[cfg(target_os = "macos")]
+        if !is_panel(&w) {
+            float_everywhere(&w, false);
+        }
         // The island in its place before it shows, so it never flashes on another screen.
         #[cfg(target_os = "macos")]
         if island {
             spring_out(&w, false, 0.0);
         }
         let _ = w.show();
+        #[cfg(target_os = "macos")]
+        make_sure_shown(&app2, &w, (title.clone(), body.clone(), kind.clone(), extra.clone(), secs), again);
         #[cfg(target_os = "macos")]
         #[cfg(target_os = "macos")]
         if let Some((x0, x1, inset)) = span {
@@ -3849,6 +3857,94 @@ fn float_everywhere(w: &tauri::WebviewWindow, key: bool) {
     );
     win.setLevel(NSPopUpMenuWindowLevel);
     win.setHidesOnDeactivate(false);
+}
+
+/// Whether a window is a panel now (`float_everywhere`), not the plain window it was made as.
+#[cfg(target_os = "macos")]
+fn is_panel(w: &tauri::WebviewWindow) -> bool {
+    let Ok(ptr) = w.ns_window() else { return false };
+    let Some((panel, _)) = FLOATING.lock().unwrap().get(w.label()).copied() else { return false };
+    // SAFETY: Tauri returns the live NSWindow for this webview window.
+    unsafe { &*(ptr as *const objc2::runtime::AnyObject) }.class() as *const _ as usize == panel
+}
+
+/// Whether the system shows a window of this app (by its window number) on the screen now.
+/// None: the system has no such window.
+#[cfg(target_os = "macos")]
+fn window_on_screen(number: isize) -> Option<bool> {
+    use objc2::msg_send;
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2_foundation::NSString;
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *mut AnyObject;
+    }
+    // SAFETY: as in `app_on_screen`: a new array (Copy rule) read through its own accessors.
+    unsafe {
+        // That one window only (8: kCGWindowListOptionIncludingWindow).
+        let list = Retained::from_raw(CGWindowListCopyWindowInfo(8, u32::try_from(number).ok()?))?;
+        let n: usize = msg_send![&*list, count];
+        if n == 0 {
+            return None;
+        }
+        let w: Retained<AnyObject> = msg_send![&*list, objectAtIndex: 0usize];
+        let v: Option<Retained<AnyObject>> = msg_send![&*w, objectForKey: &*NSString::from_str("kCGWindowIsOnscreen")];
+        Some(v.is_some_and(|v| { let b: bool = msg_send![&*v, boolValue]; b }))
+    }
+}
+
+/// A moment after a notice is shown: is it on the screen? On 24 Dec 2026 the owner's notices
+/// stopped showing (the sound still played): after a change of displays the kept card window was
+/// moved into place and shown, and the system never put it on the screen, notice after notice,
+/// until DeviceTally was started again. If it is not on the screen it is put there again; if that
+/// does not take either, the window is let go and the notice shows in a new one (once).
+#[cfg(target_os = "macos")]
+fn make_sure_shown(app: &AppHandle, w: &tauri::WebviewWindow, notice: (String, String, String, Extra, u64), again: bool) {
+    let (app, w) = (app.clone(), w.clone());
+    tauri::async_runtime::spawn(async move {
+        for round in 0..2 {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let w2 = w.clone();
+            let _ = w.run_on_main_thread(move || {
+                // Put away meanwhile (a short notice, or the next one): nothing to check.
+                let wanted = w2.is_visible().unwrap_or(false);
+                let number = w2.ns_window().ok().map(|p| unsafe { &*(p as *const objc2_app_kit::NSWindow) }.windowNumber());
+                let shown = !wanted || number.and_then(window_on_screen) == Some(true);
+                if !shown && round == 0 {
+                    if !is_panel(&w2) {
+                        float_everywhere(&w2, false);
+                    }
+                    if let Ok(p) = w2.ns_window() {
+                        unsafe { &*(p as *const objc2_app_kit::NSWindow) }.orderFrontRegardless();
+                    }
+                }
+                let _ = tx.send(shown);
+            });
+            if rx.await.unwrap_or(true) {
+                return;
+            }
+            if std::env::var("DEVICETALLY_NOTCH_DEBUG").is_ok() {
+                eprintln!("card debug: not on the screen after {} ms{}", 400 * (round + 1), if round == 0 { ", shown again" } else { "" });
+            }
+        }
+        if again {
+            return; // already a new window: not again and again
+        }
+        // Let the window go, and show the notice in a new one.
+        let w2 = w.clone();
+        let _ = w.run_on_main_thread(move || {
+            if unfloat(&w2) {
+                let _ = w2.destroy();
+            } else {
+                let _ = w2.hide();
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let (t, b, k, x, secs) = notice;
+        show_card_in(&app, &t, &b, &k, x, secs, true);
+    });
 }
 
 /// Per window made a panel by `float_everywhere` (its label): the panel class, and the class it had before.

@@ -8,7 +8,7 @@ import type { ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { AwayRecap, proofText, stretches, toCheck, type Detail, type Finished, type Live } from './agents'
 import { BatteryGlyph, DotStrip, Mirror, RankRows, Rings, Tile, Trend } from './charts'
-import { Chip, INK_BAR, Logo, Meter, StateMark, short, span } from './ui'
+import { Chip, INK_BAR, Logo, merge, Meter, PAUSE, StateMark, short, span } from './ui'
 import { freeable } from './storage'
 
 export type Stats = {
@@ -184,7 +184,8 @@ function AgentTile({ l, d, segs, now }: { l: Live; d?: Detail; segs: Stretch[]; 
       <div class="pp-agent-top" title={toolName(l.tool)}>
         <StateMark state={l.state} />
         <b class="clip">{place(l.project, l.tool)}</b>
-        <Lane small segs={segs} from={now - HOUR} to={now} label="The last hour" />
+        {/* The last hour: pauses under two minutes joined, waits of half a minute or more. */}
+        <Lane small segs={[...merge(segs.filter((s) => s.state === 'working'), 2 * 60_000).map((s) => ({ ...s, state: 'working' as const })), ...merge(segs.filter((s) => s.state === 'waiting')).filter((s) => s.to - s.from >= 30_000).map((s) => ({ ...s, state: 'waiting' as const }))]} from={now - HOUR} to={now} label="The last hour" />
         {l.state === 'waiting' ? <Chip color="var(--c-wait)" title="Needs you">{span(now - l.since)}</Chip> : <span class="pp-timer num">{timer(now - (l.started || l.since))}</span>}
       </div>
       <div class="pp-agent-line" title={l.prompt}>
@@ -220,7 +221,8 @@ function AgentPanel() {
   const today = startOfDay(now)
   const segs = stretches(changes, list, today, now)
   const hour = stretches(changes, list, now - HOUR, now)
-  const bars = [...joined(segs, 'working'), ...joined(segs, 'waiting')]
+  // As on the Agents screen: work with pauses under 10 minutes joined, waits of a minute or more.
+  const bars: Stretch[] = [...merge(segs.filter((s) => s.state === 'working'), PAUSE).map((s) => ({ ...s, state: 'working' as const })), ...merge(segs.filter((s) => s.state === 'waiting')).filter((s) => s.to - s.from >= 60_000).map((s) => ({ ...s, state: 'waiting' as const }))]
   const from = Math.min(now - 10 * 60_000, ...segs.map((s) => s.from))
   const worked = joined(segs, 'working').reduce((n, s) => n + s.to - s.from, 0), waited = joined(segs, 'waiting').reduce((n, s) => n + s.to - s.from, 0)
   const done = log.filter((f) => f.at >= today).length

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.6.1
+
+- **Notices on the notch stopped showing after a change of displays** (the sound still played). On 24 Dec 2026 the kept notice window was moved into place and shown, and macOS never put it on the screen, notice after notice, until DeviceTally was started again. Now each notice is checked a moment after it shows: if it isn't on the screen it is put there again, and if that doesn't take either, it shows in a new window. A kept window that has stopped being a floating panel becomes one again before it shows.
+- **The Agents timeline says what it shows.** "Today, by project" has one row per project, busiest first, with what the row comes to at its end ("6 h 29 min ✓ 6": working time and tasks done). Work with pauses under 10 minutes is one bar instead of a run of slivers, a wait for you shows when it lasted a minute or more, and the pile of checks on the line is gone (the list of what got done is right below). The hours read "1 PM", and the right end says "now". Your week's day rows and the Agents panel in the menu bar join the same way.
+
 ## 2.6.0
 
 Every screen was looked at with real numbers (five computers, 130 finished tasks, a disk at 99%) and changed where it showed a figure without saying what it means.

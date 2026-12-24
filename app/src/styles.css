@@ -685,14 +685,16 @@ details > summary::-webkit-details-marker { display: none; }
 .hbar-row .meter { grid-column: 1 / -1; }
 .hbar-row .v { color: var(--muted); font-size: 12px; }
 .lanes { display: grid; gap: 2px; }
-.lane { display: grid; grid-template-columns: 120px 1fr; align-items: center; gap: 10px; position: relative; }
+.lane { display: grid; grid-template-columns: 120px 1fr 104px; align-items: center; gap: 12px; position: relative; }
 .lane-name { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lane-svg { width: 100%; height: 26px; display: block; }
-.lane-done { position: absolute; left: 130px; right: 0; top: 0; bottom: 0; pointer-events: none; }
-.lane-done i { position: absolute; top: 50%; transform: translate(-50%, -50%); pointer-events: auto; }
+.lane-svg { width: 100%; height: 22px; display: block; }
+/* What the row comes to: its working time, then how many finished. */
+.lane-sum { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.lane-sum .state-mark { margin-left: 6px; }
 .lane-axis { color: var(--faint); font-size: 10.5px; }
 .lane-axis .axis { position: relative; height: 14px; }
 .lane-axis .axis span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.lane-axis .axis span.now { left: auto; right: 0; transform: none; }
 .heat { display: grid; gap: 3px; }
 .heat-row { display: grid; grid-template-columns: 30px repeat(24, 1fr); gap: 3px; align-items: center; }
 .heat-row > span { color: var(--faint); font-size: 10.5px; }

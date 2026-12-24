@@ -264,3 +264,6 @@ The product's claim is proof of done, and the list of finished tasks was folded 
 - **About me:** the same log entry several times running is one row with a count.
 - Left as they are: Context, Alerts, Menu bar, Settings (settings screens; Alerts was rebuilt in 2.5).
 
+### 2.6.1: the day timeline
+The owner on the Agents "Today" lanes: "not to the point, I don't know what this is representing". With real data every row was a run of slivers (each tool-call pause split a stretch) under a pile of overlapping checks, and nothing on a row said what it added up to. Now (`Lanes` in `app/src/ui.tsx`): rows busiest first; working stretches with pauses under `PAUSE` (10 min) joined into one bar whose tooltip gives its span, the work in it and the tasks done in it; waits for you of a minute or more drawn over it in amber; at the row's end its working time and a check with how many finished; hour labels in the clock's own short form ("1 PM") and "now" at the right. The same joining (`merge`) is used by Your week's day rows and the Agents panel (2 minutes for its last-hour strips).
+

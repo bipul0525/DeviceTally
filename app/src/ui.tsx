@@ -97,31 +97,60 @@ export type Seg = { from: number; to: number; state: 'working' | 'waiting' }
 export type Lane = { name: string; segs: Seg[]; done: number[] }
 
 /** Today as lanes, one per project: working (blue), waiting for you (amber, taller), done (check). */
+/** Stretches of one state joined into the spans a person sees: overlapping ones (agents in
+ *  parallel) and ones less than `gap` apart (a pause to read, a quick reply) become one. */
+export function merge<T extends { from: number; to: number }>(segs: T[], gap = 0): { from: number; to: number }[] {
+  const out: { from: number; to: number }[] = []
+  for (const x of [...segs].sort((a, b) => a.from - b.from)) {
+    const last = out[out.length - 1]
+    if (last && x.from <= last.to + gap) last.to = Math.max(last.to, x.to); else out.push({ from: x.from, to: x.to })
+  }
+  return out
+}
+/** Pauses shorter than this don't split a stretch of work on a chart. */
+export const PAUSE = 10 * 60_000
+const hour = (t: number) => new Date(t).toLocaleTimeString([], { hour: 'numeric' })
+
+/** One row per project for a day: when its agents worked (pauses under 10 minutes joined), the
+ *  waits for you of a minute or more in amber, and at the end of the row what it comes to. The
+ *  rows come busiest first. Replaces a lane of every short stretch and a check per finished task,
+ *  which read as noise (owner, 24 Dec 2026). */
 export function Lanes({ lanes, from, to }: { lanes: Lane[]; from: number; to: number }) {
-  const W = 1000, rowH = 26
+  const W = 1000, rowH = 22
   const x = (t: number) => ((Math.max(from, Math.min(to, t)) - from) / (to - from)) * W
-  const step = 3600_000 * Math.max(1, Math.ceil((to - from) / 3600_000 / 8))
+  const step = 3600_000 * Math.max(1, Math.ceil((to - from) / 3600_000 / 7))
   // On local clock hours (time zones like +05:30 are not on epoch hours).
   const ticks: number[] = []
   const first = new Date(from); first.setMinutes(0, 0, 0)
-  for (let t = first.getTime(); t <= to - step / 4; t += step) if (t >= from) ticks.push(t)
+  for (let t = first.getTime() + 3600_000; t <= to - step / 2; t += step) if (t >= from) ticks.push(t)
+  const rows = lanes.map((l) => {
+    const work = l.segs.filter((s) => s.state === 'working'), wait = l.segs.filter((s) => s.state === 'waiting')
+    const worked = work.reduce((n, s) => n + s.to - s.from, 0), waited = wait.reduce((n, s) => n + s.to - s.from, 0)
+    const blocks = merge(work, PAUSE).map((b) => ({ ...b, done: l.done.filter((t) => t >= b.from - 60_000 && t <= b.to + 2 * 60_000).length, worked: work.reduce((n, s) => n + Math.max(0, Math.min(b.to, s.to) - Math.max(b.from, s.from)), 0) }))
+    return { ...l, worked, waited, blocks, waits: merge(wait).filter((w) => w.to - w.from >= 60_000) }
+  }).sort((a, b) => b.worked - a.worked)
   return (
     <div class="lanes">
-      {lanes.map((l) => (
+      {rows.map((l) => (
         <div class="lane" key={l.name}>
           <span class="lane-name" title={l.name}>{l.name}</span>
-          <svg viewBox={`0 0 ${W} ${rowH}`} preserveAspectRatio="none" class="lane-svg" role="img" aria-label={`${l.name}: ${l.segs.length} stretches, ${l.done.length} done`}>
+          <svg viewBox={`0 0 ${W} ${rowH}`} preserveAspectRatio="none" class="lane-svg" role="img" aria-label={`${l.name}: worked ${span(l.worked)}, ${l.done.length} done`}>
             <rect x="0" y={rowH / 2 - 0.5} width={W} height="1" fill="var(--track)" />
-            {l.segs.map((s, i) => (
-              <rect key={i} x={x(s.from)} y={s.state === 'waiting' ? 5 : 8} width={Math.max(3, x(s.to) - x(s.from) - 2)} height={s.state === 'waiting' ? rowH - 10 : rowH - 16} rx="3" fill={STATE_COLOR[s.state]}>
-                <title>{`${s.state === 'waiting' ? 'Waiting for you' : 'Working'} ${hm(s.from)}–${hm(s.to)} · ${span(s.to - s.from)}`}</title>
+            {l.blocks.map((b, i) => (
+              <rect key={i} x={x(b.from)} y={5} width={Math.max(4, x(b.to) - x(b.from))} height={rowH - 10} rx="4" fill={STATE_COLOR.working}>
+                <title>{`${hm(b.from)}–${hm(b.to)} · worked ${span(b.worked)}${b.done ? ` · ${b.done} done` : ''}`}</title>
+              </rect>
+            ))}
+            {l.waits.map((w, i) => (
+              <rect key={`w${i}`} x={x(w.from)} y={3} width={Math.max(4, x(w.to) - x(w.from))} height={rowH - 6} rx="4" fill={STATE_COLOR.waiting}>
+                <title>{`Waited for you ${hm(w.from)}–${hm(w.to)} · ${span(w.to - w.from)}`}</title>
               </rect>
             ))}
           </svg>
-          <span class="lane-done">{l.done.map((t, i) => <i key={i} style={{ left: `${(x(t) / W) * 100}%` }} title={`Done ${hm(t)}`}><StateMark state="done" size={11} /></i>)}</span>
+          <span class="lane-sum num" title={l.waited ? `Waited for you ${span(l.waited)}` : undefined}>{span(l.worked)}{l.done.length > 0 && <><StateMark state="done" size={10} />{l.done.length}</>}</span>
         </div>
       ))}
-      <div class="lane lane-axis"><span class="lane-name" /><div class="axis">{ticks.map((t) => <span key={t} style={{ left: `${(x(t) / W) * 100}%` }}>{hm(t)}</span>)}</div></div>
+      <div class="lane lane-axis"><span class="lane-name" /><div class="axis">{ticks.map((t) => <span key={t} style={{ left: `${(x(t) / W) * 100}%` }}>{hour(t)}</span>)}<span class="now">now</span></div><span /></div>
     </div>
   )
 }

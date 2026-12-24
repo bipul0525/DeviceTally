@@ -3,7 +3,7 @@
 // doing (its tool, files, skills) is read here and shown here only; it is never uploaded.
 import { invoke } from '@tauri-apps/api/core'
 import { useEffect, useState } from 'preact/hooks'
-import { Card, Chip, Empty, Lanes, Meter, inkRamp, INK_BAR, Share, Stat, StateMark, short, span, STATE_COLOR, type Lane, type Seg } from './ui'
+import { Card, Chip, Empty, Lanes, merge, Meter, inkRamp, INK_BAR, PAUSE, Share, Stat, StateMark, short, span, STATE_COLOR, type Lane, type Seg } from './ui'
 import { RankRows, WeekRibbons } from './charts'
 import { Interruptions } from './permissions'
 import { modelName } from './brands'
@@ -250,6 +250,7 @@ export function AgentsTab() {
   const names = [...new Set([...segs.map((s) => s.project), ...finished.map((f) => place(f.project, f.tool))])]
   const lanes: Lane[] = names.map((name) => ({ name, segs: segs.filter((s) => s.project === name), done: finished.filter((f) => place(f.project, f.tool) === name).map((f) => f.at) }))
   const sum = (state: string) => segs.filter((s) => s.state === state).reduce((n, s) => n + s.to - s.from, 0)
+  const busiest = lanes.map((l) => ({ l, w: l.segs.filter((s) => s.state === 'working').reduce((n, s) => n + s.to - s.from, 0) })).sort((a, b) => b.w - a.w)[0]?.l.name
   const working = live.filter((l) => l.state === 'working' && now - l.since < 3 * 3600_000)
   const waiting = live.filter((l) => l.state === 'waiting' && now - l.since < DAY)
   const detail = useDetail(working.length + waiting.length > 0)
@@ -267,7 +268,7 @@ export function AgentsTab() {
         </div>
       </Card>
       {(waiting.length > 0 || working.length > 0) && <div class="grid2 agent-grid">{[...waiting, ...working].map((l) => <AgentCard key={l.id} l={l} d={detail[l.id]} now={now} />)}</div>}
-      <Card label="Today" take={lanes.length ? `${span(sum('working'))} of agent work in ${lanes.length} ${lanes.length === 1 ? 'project' : 'projects'}` : undefined}
+      <Card label="Today, by project" take={lanes.length ? `${span(sum('working'))} of agent work in ${lanes.length} ${lanes.length === 1 ? 'project' : 'projects'}${lanes.length > 1 ? `, most in ${busiest}` : ''}` : undefined}
         right={<span class="legend"><span><i class="dot" style={{ background: STATE_COLOR.working }} />Working</span><span><i class="dot" style={{ background: STATE_COLOR.waiting }} />Waiting for you</span><span><StateMark state="done" size={10} />&nbsp;Done</span></span>}>
         {lanes.length ? <Lanes lanes={lanes} from={from} to={now} /> : <Empty><StateMark state="idle" size={24} />No agent has run today.</Empty>}
         {longest && longest.took > 0 && <span class="stat-label">Longest task: {place(longest.project, longest.tool)}, {span(longest.took)}</span>}
@@ -300,7 +301,11 @@ export function WeekTab({ cost }: { cost: number | null }) {
     const d0 = new Date(from); const a = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + i).getTime(), b = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + i + 1).getTime()
     const inDay = segs.filter((s) => s.to > a && s.from < b)
     const worked = inDay.filter((s) => s.state === 'working').reduce((n, s) => n + Math.min(b, s.to) - Math.max(a, s.from), 0)
-    return { label: new Date(a).toLocaleDateString([], { weekday: 'short' }), start: a, text: worked ? span(worked) : '', stretches: inDay.map((s) => ({ from: Math.max(a, s.from), to: Math.min(b, s.to), kind: s.state })) }
+    // As on the day chart: work with pauses under 10 minutes joined, waits of a minute or more.
+    const clip = (v: Seg[]) => v.map((s) => ({ from: Math.max(a, s.from), to: Math.min(b, s.to) }))
+    const shown = [...merge(clip(inDay.filter((s) => s.state === 'working')), PAUSE).map((s) => ({ ...s, kind: 'working' as const })),
+      ...merge(clip(inDay.filter((s) => s.state === 'waiting'))).filter((s) => s.to - s.from >= 60_000).map((s) => ({ ...s, kind: 'waiting' as const }))]
+    return { label: new Date(a).toLocaleDateString([], { weekday: 'short' }), start: a, text: worked ? span(worked) : '', stretches: shown }
   })
   const parallel = union(work) ? sum(work) / union(work) : 0
   if (!segs.length && !finished.length) {
