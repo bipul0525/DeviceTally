@@ -20,6 +20,7 @@ pub struct Memory {
     later: String,          // the version "Later" was chosen for
     updated_to: String,     // set just before installing, to say "updated" once after the restart
     pub available: String,  // the newest version found and not installed yet ("" = up to date)
+    looked_for: String,     // a newer version seen on another of the admin's computers, already looked for
 }
 
 fn path(app: &AppHandle) -> std::path::PathBuf {
@@ -37,11 +38,12 @@ pub fn save(app: &AppHandle, m: &Memory) {
 }
 
 /// Look for a new release at the next round instead of waiting out the 3 hours: another of the
-/// admin's computers is already on a newer version than this one. Not once a newer version has
-/// been found here (it is waiting to be installed, or "Later" was chosen).
-pub fn look_soon(app: &AppHandle) {
+/// admin's computers is already on `version`, newer than this one. Once per such version (a
+/// computer running a build that was never released must not make this one look every round).
+pub fn look_soon(app: &AppHandle, version: &str) {
     let mut m = load(app);
-    if m.checked != 0 && m.available.is_empty() {
+    if m.looked_for != version {
+        m.looked_for = version.to_string();
         m.checked = 0;
         save(app, &m);
     }

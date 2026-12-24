@@ -331,7 +331,8 @@ function TodayCard({ base, span }: { base: Overview; span: number }) {
         </div>
       )}
       <Facts items={[
-        today.cost > 0 && [atLeast(base) + usd(today.cost), 'At API prices', priced(base, 'What today would cost at API prices. Subscriptions are a flat fee.')],
+        // `base.unpriced` is the 30 days': whether such a model was used today isn't known, so no "≥" here.
+        today.cost > 0 && [usd(today.cost), 'At API prices', `What today would cost at API prices. Subscriptions are a flat fee.${base.unpriced?.length ? ` Not counted, if used today: ${base.unpriced.join(', ')} (no price known).` : ''}`],
         today.sessions > 0 && [fmt(today.sessions), 'Sessions'],
         today.active_seconds > 0 && [dur(today.active_seconds), 'Active'],
         week > today.tokens && [fmt(week), 'Last 7 days'],
@@ -356,8 +357,8 @@ function LimitsCard({ w, span }: { w: Windows; span: number }) {
 function LimitsOff({ on, set, span }: { on: boolean; set: (on: boolean) => void; span: number }) {
   const [err, setErr] = useState('')
   return (
-    <Card span={span} label="Plan limits" take={on ? 'Waiting for Claude Code\u2019s next reply' : 'Will your plan limit last?'}>
-      <span class="quiet">{on ? 'How much of the 5-hour and weekly limits is used arrives with the next reply in Claude Code.'
+    <Card span={span} label="Plan limits" take={on ? 'No plan limits to show yet' : 'Will your plan limit last?'}>
+      <span class="quiet">{on ? 'How much of the 5-hour and weekly limits is used arrives with a reply in Claude Code on a Pro or Max plan. With an API key, or another tool, there are none.'
         : 'Claude Code tells its status line how much of your 5-hour and weekly limits is used. DeviceTally can read that and say whether they will last. Your own status line keeps showing.'}</span>
       {!on && <span class="btn-row"><button class="btn primary" onClick={() => { setErr(''); invoke('set_limits_feed', { on: true }).then(() => set(true), (e) => setErr(String(e))) }}>Read plan limits</button></span>}
       {err && <div class="notice bad" role="alert"><span>{err}</span></div>}
@@ -455,6 +456,8 @@ function OverviewTab({ admin }: { admin: boolean }) {
   // Whether Claude Code's status line is being read for them (null: not known, nothing is offered).
   const [feed, setFeed] = useState<boolean | null>(null)
   useEffect(() => { invoke<boolean>('limits_feed').then(setFeed, () => {}) }, [])
+  // Both known (`limits` is undefined while it loads) and there are none: the card that says why.
+  const noLimits = limits === null && feed !== null
   const [history, setHistory] = useState<Finished[]>([])
   useEffect(() => { invoke<Finished[]>('agent_history').then(setHistory, () => {}) }, [])
   const rangeName = RANGES.find((r) => r[0] === range)![1].toLowerCase()
@@ -478,8 +481,8 @@ function OverviewTab({ admin }: { admin: boolean }) {
       <AccountNotice admin={admin} />
       {(base || limits) && (
         <div class="grid">
-          {base && <TodayCard base={base} span={limits || feed !== null ? 7 : 12} />}
-          {limits ? <LimitsCard w={limits} span={base ? 5 : 12} /> : feed !== null && <LimitsOff on={feed} set={setFeed} span={base ? 5 : 12} />}
+          {base && <TodayCard base={base} span={limits || noLimits ? 7 : 12} />}
+          {limits ? <LimitsCard w={limits} span={base ? 5 : 12} /> : noLimits && <LimitsOff on={feed!} set={setFeed} span={base ? 5 : 12} />}
         </div>
       )}
       <Load q={q}>

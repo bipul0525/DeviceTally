@@ -296,13 +296,16 @@ describe('dashboard API', () => {
     const { priceOf } = await import('../src/dashboard')
     const { PRICES } = await import('../src/prices')
     expect(priceOf('claude-opus-5-5-20261001')).toEqual(PRICES['claude-opus-5-5'])
-    // Newer than anything known: the newest known. Between two known: the one before it.
-    expect(priceOf('claude-opus-9-9')).toEqual(PRICES[Object.keys(PRICES).filter((k) => /^claude-opus-\d+(-\d+)?$/.test(k)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).pop()!])
+    // Newer than the known ones of its major version: the newest of them. Between two: the one before it.
+    expect(priceOf('claude-opus-5-9')).toEqual(PRICES['claude-opus-5-6'])
     expect(priceOf('claude-opus-4-9')).toEqual(PRICES['claude-opus-4-8'])
-    expect(priceOf('claude-opus-1-0')).toEqual(PRICES['claude-opus-4-5']) // older than anything known: the oldest
-    // Another model of the same maker is not "the same model", and a name without a version has no kin.
-    expect(priceOf('claude-newname-5-5')).toBeUndefined()
-    expect(priceOf('unknown-model')).toBeUndefined()
+    expect(priceOf('claude-opus-5-1')).toEqual(PRICES['claude-opus-5'])
+    expect(priceOf('gpt-5.9-sol')).toEqual(PRICES['gpt-5.6-sol'])
+    // A dated name is that model, not a later version of it ("gpt-5-2025-08-07" is gpt-5).
+    expect(priceOf('gpt-5.9')).toEqual(PRICES['gpt-5.6'])
+    // No price: a new major version, one older than anything known (those cost several times
+    // more or less), another model of the same maker, and a name without a version.
+    for (const m of ['claude-opus-9-9', 'gpt-7', 'claude-opus-1-0', 'claude-opus-4-1-20250805', 'claude-newname-5-5', 'unknown-model']) expect(priceOf(m), m).toBeUndefined()
   })
 
   it('prices 1-hour cache writes higher than 5-minute ones', async () => {

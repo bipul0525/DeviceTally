@@ -32,6 +32,8 @@ const kept = (): Kept | null => { try { const v = JSON.parse(localStorage.getIte
 export const freeable = () => { const v = kept(); if (!v) return null; const safe = v.items.filter((i) => i.trash && i.risk === 'safe'); return { bytes: safe.reduce((a, r) => a + r.bytes, 0), count: safe.length, at: v.at } }
 const since = (t: number) => { const m = (Date.now() - t) / 60000; return m < 2 ? 'just now' : m < 60 ? `${Math.round(m)} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago` }
 let lastScan = kept()
+// The scan that is running, if one is: leaving the tab and coming back joins it instead of starting another.
+let scanning: Promise<void> | null = null
 
 /** How full the disk is: one ring (used of total) with the free space in its centre. */
 function DiskRing({ total, free }: { total: number; free: number }) {
@@ -124,13 +126,12 @@ export function StorageTab() {
   }, [])
   const run = async () => {
     setBusy(true); setErr(''); setDone(null)
-    try {
-      const r = await invoke<ScanResult>('storage_scan')
-      lastScan = { ...r, grew: r.grew ?? [], days: r.days ?? [], at: Date.now() }; setScan(lastScan); setDays(lastScan.days); keep(lastScan)
-    } catch (x) { setErr(String(x)) } finally { setBusy(false) }
+    scanning ??= invoke<ScanResult>('storage_scan').then((r) => { lastScan = { ...r, grew: r.grew ?? [], days: r.days ?? [], at: Date.now() }; keep(lastScan) }).finally(() => { scanning = null })
+    try { await scanning; if (lastScan) { setScan(lastScan); setDays(lastScan.days) } } catch (x) { setErr(String(x)) } finally { setBusy(false) }
   }
-  // Nothing to press first: it scans when there is no scan yet, or the last one is a day old.
-  useEffect(() => { if (!lastScan || Date.now() - lastScan.at > 86_400_000) run() }, [])
+  // Nothing to press first: it scans when there is no scan yet, or the last one is a day old
+  // (without Full Disk Access the scan never enters a folder macOS would ask about).
+  useEffect(() => { if (scanning || !lastScan || Date.now() - lastScan.at > 86_400_000) run() }, [])
   const drop = (paths: string[]) => {
     if (!scan) return
     lastScan = { ...scan, items: scan.items.filter((x) => !paths.includes(x.path)) }; setScan(lastScan); keep(lastScan)

@@ -98,8 +98,10 @@ export const receiptText = (r?: Receipt | null) => !r ? '' : [
 /** What the tests say about a "done": passed, failed, or run before later edits. */
 export const proofText = (r?: Receipt | null) => !r ? '' : r.tests === 'passed' ? 'tests passed' : r.tests === 'failed' ? 'tests failed' : r.tests === 'stale' ? `tests ran before ${Math.max(1, r.edits_after ?? 1)} more ${r.edits_after === 1 ? 'edit' : 'edits'}` : ''
 
-/** A finished task that edited files, or one that only answered. */
+/** A finished task that edited files. One that only answered has a receipt that says no files; one
+ *  with no receipt (Codex, or a transcript that was never read) is not known either way. */
 const changed = (f: Finished) => (f.receipt?.files ?? 0) > 0
+const unread = (f: Finished) => !f.receipt
 /** One whose tests failed, or ran before later edits: worth a look before trusting "done". */
 export const toCheck = (f: Finished) => changed(f) && (f.receipt?.tests === 'failed' || f.receipt?.tests === 'stale')
 /** The tests' word on a finished task, as a badge. */
@@ -112,8 +114,10 @@ const Proof = ({ r }: { r?: Receipt | null }) => (
 /** What the finished tasks come to, in one line: how many changed files, and how far the tests vouch for them. */
 export const doneLine = (list: Finished[]) => {
   const work = list.filter(changed), check = work.filter(toCheck).length, passed = work.filter((f) => f.receipt?.tests === 'passed').length
-  if (!work.length) return list.length ? `${list.length} finished, no files changed` : ''
-  return `${work.length} ${work.length === 1 ? 'task' : 'tasks'} changed files${check ? ` · ${check} to check` : passed === work.length ? ' · tests passed on all' : passed ? ` · tests passed on ${passed}` : ' · no tests run'}`
+  // Without a receipt nothing is known about a task: it is counted apart, never as "no files changed".
+  const blind = list.filter(unread).length
+  if (!work.length) return !list.length ? '' : blind === list.length ? `${list.length} finished` : `${list.length} finished, no files changed${blind ? ` in ${list.length - blind}` : ''}`
+  return `${work.length} ${work.length === 1 ? 'task' : 'tasks'} changed files${check ? ` · ${check} to check` : passed === work.length ? ' · tests passed on all' : passed ? ` · tests passed on ${passed}` : ' · no tests run'}${blind ? ` · ${blind} without a receipt` : ''}`
 }
 
 /** What got done, with its proof: the tasks that changed files first (the ones to check on top),
@@ -121,8 +125,9 @@ export const doneLine = (list: Finished[]) => {
 function DoneList({ list, label, day }: { list: Finished[]; label: string; day?: boolean }) {
   const [all, setAll] = useState(false)
   if (!list.length) return null
-  const work = list.filter(changed).sort((a, b) => Number(toCheck(b)) - Number(toCheck(a)) || b.at - a.at)
-  const talk = list.filter((f) => !changed(f))
+  // Shown as work: the ones that changed files, and the ones nothing is known about (Codex).
+  const work = list.filter((f) => changed(f) || unread(f)).sort((a, b) => Number(toCheck(b)) - Number(toCheck(a)) || b.at - a.at)
+  const talk = list.filter((f) => !changed(f) && !unread(f))
   const at = (f: Finished) => (day ? `${new Date(f.at).toLocaleDateString([], { weekday: 'short' })} ${clock(f.at)}` : clock(f.at))
   const some = all ? work : work.slice(0, 6)
   return (
@@ -133,7 +138,9 @@ function DoneList({ list, label, day }: { list: Finished[]; label: string; day?:
             <div class="agent-row" key={i} title={f.receipt?.said || undefined}>
               <StateMark state={toCheck(f) ? 'waiting' : 'done'} />
               <span class="what"><b>{place(f.project, f.tool)}</b>{f.prompt && <small>{f.prompt}</small>}</span>
-              <span class="t num"><Proof r={f.receipt} />{f.receipt!.files} {f.receipt!.files === 1 ? 'file' : 'files'}{(f.receipt!.lines_added || f.receipt!.lines_removed) ? ` · +${f.receipt!.lines_added} −${f.receipt!.lines_removed}` : ''}{f.receipt!.uncommitted ? ` · ${f.receipt!.uncommitted} not committed` : ''}{f.took > 0 && ` · ${span(f.took)}`} · {at(f)}</span>
+              <span class="t num">{f.receipt
+                ? <><Proof r={f.receipt} />{f.receipt.files} {f.receipt.files === 1 ? 'file' : 'files'}{(f.receipt.lines_added || f.receipt.lines_removed) ? ` · +${f.receipt.lines_added} −${f.receipt.lines_removed}` : ''}{f.receipt.uncommitted ? ` · ${f.receipt.uncommitted} not committed` : ''} · </>
+                : <Chip title="What it changed was not read: a Codex task, or its transcript was gone before DeviceTally looked">No receipt</Chip>}{f.took > 0 && `${span(f.took)} · `}{at(f)}</span>
             </div>
           ))}
           {work.length > some.length && <button class="link-btn" onClick={() => setAll(true)}>{work.length - some.length} more</button>}
@@ -303,6 +310,8 @@ export function WeekTab({ cost }: { cost: number | null }) {
   // A usual task: of the ones that changed files, when there are any (a quick answer isn't a task).
   const timed = finished.filter((f) => f.took > 0)
   const tasks = (timed.some(changed) ? timed.filter(changed) : timed).map((f) => f.took)
+  // The same "task" for the cost of one.
+  const counted = finished.some(changed) ? finished.filter(changed).length : finished.length
   return (
     <div class="page">
       <div class="page-head" data-tauri-drag-region><h1>Your week</h1></div>
@@ -312,8 +321,8 @@ export function WeekTab({ cost }: { cost: number | null }) {
           <Stat value={span(sum(wait))} label="Waiting for you" tone={STATE_COLOR.waiting} />
           <Stat value={wait.length ? span(median(wait.map((s) => s.to - s.from))) : '–'} label="Your usual reply" title="How long an agent usually waited for your answer (median)" />
           <Stat value={parallel ? parallel.toFixed(1) : '–'} label="Agents at once" title="On average, while any agent was working" />
-          <Stat value={finished.filter(changed).length} label="Tasks changed files" tone={STATE_COLOR.done} title={`${finished.length} finished in all; the rest only answered`} />
-          <Stat value={cost != null && finished.length ? `$${(cost / finished.length).toFixed(2)}` : tasks.length ? span(median(tasks)) : '–'} label={cost != null && finished.length ? 'Per task' : 'Usual task'} title={cost != null ? 'This week\'s API-equivalent cost on this computer, divided by tasks done' : 'Median task length'} />
+          <Stat value={finished.filter(changed).length} label="Tasks changed files" tone={STATE_COLOR.done} title={`${finished.length} finished in all; the rest only answered, or have no receipt (Codex)`} />
+          <Stat value={cost != null && counted ? `$${(cost / counted).toFixed(2)}` : tasks.length ? span(median(tasks)) : '–'} label={cost != null && counted ? 'Per task' : 'Usual task'} title={cost != null ? `This week's API-equivalent cost on this computer, divided by the ${finished.some(changed) ? 'tasks that changed files' : 'tasks done'}` : 'Median task length'} />
         </div>
       </Card>
       <div class="grid">

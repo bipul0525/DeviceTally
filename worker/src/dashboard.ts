@@ -43,10 +43,13 @@ function where(f: Filters, dims: readonly (typeof DIMS)[number][] = DIMS, from =
 }
 
 // 1-hour cache writes are priced higher; without that split the estimate ran ~9% under ccusage.
-// A model newer than the price list is priced as the nearest known version of the same model
-// ("claude-opus-5-9" as the newest known "claude-opus-5-…" that isn't newer than it), so one new
-// model doesn't leave the whole estimate short until the server is updated.
-const parts = (model: string) => model.replace(/-\d{8}$/, '').split(/[-.]/)
+// A model newer than the price list is priced as the nearest known version of the same model:
+// the newest known one of its family and major version that isn't newer than it ("claude-opus-5-9"
+// as "claude-opus-5-6"), so one new model doesn't leave the whole estimate short until the server
+// is updated. A new major version, or an older one than any known, stays without a price (and is
+// named in `unpriced`): those have cost several times more or less than their neighbours.
+const dated = /-(\d{8}|\d{4}-\d{2}-\d{2}|\d{4})$/ // "-20251101", "-2025-08-07", "-0309": a date, not a version
+const parts = (model: string) => model.replace(dated, '').split(/[-.]/)
 const family = (model: string) => parts(model).filter((w) => !/^\d+$/.test(w)).join('-')
 const version = (model: string) => parts(model).filter((w) => /^\d+$/.test(w)).map(Number)
 const older = (a: number[], b: number[]) => {
@@ -58,8 +61,8 @@ export const priceOf = (model: string) => {
   const known = PRICES[model] ?? PRICES[model.replace(/-\d{8}$/, '')]
   if (known || nearest.has(model)) return known ?? nearest.get(model)
   const v = version(model)
-  const kin = v.length ? Object.keys(PRICES).filter((k) => family(k) === family(model)).sort((a, b) => (older(version(a), version(b)) ? -1 : 1)) : []
-  const pick = kin.filter((k) => !older(v, version(k))).pop() ?? kin[0]
+  const kin = v.length ? Object.keys(PRICES).filter((k) => family(k) === family(model) && version(k)[0] === v[0] && !older(v, version(k))).sort((a, b) => (older(version(a), version(b)) ? -1 : 1)) : []
+  const pick = kin.pop()
   nearest.set(model, pick ? PRICES[pick] : undefined)
   return nearest.get(model)
 }

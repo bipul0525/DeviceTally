@@ -1085,14 +1085,19 @@ async fn level_versions(app: &AppHandle, devices: &Value) {
         return;
     }
     let state = app.state::<AppState>();
-    let Ok(settings) = api_remote(&state, "GET".into(), "/settings".into(), None).await else { return };
     let me = std::fs::read(agent_dir().join("state.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| v["device_id"].as_str().map(String::from)).unwrap_or_default();
-    let (asks, ahead) = level_plan(env!("CARGO_PKG_VERSION"), &me, devices, &settings, now_ms());
-    for (id, row) in asks {
-        let _ = api_remote(&state, "PUT".into(), format!("/settings/device/{id}"), Some(row)).await;
-    }
-    if ahead {
-        update::look_soon(app);
+    // One request at a time, each from a fresh read of the settings: a row is saved whole, and the
+    // admin may be changing the same row in Devices (its allowed projects, how it updates).
+    for _ in 0..devices.as_array().map_or(0, Vec::len) + 1 {
+        let Ok(settings) = api_remote(&state, "GET".into(), "/settings".into(), None).await else { return };
+        let (mut asks, ahead) = level_plan(env!("CARGO_PKG_VERSION"), &me, devices, &settings, now_ms());
+        if let Some(newer) = ahead {
+            update::look_soon(app, &newer);
+        }
+        let Some((id, row)) = asks.pop() else { return };
+        if api_remote(&state, "PUT".into(), format!("/settings/device/{id}"), Some(row)).await.is_err() {
+            return;
+        }
     }
 }
 
@@ -1103,9 +1108,10 @@ fn version_of(s: &str) -> Option<(u32, u32, u32)> {
 
 /// What `level_versions` does, from the server's device list and settings rows: the settings row
 /// to save for each computer that is behind `mine` (its own row, with the request added), and
-/// whether a computer is ahead of `mine`. `me`: this computer's id (it never asks itself).
-fn level_plan(mine: &str, me: &str, devices: &Value, settings: &Value, now: i64) -> (Vec<(String, Value)>, bool) {
-    let Some(my) = version_of(mine) else { return (vec![], false) };
+/// the newest version a computer is ahead of `mine` with, if any. `me`: this computer's id (it
+/// never asks itself).
+fn level_plan(mine: &str, me: &str, devices: &Value, settings: &Value, now: i64) -> (Vec<(String, Value)>, Option<String>) {
+    let Some(my) = version_of(mine) else { return (vec![], None) };
     // A row's settings are kept as JSON text.
     let row = |scope: &str, id: &str| {
         settings.as_array().into_iter().flatten().find(|r| r["scope"] == scope && r["scope_id"].as_str().unwrap_or_default() == id)
@@ -1113,26 +1119,28 @@ fn level_plan(mine: &str, me: &str, devices: &Value, settings: &Value, now: i64)
             .filter(Value::is_object).unwrap_or_else(|| serde_json::json!({}))
     };
     let global_ask = row("global", "")["app_updates"] == "ask";
-    let (mut asks, mut ahead) = (vec![], false);
+    let (mut asks, mut ahead) = (vec![], None::<(u32, u32, u32)>);
     for d in devices.as_array().into_iter().flatten().filter(|d| d["revoked_at"].is_null()) {
         let (Some(id), Some(theirs)) = (d["id"].as_str(), d["health"]["app"].as_str().and_then(version_of)) else { continue };
         if id == me || theirs == my {
             continue;
         }
         if theirs > my {
-            ahead = true;
+            ahead = ahead.max(Some(theirs));
             continue;
         }
         let mut own = row("device", id);
         let ask = own["app_updates"].as_str().map_or(global_ask, |m| m == "ask");
-        if ask || own["update_for"] == mine {
+        // Asked already for this version, or for a newer one by another of the admin's computers
+        // (two of them on different versions must not take turns asking).
+        if ask || own["update_for"].as_str().and_then(version_of).is_some_and(|v| v >= my) {
             continue;
         }
         own["update_now"] = now.into();
         own["update_for"] = mine.into();
         asks.push((id.to_string(), own));
     }
-    (asks, ahead)
+    (asks, ahead.map(|(a, b, c)| format!("{a}.{b}.{c}")))
 }
 
 /// (key, title, body) for each tracking problem in the admin's device list: blocks, missing hooks,
@@ -4506,23 +4514,25 @@ mod tests {
             { "scope": "device", "scope_id": "old", "json": "{\"app_updates\":\"auto\",\"update_now\":7,\"allowed_projects\":[\"p\"]}" },
             { "scope": "device", "scope_id": "asks", "json": "{\"app_updates\":\"ask\"}" }
         ]);
+        let ids = |asks: &[(String, serde_json::Value)]| asks.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
         let (asks, ahead) = level_plan("2.6.0", "me", &devices, &settings, 99);
-        assert!(!ahead);
-        assert_eq!(asks.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["old", "older"]);
+        assert_eq!(ahead, None);
+        assert_eq!(ids(&asks), ["old", "older"]);
         // Its own row is kept, with the request added.
         assert_eq!(asks[0].1, serde_json::json!({ "app_updates": "auto", "update_now": 99, "allowed_projects": ["p"], "update_for": "2.6.0" }));
         assert_eq!(asks[1].1, serde_json::json!({ "update_now": 99, "update_for": "2.6.0" }));
-        // Asked for this version already: not again.
-        let asked = serde_json::json!([{ "scope": "device", "scope_id": "old", "json": "{\"update_now\":99,\"update_for\":\"2.6.0\"}" }, { "scope": "device", "scope_id": "older", "json": { "update_for": "2.6.0" } }]);
-        assert!(level_plan("2.6.0", "me", &devices, &asked, 100).0.iter().all(|(id, _)| id == "asks"));
+        // Asked for this version already, or for a newer one by another admin computer: not again.
+        // Asked for an older one: again.
+        let asked = serde_json::json!([{ "scope": "device", "scope_id": "old", "json": "{\"update_now\":99,\"update_for\":\"2.6.0\"}" }, { "scope": "device", "scope_id": "older", "json": { "update_for": "2.7.0" } }, { "scope": "device", "scope_id": "asks", "json": { "update_for": "2.5.1" } }]);
+        assert_eq!(ids(&level_plan("2.6.0", "me", &devices, &asked, 100).0), ["asks"]);
         // "Ask the user" for every computer: nobody is asked, unless a computer's own row says automatic.
         let all_ask = serde_json::json!([{ "scope": "global", "scope_id": "", "json": "{\"app_updates\":\"ask\"}" }, { "scope": "device", "scope_id": "older", "json": "{\"app_updates\":\"auto\"}" }]);
-        assert_eq!(level_plan("2.6.0", "me", &devices, &all_ask, 1).0.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["older"]);
-        // A computer ahead of this one: nothing is asked of it, and this one looks for the release.
+        assert_eq!(ids(&level_plan("2.6.0", "me", &devices, &all_ask, 1).0), ["older"]);
+        // A computer ahead of this one: nothing is asked of it, and this one learns which version to look for.
         let (asks, ahead) = level_plan("2.5.1", "me", &devices, &serde_json::json!([]), 1);
-        assert!(ahead);
-        assert_eq!(asks.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["old", "older", "asks"]);
-        assert_eq!(level_plan("not a version", "me", &devices, &settings, 1), (vec![], false));
+        assert_eq!(ahead.as_deref(), Some("2.6.0"));
+        assert_eq!(ids(&asks), ["old", "older", "asks"]);
+        assert_eq!(level_plan("not a version", "me", &devices, &settings, 1), (vec![], None));
     }
 
     #[test]
