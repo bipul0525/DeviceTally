@@ -375,15 +375,16 @@ func Listen(ctx context.Context, t Telegram, report func(problem string)) {
 		return
 	}
 	defer pending.Wait()
-	wait := 2 * time.Second
+	wait, poll := 2*time.Second, 0 // the first read comes back at once: how it goes is known right away
 	for ctx.Err() == nil {
 		release, ok := acquire(dir)
 		if !ok {
 			pause(ctx, time.Second) // a waiting request is reading: next
 			continue
 		}
-		held, err := pollTelegram(ctx, t, dir, listenPoll)
+		held, err := pollTelegram(ctx, t, dir, poll)
 		release()
+		poll = listenPoll
 		switch {
 		case ctx.Err() != nil:
 		case err != nil:

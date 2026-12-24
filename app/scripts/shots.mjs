@@ -56,8 +56,8 @@ const SHOTS = {
   'usage-narrow': ['view=main&tab=overview', 900, 1900, {}],
   // docs/assets/overview-dark.png (the README and the site): the window down to "where it went".
   'usage-readme': ['view=main&tab=overview', 1200, 938, { mock: 'solo' }],
-  // docs/assets/{agents,week,devices,storage,quality}-dark.png: 1200 × 769 (then sips --resampleWidth 1800).
-  ...Object.fromEntries(['agents', 'week', 'devices', 'storage', 'quality'].map((t) => [`${t}-readme`, [`view=main&tab=${t}`, 1200, 769, {}]])),
+  // docs/assets/{agents,week,devices,storage,quality,alerts,context}-dark.png: 1200 × 769 (then sips --resampleWidth 1800).
+  ...Object.fromEntries(['agents', 'week', 'devices', 'storage', 'quality', 'alerts', 'context'].map((t) => [`${t}-readme`, [`view=main&tab=${t}`, 1200, 769, {}]])),
   agents: ['view=main&tab=agents', 1280, 1100, {}],
   'agents-light': ['view=main&tab=agents', 1280, 1100, { dark: false }],
   'agents-narrow': ['view=main&tab=agents', 900, 1100, {}],

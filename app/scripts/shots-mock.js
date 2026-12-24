@@ -46,7 +46,7 @@
   const history = shot.mock === 'empty' ? [] : [
     finished('web-app', 12, 'passed', 1, 'Add rate limits'), finished('web-app', 7, 'stale', 3, 'Dark mode for settings'), finished('api', 22, 'passed', 5, 'Fix the flaky login test'),
     finished('web-app', 4, '', 20, 'Rename the helper'), finished('api', 9, 'failed', 26, 'Write billing tests'), finished('design-sys', 15, 'passed', 30, 'Tokens for spacing'),
-    finished('web-app', 31, 'passed', 49, 'Checkout flow'), finished('mobile', 18, '', 52, 'Camera upload'), finished('api', 6, 'passed', 74, 'Pagination'),
+    finished('web-app', 31, 'passed', 49, 'Checkout flow'), finished('mobile', 18, 'stale', 52, 'Camera upload'), finished('api', 6, 'passed', 74, 'Pagination'),
     finished('web-app', 9, 'passed', 98, 'Empty states'), finished('docs', 5, '', 120, 'Install guide'), finished('api', 14, 'passed', 140, 'Webhooks'),
     finished('api', 1, '-', 2, 'Why does the login test flake?'), finished('web-app', 1, '-', 4, 'What does the rate limiter store?'), finished('mobile', 2, '-', 28, 'Which camera API is this?'), finished('docs', 1, '-', 76, 'Is the install script idempotent?'),
   ].sort((a, b) => b.at - a.at)
@@ -60,7 +60,7 @@
   // Three computers: this one, one that is on and a version behind, one switched off since yesterday.
   const device = (id, name, os, app, seen, on, free) => ({ id, name, os, arch: 'arm64', agent_version: app, last_seen: now - seen, revoked_at: null, silent_since: seen > 3600_000 ? now - seen : null, checkins: Array.from({ length: 24 }, (_, i) => i < on), health_at: now - seen, disk_full_in_days: null,
     health: { app, agent: app, hooks: 'user', app_running: true, app_at: now - seen, disk_free: free * 1e9, disk_total: 494e9 } })
-  const devices = [device('d1', 'Studio', 'darwin', '2.6.0', 30_000, 24, 212), device('d2', 'MacBook Air', 'darwin', '2.5.1', 40_000, 21, 96), device('d3', 'Workstation', 'linux', '2.5.1', 2 * DAY, 3, 310)]
+  const devices = [device('d1', 'Studio', 'darwin', '2.7.0', 30_000, 24, 212), device('d2', 'MacBook Air', 'darwin', '2.6.0', 40_000, 21, 96), device('d3', 'Workstation', 'linux', '2.6.0', 2 * DAY, 3, 310)]
   const sessions = [['web-app', 'Checkout flow', 0.2, 96, 61e6, 'd1'], ['api', 'Fix the flaky login test', 1.1, 42, 23e6, 'd1'], ['web-app', 'Dark mode for settings', 1.3, 18, 9e6, 'd2'], ['design-sys', 'Tokens for spacing', 2.2, 71, 38e6, 'd1'], ['mobile', 'Camera upload', 3.4, 124, 82e6, 'd2'],
     ['api', 'Webhooks', 4.1, 33, 14e6, 'd1'], ['docs', 'Install guide', 6.3, 12, 3e6, 'd3'], ['web-app', 'Empty states', 8.2, 55, 27e6, 'd1'], ['api', 'Pagination', 9.4, 27, 11e6, 'd1'], ['infra', 'Terraform plan', 12.5, 64, 31e6, 'd3']]
     .map(([p, title, daysAgo, min, tokens, device_id], i) => ({ id: `s${i}`, device_id, project_key: `p/${p}`, title, started_at: now - daysAgo * DAY, ended_at: now - daysAgo * DAY + min * 90_000, active_seconds: min * 60, tokens }))
@@ -80,12 +80,20 @@
   // Six signals a day for the Quality screen: steady, with tool errors up in the last week.
   const drift = (n) => ({ days: n, partial: false, models: ['claude-opus-5-5', 'claude-sonnet-5-5'], versions: [{ version: '2.1.340', first_day: iso(now - n * DAY) }, { version: '2.1.358', first_day: iso(now - 6 * DAY) }],
     series: Array.from({ length: n }, (_, i) => { const late = i >= n - 7; return ['claude-opus-5-5', 'claude-sonnet-5-5'].map((model, k) => ({ day: iso(now - (n - 1 - i) * DAY), model, sessions: 3, turns: 120 + k * 40, prompts: 22 + k * 6, tool_calls: 400 + Math.round(rnd() * 120), tool_errors: Math.round((late ? 26 : 11) + rnd() * 6), reads: 150 + Math.round(rnd() * 40), edits: 52 + Math.round(rnd() * 10), interrupts: Math.round(rnd() * 2.4), compactions: rnd() > 0.7 ? 1 : 0, out_tokens: 150_000 + Math.round(rnd() * 30_000) })) }).flat() })
+  // What agents load before you type: one project, a few memory files, skills and servers.
+  const mem = (name, kind, tokens) => ({ name, path: `/work/web-app/${name}`, kind, bytes: tokens * 4, tokens })
+  const skill = (name, description, source, tokens) => ({ name, description, source, path: '', bytes: tokens * 4, tokens })
+  const hooks = (n) => ['SessionStart', 'UserPromptSubmit', 'Stop', 'Notification', 'PermissionRequest', 'SessionEnd'].map((event) => ({ event, count: 1 + (event === 'Stop' ? n : 0), ours: 1 }))
+  const context = { scopes: [
+    { scope: 'user', name: 'You', dir: '~/.claude', startup_tokens: 2100, memory: [mem('CLAUDE.md', 'memory', 620)], skills: [skill('release-notes', 'Write the notes for a release from the commits', 'user', 900), skill('review', 'Review a branch before it is merged', 'user', 1400)], agents: [{ name: 'test-runner', description: 'Runs the tests and reports what failed', source: 'user', path: '', tokens: 300 }], commands: [], mcp: [{ name: 'github', transport: 'http', target: 'api', source: 'user' }], hooks: hooks(0), plugins: [] },
+    { scope: 'project', name: 'web-app', dir: '/work/web-app', startup_tokens: 5400, memory: [mem('CLAUDE.md', 'memory', 2300), mem('rules/testing.md', 'rule', 840), mem('rules/style.md', 'rule', 410), mem('MEMORY.md', 'auto', 760)], skills: [skill('design-tokens', 'Use the design system tokens', 'project', 700)], agents: [{ name: 'migrations', description: 'Writes and checks database migrations', source: 'project', path: '', tokens: 420 }], commands: [], mcp: [{ name: 'postgres', transport: 'stdio', target: 'npx', source: 'project' }], hooks: [{ event: 'PostToolUse', count: 1, ours: 0 }], plugins: [] },
+  ] }
   const api = (path) => {
     const p = new URL(path, 'http://x')
     if (p.pathname === '/overview') return overview(Number(p.searchParams.get('days')) || 30)
     if (p.pathname === '/device-usage') return [{ id: 'd1', name: 'Studio', os: 'macOS', chip: 0, today: 58e6, week: 310e6, month: 1.1e9, active_week: 96_000, last_active: now - 60_000, last_prompt: now - 4 * 60_000, last_seen: now - 30_000 }, { id: 'd2', name: 'MacBook Air', os: 'macOS', chip: 1, today: 23e6, week: 120e6, month: 0.4e9, active_week: 31_000, last_active: now - 3 * 3600_000, last_prompt: now - 3 * 3600_000, last_seen: now - 40_000 }, { id: 'd3', name: 'Workstation', os: 'Linux', chip: 2, today: 0, week: 12e6, month: 0.08e9, active_week: 4000, last_active: now - 2 * DAY, last_prompt: now - 2 * DAY, last_seen: now - 2 * DAY }]
     if (p.pathname === '/devices') return shot.mock === 'solo' ? [] : devices
-    if (p.pathname === '/settings') return [{ scope: 'device', scope_id: 'd3', json: '{"update_now":1,"update_for":"2.6.0"}' }]
+    if (p.pathname === '/settings') return [{ scope: 'device', scope_id: 'd3', json: '{"update_now":1,"update_for":"2.7.0"}' }]
     if (p.pathname === '/sessions') return sessions
     if (p.pathname === '/requests') return []
     if (p.pathname === '/people') return [{ uuid: 'a1', email: 'you@example.com', display_name: 'You', plan: 'max', status: 'approved', today: 81e6, week: 430e6, month: 1.5e9, last_active: now - 60_000, devices: devices.map((d) => ({ id: d.id, name: d.name })) }]
@@ -112,10 +120,11 @@
     stats_history: () => Array.from({ length: 150 }, (_, i) => ({ t: now - (149 - i) * 2000, cpu: 14 + 22 * Math.abs(Math.sin(i / 9)) + rnd() * 8, down: 4e5 * (1 + Math.sin(i / 7)) + rnd() * 2e5, up: 6e4 + rnd() * 5e4, mem: 61 + 4 * Math.sin(i / 30), temp: 52 + 9 * Math.abs(Math.sin(i / 9)) })),
     top_processes: ({ by }) => [['node', 38.2, 1.9e9], ['Code Helper', 21.4, 2.6e9], ['Google Chrome', 9.8, 3.1e9], ['WindowServer', 6.1, 0.5e9], ['rust-analyzer', 4.4, 1.4e9]].map(([name, cpu, mem]) => ({ name, cpu, mem })).sort((a, b) => (by === 'mem' ? b.mem - a.mem : b.cpu - a.cpu)),
     net_details: () => ({ checks: [18, 22, 19, null, 21, 20, 24, 19], latency: 20.4, jitter: 2.1, dns: ['1.1.1.1', '192.168.1.1'], mac: 'a4:83:e7:00:00:00', total_down: 3.4e9, total_up: 0.41e9, reset: false }),
+    agent_context: () => context,
     tell_agent: () => '', glance_hide: () => null, bundled_server_version: () => '1.1.1', permission_stats: () => ({ days: 7, asked: 0, per_day: [], rules: [], would_save: 0 }), my_audit: () => ({ entries: [] }),
     storage_scan: () => scan, storage_history: () => ({ days: scan.days }),
     net_processes: () => [], public_ip: () => '203.0.113.7', lock_status: () => ({ locked: false, outdated: false, supported: true }), menubar_dark: () => true,
-    'plugin:app|version': () => '2.6.0', 'plugin:autostart|is_enabled': () => true, 'plugin:event|listen': () => 1, 'plugin:event|unlisten': () => null,
+    'plugin:app|version': () => '2.7.0', 'plugin:autostart|is_enabled': () => true, 'plugin:event|listen': () => 1, 'plugin:event|unlisten': () => null,
   }
   let n = 0
   window.__TAURI_INTERNALS__ = {
