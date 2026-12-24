@@ -1,5 +1,6 @@
 # Homebrew tap for the DeviceTally app (macOS):
 #   brew tap bipul0525/devicetally https://github.com/bipul0525/devicetally
+#   brew trust bipul0525/devicetally   (newer Homebrew asks for it)
 #   brew install --cask bipul0525/devicetally/devicetally
 # Written by the release (scripts/cask.mjs): don't edit the version or the checksums by hand.
 # DeviceTally isn't notarized by Apple (that needs a paid developer account), so the
@@ -8,9 +9,9 @@
 cask "devicetally" do
   arch arm: "aarch64", intel: "x64"
 
-  version "2.5.0"
-  sha256 arm:   "c7055a7a9345449f098055e9d6141b6294e27ec3a959c4b9840a33d229b13ae2",
-         intel: "75db1433551f90e493abdc6733f525da7c06286ce92b685d602e8a521895804b"
+  version "2.5.1"
+  sha256 arm:   "bc99d9d71dffbd43184e76d265e3f342f2c961457d8829b137a3c82559b15616",
+         intel: "550b32b68e89059c369f5375da8e478ffc312a7841773eb42af582ae6c85a679"
 
   url "https://github.com/bipul0525/devicetally/releases/download/v#{version}/DeviceTally_#{arch}.app.tar.gz"
   name "DeviceTally"
