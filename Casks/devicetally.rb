@@ -9,9 +9,9 @@
 cask "devicetally" do
   arch arm: "aarch64", intel: "x64"
 
-  version "2.5.1"
-  sha256 arm:   "bc99d9d71dffbd43184e76d265e3f342f2c961457d8829b137a3c82559b15616",
-         intel: "550b32b68e89059c369f5375da8e478ffc312a7841773eb42af582ae6c85a679"
+  version "2.6.0"
+  sha256 arm:   "f6adee3fb5347f6ae6d0c880a673052885f02aca638596c6d00e1df6b3f9612d",
+         intel: "5c5b53be203114ced3fc7bc674ef2d07732c98808730e704bb8b270900431e57"
 
   url "https://github.com/bipul0525/devicetally/releases/download/v#{version}/DeviceTally_#{arch}.app.tar.gz"
   name "DeviceTally"
