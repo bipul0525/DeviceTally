@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -51,11 +52,12 @@ func record(dir, session, event, prompt string) {
 
 const stop = `{"hook_event_name":"Stop","session_id":"s1","cwd":"/home/me/api"}`
 
-// A reply wakes the stopped session with what was said, and the session counts as working again.
-func TestAReplyWakesTheStoppedSession(t *testing.T) {
+// A reply wakes the stopped session, and is given to it as the turn that starts ends; one that comes
+// while it works waits for the end of its turn.
+func TestAReplyIsTheSessionsNextTask(t *testing.T) {
 	dir, claude := home(t)
 	t.Setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
-	replyPoll, handOver = 10*time.Millisecond, 2*time.Second
+	replyPoll, handOver = 10*time.Millisecond, 3*time.Second
 	settings := filepath.Join(claude, "settings.json")
 	exe := installedPath()
 	os.MkdirAll(filepath.Dir(exe), 0o700)
@@ -66,19 +68,26 @@ func TestAReplyWakesTheStoppedSession(t *testing.T) {
 	record(dir, "s1", "Stop", "")
 
 	var out bytes.Buffer
-	if replyHook(strings.NewReader(stop), &out) || out.Len() != 0 {
-		t.Fatal("replies off: nothing, at once")
+	give := func() string { out.Reset(); giveHook(strings.NewReader(stop), &out); return out.String() }
+	if replyHook(strings.NewReader(stop), &out) || give() != "" {
+		t.Fatal("off: nothing, at once")
 	}
 	capture(t, func() error { return replyCmd([]string{"on"}) })
 	b, _ := os.ReadFile(settings)
-	if s := string(b); strings.Count(s, "reply-hook") != 1 || strings.Count(s, "approve-hook") != 1 || strings.Count(s, `"asyncRewake": true`) != 1 || !strings.Contains(s, "hook Stop") {
-		t.Fatalf("a background hook beside the others, and one for its questions:\n%s", s)
+	if s := string(b); strings.Count(s, "reply-hook") != 1 || strings.Count(s, "reply-give") != 1 || strings.Count(s, "approve-hook") != 1 || strings.Count(s, `"asyncRewake": true`) != 1 || !strings.Contains(s, "hook Stop") {
+		t.Fatalf("both beside the others, and one for its questions:\n%s", s)
+	}
+	if changed, _ := hooks.InstallReply(settings, hookExe()); changed {
+		t.Fatal("in place already: left as it is")
 	}
 	t.Setenv("CLAUDE_CODE_ENTRYPOINT", "sdk-cli")
 	if replyHook(strings.NewReader(stop), &out) {
 		t.Fatal("a script's one-off run is not held up")
 	}
 	t.Setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
+	if give() != "" {
+		t.Fatal("nothing waits: the turn just ends")
+	}
 
 	first, woke := make(chan bool, 1), make(chan bool, 1)
 	go func() { first <- replyHook(strings.NewReader(stop), io.Discard) }()
@@ -89,43 +98,50 @@ func TestAReplyWakesTheStoppedSession(t *testing.T) {
 	if <-first {
 		t.Fatal("only the latest turn's hook waits")
 	}
-	go func() { woke <- replyHook(strings.NewReader(stop), &out) }()
+	// Claude Code's part: woken, it takes a turn, and its end runs the hook that gives the task.
+	var notice bytes.Buffer
+	given := make(chan string, 1)
+	session1 := func() {
+		if replyHook(strings.NewReader(stop), &notice) {
+			record(dir, "s1", "Stop", "")
+			given <- give()
+		}
+	}
+	go session1()
 	if line := handIn(alert.Incoming{ID: 5, Session: "s1", Text: "now add tests", From: "Riya"}); line != "" {
 		t.Fatalf("the agent has it: %q", line)
 	}
-	if !<-woke || !strings.HasPrefix(out.String(), "Riya sent you this from Telegram") || !strings.HasSuffix(out.String(), "\n\nnow add tests\n") {
-		t.Fatalf("%q", out.String())
+	var d struct{ Decision, Reason string }
+	json.Unmarshal([]byte(<-given), &d)
+	if d.Decision != "block" || !strings.HasPrefix(d.Reason, "Do this next:\n\nnow add tests\n\n(From DeviceTally") || !strings.Contains(d.Reason, "written by Riya in the Telegram chat") {
+		t.Fatalf("%+v", d)
+	}
+	if strings.Contains(notice.String(), "now add tests") {
+		t.Fatal("the notice that wakes it carries no task")
 	}
 	if s, _ := session("s1"); s.State != "working" || s.Prompt != "now add tests" {
 		t.Fatalf("%+v", s)
 	}
 
-	// While it works a reply waits, and is handed on when it stops.
-	if line := handIn(alert.Incoming{ID: 7, Session: "s1", Text: "and commit"}); !strings.Contains(line, "api is still working") {
+	// While it works a reply waits, and is given when it stops.
+	if line := handIn(alert.Incoming{ID: 7, Session: "s1", Text: "and commit", From: "Riya"}); !strings.Contains(line, "api is still working") {
 		t.Fatal(line)
 	}
-	handIn(alert.Incoming{ID: 6, Session: "s1", Text: "run the linter"})
-	out.Reset()
-	go func() { woke <- replyHook(strings.NewReader(stop), &out) }()
-	time.Sleep(50 * time.Millisecond)
-	if len(woke) != 0 {
-		t.Fatal("not before it stops")
-	}
+	handIn(alert.Incoming{ID: 6, Session: "s1", Text: "run the linter", From: "Riya"})
 	record(dir, "s1", "Stop", "")
-	if !<-woke || !strings.HasSuffix(out.String(), "\n\nrun the linter\n\nand commit\n") {
-		t.Fatalf("both, in the order they came: %q", out.String())
+	if got := give(); !strings.Contains(got, `run the linter\n\nand commit\n\n(From`) || len(waiting("s1")) != 0 {
+		t.Fatalf("both, in the order they came, once: %q", got)
 	}
 
 	// From a terminal or the app, by the project's name: the session that stopped, not the one at work.
 	record(dir, "s1", "Stop", "")
 	record(dir, "s2", "UserPromptSubmit", "something else")
-	out.Reset()
-	go func() { woke <- replyHook(strings.NewReader(stop), &out) }()
+	go session1()
 	if said, err := capture(t, func() error { return tellCmd([]string{"API", "release", "it"}) }); err != nil || said != "✓ api has it\n" {
 		t.Fatal(said, err)
 	}
-	if !<-woke || !strings.HasPrefix(out.String(), "Your user typed this for you in DeviceTally") || !strings.HasSuffix(out.String(), "\n\nrelease it\n") {
-		t.Fatalf("%q", out.String())
+	if got := <-given; !strings.Contains(got, `release it\n\n(From DeviceTally`) || !strings.Contains(got, "typed on this computer") {
+		t.Fatalf("%q", got)
 	}
 	if err := tellCmd([]string{"nowhere", "x"}); err == nil || !strings.Contains(err.Error(), "no open agent") {
 		t.Fatal(err)
@@ -141,8 +157,8 @@ func TestAReplyWakesTheStoppedSession(t *testing.T) {
 	if <-woke {
 		t.Fatal("woke after it was turned off")
 	}
-	if b, _ := os.ReadFile(settings); strings.Contains(string(b), "reply-hook") || strings.Contains(string(b), "approve-hook") || !hooks.UserHasOurs(settings) {
-		t.Fatalf("off takes both out and leaves the rest:\n%s", b)
+	if b, _ := os.ReadFile(settings); strings.Contains(string(b), "reply-") || strings.Contains(string(b), "approve-hook") || !hooks.UserHasOurs(settings) {
+		t.Fatalf("off takes all three out and leaves the rest:\n%s", b)
 	}
 }
 
@@ -233,10 +249,17 @@ func TestQuestionsAreAnsweredFromTheChat(t *testing.T) {
 		} `json:"hookSpecificOutput"`
 	}
 	json.Unmarshal(out.Bytes(), &got)
+	first := sent()[0]
 	if d := got.Out.Decision; d.Behavior != "allow" || len(d.Input.Questions) != 1 || d.Input.Answers["Which colour?"] != "Blue" {
 		t.Fatalf("%q", out.String())
 	}
-	if s := sent()[0]; !strings.Contains(s, "? api asks\nWhich colour?\n\n1. Red: warm\n2. Blue\n") {
+	// Two options that look the same without their secrets are still two.
+	telegramChat(t, reply(1, 1, "2"))
+	d := askQuestions(context.Background(), alert.Telegram{Token: "T", Chat: "-42"}, "api", "mac", json.RawMessage(`{"questions":[{"question":"Which?","options":[{"label":"TOKEN=short-lived"},{"label":"TOKEN=permanent"}]}]}`))
+	if a := d["updatedInput"].(map[string]any)["answers"].(map[string]string)["Which?"]; a != "TOKEN=permanent" {
+		t.Fatal(a)
+	}
+	if s := first; !strings.Contains(s, "? api asks\nWhich colour?\n\n1. Red: warm\n2. Blue\n") {
 		t.Fatalf("%q", s)
 	}
 }
@@ -263,6 +286,11 @@ func TestTheStateIsTheOneNow(t *testing.T) {
 	if s, _ := session("s1"); s.State != "working" {
 		t.Fatal("answered, so it works again:", s.State)
 	}
+	done := asks("s1") // another tool finished meanwhile: its question is still open
+	if s, _ := session("s1"); s.State != "waiting" {
+		t.Fatal(s.State)
+	}
+	done()
 	say("user", "[Request interrupted by user]")
 	if s, ok := session("s1"); !ok || s.State != "done" {
 		t.Fatal("stopped, so it waits for you:", s.State)

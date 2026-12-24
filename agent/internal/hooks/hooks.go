@@ -237,19 +237,22 @@ func InstallApprove(path, exe string) (bool, error) {
 	return true, Save(path, s, original)
 }
 
-// ReplyCommand is the background Stop hook that waits for a reply from Telegram.
+// The two Stop hooks that give a session its next task from outside its window. GiveCommand hands
+// over what waits when a turn ends, and is done at once when nothing does. ReplyCommand waits in the
+// background beside a session that has stopped, and wakes it when something comes.
+func GiveCommand(exe string) string  { return fmt.Sprintf(`"%s" reply-give`, exe) }
 func ReplyCommand(exe string) string { return fmt.Sprintf(`"%s" reply-hook`, exe) }
 
 func oursReply(h any) bool {
 	cmd := command(h)
-	return strings.Contains(cmd, marker) && strings.HasSuffix(cmd, " reply-hook")
+	return strings.Contains(cmd, marker) && (strings.HasSuffix(cmd, " reply-hook") || strings.HasSuffix(cmd, " reply-give"))
 }
 
 // ReplyTimeout is how long (seconds) Claude Code lets the reply hook wait: half a day.
 const ReplyTimeout = 43200
 
-// InstallReply adds the reply hook: in the background (nothing waits for it), and one that wakes
-// Claude Code when it ends with code 2, with what it wrote as what to do next.
+// InstallReply adds both. Claude Code waits for the first, a few milliseconds; the second runs in
+// the background and wakes it when it ends with code 2.
 func InstallReply(path, exe string) (bool, error) {
 	s, original, err := Load(path)
 	if err != nil {
@@ -263,7 +266,7 @@ func InstallReply(path, exe string) (bool, error) {
 			}
 		}
 	}
-	if len(found) == 1 && command(found[0]) == ReplyCommand(exe) && timeoutOf(found[0]) == ReplyTimeout && asMap(found[0])["asyncRewake"] == true {
+	if len(found) == 2 && command(found[0]) == GiveCommand(exe) && command(found[1]) == ReplyCommand(exe) && timeoutOf(found[1]) == ReplyTimeout && asMap(found[1])["asyncRewake"] == true {
 		return false, nil
 	}
 	strip(s, oursReply)
@@ -274,7 +277,10 @@ func InstallReply(path, exe string) (bool, error) {
 	}
 	groups, _ := hooks["Stop"].([]any)
 	hooks["Stop"] = append(groups, map[string]any{
-		"hooks": []any{map[string]any{"type": "command", "command": ReplyCommand(exe), "async": true, "asyncRewake": true, "timeout": ReplyTimeout}},
+		"hooks": []any{
+			map[string]any{"type": "command", "command": GiveCommand(exe), "timeout": 10},
+			map[string]any{"type": "command", "command": ReplyCommand(exe), "async": true, "asyncRewake": true, "timeout": ReplyTimeout},
+		},
 	})
 	return true, Save(path, s, original)
 }

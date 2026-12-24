@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -150,7 +151,11 @@ func approveHook(in io.Reader, out io.Writer) {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	alert.AskDir = filepath.Join(state.Dir(), "ask")
+	defer asks(req.Session)()
+	// Here you see the command as it is, secrets and all; what leaves this computer has none.
 	detail := describeInput(req.ToolInput)
+	outside := short(filter.Redact(detail), 300)
+	detail = short(detail, 300)
 	for ctx.Err() == nil && alive(host) {
 		c, away := alert.Load(state.Dir()), awayNow(marker)
 		phone, card := where(c)
@@ -163,7 +168,7 @@ func approveHook(in io.Reader, out io.Writer) {
 				if question {
 					return askQuestions(ctx, c.Telegram, project, computer, req.ToolInput)
 				}
-				a, ok := alert.Ask(ctx, c, filter.Redact(fmt.Sprintf("? %s · Claude wants to use %s\n%s\n%s", project, req.ToolName, detail, computer)))
+				a, ok := alert.Ask(ctx, c, fmt.Sprintf("? %s · Claude wants to use %s\n%s\n%s", project, req.ToolName, outside, computer))
 				return decision(ok, a.Allow, "the phone", a.Said, req.ToolName, req.ToolInput)
 			}
 		case !away && card:
@@ -261,7 +266,7 @@ func askQuestions(ctx context.Context, t alert.Telegram, project, host string, i
 			labels = append(labels, filter.Redact(o.Label))
 			line := fmt.Sprintf("%d. %s", n+1, o.Label)
 			if o.Description != "" {
-				line += ": " + short(o.Description, 200)
+				line += ": " + short(filter.Redact(o.Description), 200)
 			}
 			lines = append(lines, line)
 		}
@@ -269,16 +274,14 @@ func askQuestions(ctx context.Context, t alert.Telegram, project, host string, i
 		if q.Multi {
 			how = "Reply with the numbers you want (1, 3), or with your own answer."
 		}
-		a, ok := alert.Choose(ctx, t, filter.Redact(strings.Join(append(lines, "", how, host), "\n")), labels, q.Multi)
+		picked, said, ok := alert.Choose(ctx, t, filter.Redact(strings.Join(append(lines, "", how, host), "\n")), labels, q.Multi)
 		if !ok {
 			return nil
 		}
-		for i, o := range q.Options {
-			if a == labels[i] {
-				a = o.Label // as the agent wrote it
-			}
+		for i, n := range picked { // the options as the agent wrote them
+			said += map[bool]string{true: ", "}[i > 0] + q.Options[n].Label
 		}
-		answers[q.Question] = a
+		answers[q.Question] = said
 	}
 	whole["answers"] = answers
 	return map[string]any{"behavior": "allow", "updatedInput": whole}
@@ -294,6 +297,27 @@ func askedOnPhone(id string) (done func()) {
 	return func() { os.Remove(askedFile(id)) }
 }
 
+// asks notes, while this hook runs, that a session has an open question (one file per question).
+func asks(id string) (done func()) {
+	if !sessionID.MatchString(id) {
+		return func() {}
+	}
+	p := filepath.Join(inboxDir(), id+".asking."+strconv.Itoa(os.Getpid()))
+	state.WriteFile(p, nil)
+	return func() { os.Remove(p) }
+}
+
+func asking(id string) bool {
+	open, _ := filepath.Glob(filepath.Join(inboxDir(), id+".asking.*"))
+	for _, p := range open {
+		if pid, _ := strconv.Atoi(p[strings.LastIndex(p, ".")+1:]); alive(pid) {
+			return true
+		}
+		os.Remove(p) // ended without a word
+	}
+	return false
+}
+
 func askedFile(id string) string { return filepath.Join(inboxDir(), id+".asked") }
 
 // describeInput is the part of a tool call a person decides on: the command, file or address.
@@ -302,10 +326,10 @@ func describeInput(raw json.RawMessage) string {
 	json.Unmarshal(raw, &in)
 	for _, k := range []string{"command", "file_path", "notebook_path", "url", "pattern", "path"} {
 		if s, ok := in[k].(string); ok && s != "" {
-			return short(filter.Redact(s), 300)
+			return s
 		}
 	}
-	return short(filter.Redact(string(raw)), 300)
+	return string(raw)
 }
 
 // askApp asks the DeviceTally app on this computer, which shows a card with Allow and Deny. The app

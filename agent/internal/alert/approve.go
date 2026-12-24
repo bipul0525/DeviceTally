@@ -54,9 +54,10 @@ func Ask(ctx context.Context, c Channels, text string) (a Answer, answered bool)
 // and goes to the agent as what to do instead, as it does in the terminal.
 var saysYes = map[string]bool{"yes": true, "y": true, "ok": true, "okay": true, "allow": true, "approve": true, "approved": true, "👍": true}
 
-// Choose asks a question with options on Telegram and waits as Ask does. It returns the option
-// picked, or what was typed in reply (several options by number, "1, 3", when multi is set).
-func Choose(ctx context.Context, t Telegram, text string, options []string, multi bool) (string, bool) {
+// Choose asks a question with options on Telegram and waits as Ask does. It returns the options
+// picked (their places in the list; several by number, "1, 3", when multi is set), or none and what
+// was typed in reply.
+func Choose(ctx context.Context, t Telegram, text string, options []string, multi bool) (picked []int, said string, ok bool) {
 	got, err := askTelegram(ctx, t, text, func(id string) (rows [][][2]string) {
 		if multi {
 			return nil
@@ -65,35 +66,41 @@ func Choose(ctx context.Context, t Telegram, text string, options []string, mult
 			rows = append(rows, [][2]string{{short(o, 60), id + ":" + strconv.Itoa(i+1)}})
 		}
 		return rows
-	}, func(answer string) string { return "✓ " + pick(answer, options, multi) })
+	}, func(answer string) string {
+		picked, said := pick(answer, options, multi)
+		for i, n := range picked {
+			said += map[bool]string{true: ", "}[i > 0] + options[n]
+		}
+		return "✓ " + said
+	})
 	if err != nil {
-		return "", false
+		return nil, "", false
 	}
-	return pick(got, options, multi), true
+	picked, said = pick(got, options, multi)
+	return picked, said, true
 }
 
-// pick turns an answer into the option it names: a button's number, an option typed as it is, a
+// pick turns an answer into the options it names: a button's number, an option typed as it is, a
 // number typed in reply, or numbers ("1, 3") where several may be chosen; anything else typed is
 // the answer itself.
-func pick(answer string, options []string, multi bool) string {
+func pick(answer string, options []string, multi bool) (picked []int, own string) {
 	said, typed := strings.CutPrefix(answer, "text:")
-	for _, o := range options {
+	for i, o := range options {
 		if typed && strings.EqualFold(o, said) {
-			return o // "3" where 3 is an option, not the third one
+			return []int{i}, "" // "3" where 3 is an option, not the third one
 		}
 	}
-	var labels []string
 	for _, f := range strings.FieldsFunc(said, func(r rune) bool { return r == ',' || r == ' ' }) {
 		n, err := strconv.Atoi(f)
-		if err != nil || n < 1 || n > len(options) || (len(labels) > 0 && !multi) {
-			return said
+		if err != nil || n < 1 || n > len(options) || (len(picked) > 0 && !multi) {
+			return nil, said
 		}
-		labels = append(labels, options[n-1])
+		picked = append(picked, n-1)
 	}
-	if len(labels) == 0 {
-		return said
+	if len(picked) == 0 {
+		return nil, said
 	}
-	return strings.Join(labels, ", ")
+	return picked, ""
 }
 
 func short(s string, n int) string {

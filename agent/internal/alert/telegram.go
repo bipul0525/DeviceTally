@@ -304,19 +304,26 @@ func take(t Telegram, dir string, u update, last bool) bool {
 // pending is what is still being handed over or answered when the listener is told to stop.
 var pending sync.WaitGroup
 
+// Finish waits for that, a few seconds at most.
+func Finish() { pending.Wait() }
+
 func later(f func()) {
 	pending.Add(1)
 	go func() { defer pending.Done(); f() }()
 }
 
-// reply hands what was said to its agent and tells the chat how that went: a thumbs-up on the
-// message once the agent has it, else a line that says why not (yet).
+// reply hands what was said to its agent and tells the chat how that goes: eyes on the message as
+// it is read, a thumbs-up once the agent has it, or a line that says why not (yet).
 func reply(t Telegram, message int64, in Incoming) {
+	mark := func(emoji string) {
+		say(t, "setMessageReaction", map[string]any{"chat_id": t.Chat, "message_id": message, "reaction": []any{map[string]string{"type": "emoji", "emoji": emoji}}})
+	}
+	mark("👀")
 	if line := OnReply(in); line != "" {
 		say(t, "sendMessage", map[string]any{"chat_id": t.Chat, "text": line, "reply_parameters": map[string]any{"message_id": message, "allow_sending_without_reply": true}})
 		return
 	}
-	say(t, "setMessageReaction", map[string]any{"chat_id": t.Chat, "message_id": message, "reaction": []any{map[string]string{"type": "emoji", "emoji": "👍"}}})
+	mark("👍")
 }
 
 // say calls a method whose outcome changes nothing here, with a time limit of its own.
@@ -374,7 +381,6 @@ func Listen(ctx context.Context, t Telegram, report func(problem string)) {
 		report(err.Error())
 		return
 	}
-	defer pending.Wait()
 	wait, poll := 2*time.Second, 0 // the first read comes back at once: how it goes is known right away
 	for ctx.Err() == nil {
 		release, ok := acquire(dir)

@@ -73,7 +73,7 @@ func Record(dir string, h Hook, now int64) (next Status) {
 		// background task's notification): the task goes on, with the prompt and start it had.
 		if text, typed := Typed(h.Prompt); typed || strings.TrimSpace(h.Prompt) == "" || prev.Started == 0 {
 			next.Started = now
-			next.Prompt = short(text, 80)
+			next.Prompt = short(filter.Redact(text), 80) // whole first: half a key is not recognised as one
 		}
 	case "Stop":
 		next.State = "done"

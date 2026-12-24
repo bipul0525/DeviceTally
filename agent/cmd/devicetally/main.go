@@ -111,6 +111,9 @@ func main() {
 			os.Exit(2) // wakes Claude Code with what was written
 		}
 		return
+	case "reply-give":
+		giveHook(os.Stdin, os.Stdout) // Claude Code waits for it: milliseconds
+		return
 	case "listen":
 		err = listenCmd()
 	case "telegram-chats": // for the app's "Find chat"

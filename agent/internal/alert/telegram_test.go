@@ -91,7 +91,7 @@ func TestRepliesReachTheAgentTheMessageWasAbout(t *testing.T) {
 			t.Fatal(held, err)
 		}
 	}
-	reactions := c.wait(t, "setMessageReaction", 2)
+	reactions := c.wait(t, "setMessageReaction", 5) // read: all three; taken: two
 	c.wait(t, "sendMessage", 2)
 	time.Sleep(50 * time.Millisecond)
 	mu.Lock()
@@ -106,7 +106,7 @@ func TestRepliesReachTheAgentTheMessageWasAbout(t *testing.T) {
 	if by[4] != (Incoming{4, "s1", "now add tests", "Riya", false}) || by[5] != (Incoming{5, "s2", "stop that", "Riya", false}) || by[6] != (Incoming{6, "s1", "Carry on", "Riya", false}) {
 		t.Fatalf("%+v", got)
 	}
-	if !strings.Contains(strings.Join(reactions, ""), `"message_id":104`) {
+	if all := strings.Join(reactions, ""); !strings.Contains(all, `"message_id":104`) || strings.Count(all, "👍") != 2 || strings.Count(all, "👀") != 3 {
 		t.Fatalf("a thumbs-up on the reply the agent has: %v", reactions)
 	}
 	if !strings.Contains(c.offset, `"offset":3`) {
@@ -152,24 +152,24 @@ func TestChooseTakesAButtonNumbersOrWords(t *testing.T) {
 		answer string
 		multi  bool
 		want   string
-	}{{"2", false, "Blue"}, {"text:3", false, "Green"}, {"text:1, 3", true, "Red, Green"}, {"text:1 3", false, "1 3"}, {"text:4", false, "4"}, {"text:something darker", false, "something darker"}} {
-		if got := pick(c.answer, options, c.multi); got != c.want {
-			t.Errorf("%+v: %q", c, got)
+	}{{"2", false, "[1]"}, {"text:3", false, "[2]"}, {"text:blue", false, "[1]"}, {"text:1, 3", true, "[0 2]"}, {"text:1 3", false, "[]1 3"}, {"text:4", false, "[]4"}, {"text:something darker", false, "[]something darker"}} {
+		if n, said := pick(c.answer, options, c.multi); fmt.Sprint(n)+said != c.want {
+			t.Errorf("%+v: %v %q", c, n, said)
 		}
 	}
 	// A number that is itself an option is that option, not the place in the list.
-	if got := pick("text:3", []string{"1", "3", "5"}, false); got != "3" {
+	if got, _ := pick("text:3", []string{"1", "3", "5"}, false); got[0] != 1 {
 		t.Fatal(got)
 	}
-	if got := pick("3", []string{"1", "3", "5"}, false); got != "5" {
+	if got, _ := pick("3", []string{"1", "3", "5"}, false); got[0] != 2 {
 		t.Fatal("the third button:", got)
 	}
 	c := newChat(t)
 	c.updates = []string{said(1, -42, 7, "2")}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if got, ok := Choose(ctx, tg, "Which colour?", options, false); !ok || got != "Blue" {
-		t.Fatal(got, ok)
+	if got, said, ok := Choose(ctx, tg, "Which colour?", options, false); !ok || len(got) != 1 || got[0] != 1 || said != "" {
+		t.Fatal(got, said, ok)
 	}
 	if sent := c.wait(t, "sendMessage", 1)[0]; strings.Count(sent, "callback_data") != 3 {
 		t.Fatalf("a button for each: %s", sent)

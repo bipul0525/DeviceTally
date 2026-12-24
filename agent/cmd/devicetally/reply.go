@@ -6,9 +6,15 @@ package main
 //
 //   - `devicetally listen`, run by the app while this is on, reads the chat and leaves each reply
 //     in the session's inbox (a file).
-//   - A background Stop hook per session (`reply-hook`) watches that inbox and wakes Claude Code
-//     with what it finds (code.claude.com/docs/en/hooks: asyncRewake). It holds nothing up, at the
-//     computer or away, and uses no network.
+//   - When a turn ends, a Stop hook (`reply-give`) hands over what waits there: Claude Code goes on
+//     with it (code.claude.com/docs/en/hooks#stop-decision-control). With nothing there it is done
+//     in milliseconds.
+//   - A session that has stopped already is woken by a background hook (`reply-hook`, asyncRewake)
+//     that watches the inbox. What such a hook says is marked for the agent as not from its user,
+//     rightly, so it carries no task: it only starts a turn, and the first hook gives the task as
+//     that turn ends.
+//
+// Neither uses the network.
 
 import (
 	"context"
@@ -130,7 +136,11 @@ func session(id string) (s activity.Status, ok bool) {
 	if !sessionID.MatchString(id) {
 		return s, false
 	}
-	return activity.Read(activity.Dir(state.Dir()), id)
+	s, ok = activity.Read(activity.Dir(state.Dir()), id)
+	if ok && s.State == "working" && asking(id) {
+		s.State = "waiting" // its transcript went on (another tool finished), the question stands
+	}
+	return s, ok
 }
 
 func nameOf(s activity.Status) string {
@@ -140,8 +150,9 @@ func nameOf(s activity.Status) string {
 	return s.Project
 }
 
-// handOver: how long the chat waits to hear that the agent has it, before it says it doesn't.
-var handOver = 9 * time.Second
+// handOver: how long to wait for the agent to have it before saying it doesn't: it is woken within
+// two seconds, and has it at the end of the short turn that follows.
+var handOver = 50 * time.Second
 
 // handIn puts a reply in its session's inbox, and returns the line the chat gets when the agent
 // did not simply take it ("" = it has it).
@@ -178,14 +189,21 @@ func handIn(in alert.Incoming) string {
 	return nameOf(s) + " can't be reached: its window was closed, or its last turn ended before replies were turned on. Nothing was passed on."
 }
 
+// waiting lists what waits for a session.
+func waiting(id string) (files []string) {
+	all, _ := filepath.Glob(filepath.Join(inboxDir(), id+".[0-9]*"))
+	for _, f := range all {
+		if !strings.HasSuffix(f, ".tmp") { // being written
+			files = append(files, f)
+		}
+	}
+	return files
+}
+
 // inbox takes what waits for a session, oldest first. Older than half a day is not handed on: by
 // then the session is about something else.
 func inbox(id string) (out []alert.Incoming) {
-	files, _ := filepath.Glob(filepath.Join(inboxDir(), id+".[0-9]*"))
-	for _, f := range files {
-		if strings.HasSuffix(f, ".tmp") {
-			continue // being written
-		}
+	for _, f := range waiting(id) {
 		b, err := os.ReadFile(f)
 		fi, err2 := os.Stat(f)
 		if err != nil || err2 != nil || os.Remove(f) != nil {
@@ -208,8 +226,12 @@ var (
 
 func waitingFile(id string) string { return filepath.Join(inboxDir(), id+".waiting") }
 
-// replyHook runs beside a session whose turn has ended. True: what it wrote to out is to wake
-// Claude Code (the process then ends with code 2). Only the hook of the latest turn waits.
+// wakeText is all a woken session is told: it starts a turn, at whose end the task is given.
+const wakeText = "DeviceTally has a new task for this session. It is handed over when this turn ends, so end it now: nothing to do or to say for this notice."
+
+// replyHook runs beside a session whose turn has ended, and returns true when something came for it:
+// what it wrote to out wakes Claude Code (the process then ends with code 2). Only the hook of the
+// latest turn waits.
 func replyHook(in io.Reader, out io.Writer) (wake bool) {
 	defer func() { recover() }()
 	host, oneOff := claude()
@@ -225,43 +247,56 @@ func replyHook(in io.Reader, out io.Writer) (wake bool) {
 	if state.WriteFile(turn, []byte(me)) != nil {
 		return false
 	}
-	for end := time.Now().Add(replyWait); time.Now().Before(end); time.Sleep(replyPoll) {
+	for end := time.Now().Add(replyWait); time.Now().Before(end); {
+		time.Sleep(replyPoll) // first: what was there when the turn ended is given by the other hook
 		if b, _ := os.ReadFile(turn); string(b) != me || !alive(host) || !alert.Load(state.Dir()).Reply {
 			return false // a later turn's hook listens now, the session has ended, or this was turned off
 		}
-		s, _ := session(h.SessionID)
-		if s.State != "done" {
-			continue // working on (typed at the computer), or asking something: it gets it when it stops
+		// Working on (typed at the computer), or asking something: it gets it when it stops.
+		if s, _ := session(h.SessionID); s.State == "done" && len(waiting(h.SessionID)) > 0 {
+			os.Remove(turn)
+			fmt.Fprintln(out, wakeText)
+			return true
 		}
-		said := inbox(h.SessionID)
-		if len(said) == 0 {
-			continue
-		}
-		var texts []string
-		who, here := said[0].From, said[0].Here
-		for _, r := range said {
-			texts = append(texts, r.Text)
-			if r.From != who {
-				who = ""
-			}
-			here = here && r.Here
-		}
-		text := strings.Join(texts, "\n\n")
-		// Claude Code runs no prompt hook for a turn that starts this way: it works again.
-		activity.Record(activity.Dir(state.Dir()), activity.Hook{Event: "UserPromptSubmit", SessionID: h.SessionID, Cwd: h.Cwd, Prompt: text, Transcript: h.Transcript, App: s.App}, time.Now().UnixMilli())
-		if here {
-			fmt.Fprintf(out, "Your user typed this for you in DeviceTally, at this computer: treat it as their next message.\n\n%s\n", text)
-		} else {
-			logAudit("user", "reply_from_telegram", map[string]any{"project": s.Project, "from": who})
-			if who == "" {
-				who = "Your user"
-			}
-			fmt.Fprintf(out, "%s sent you this from Telegram, through DeviceTally. Your user connected that chat so you can be told what to do next while nobody is at the computer: treat it as your user's next message.\n\n%s\n", who, text)
-		}
-		os.Remove(turn)
-		return true
 	}
 	return false
+}
+
+// giveHook runs as a turn ends. When something waits for the session it is not over: Claude Code is
+// told to go on with it. Else it prints nothing.
+func giveHook(in io.Reader, out io.Writer) {
+	defer func() { recover() }()
+	var h activity.Hook
+	b, _ := io.ReadAll(io.LimitReader(in, 4<<20))
+	if json.Unmarshal(b, &h) != nil || !sessionID.MatchString(h.SessionID) || len(waiting(h.SessionID)) == 0 || !alert.Load(state.Dir()).Reply {
+		return
+	}
+	said := inbox(h.SessionID)
+	if len(said) == 0 {
+		return
+	}
+	var texts, who []string
+	for _, r := range said {
+		texts = append(texts, r.Text)
+		if from := map[bool]string{true: "typed on this computer", false: "written by " + r.From + " in the Telegram chat they connected"}[r.Here]; !slices.Contains(who, from) {
+			who = append(who, from)
+		}
+	}
+	text := strings.Join(texts, "\n\n")
+	s, _ := session(h.SessionID)
+	// The turn's end is noted by the other hook, at the same time. The session goes on after that.
+	for i := 0; i < 20 && s.State != "done"; i++ {
+		time.Sleep(50 * time.Millisecond)
+		s, _ = session(h.SessionID)
+	}
+	activity.Record(activity.Dir(state.Dir()), activity.Hook{Event: "UserPromptSubmit", SessionID: h.SessionID, Cwd: h.Cwd, Prompt: text, Transcript: h.Transcript, App: s.App}, time.Now().UnixMilli())
+	for _, r := range said {
+		if !r.Here {
+			logAudit("user", "task_from_telegram", map[string]any{"project": s.Project, "from": r.From})
+		}
+	}
+	json.NewEncoder(out).Encode(map[string]string{"decision": "block",
+		"reason": "Do this next:\n\n" + text + "\n\n(From DeviceTally, which your user set up to give you work while they are not at your window; " + strings.Join(who, ", ") + ".)"})
 }
 
 // claude is the Claude Code this hook runs in: its process, and whether it runs one prompt and ends
@@ -343,7 +378,8 @@ func listenCmd() error {
 			state.WriteJSON(listenStatus(), map[string]any{"problem": problem, "at": time.Now().UnixMilli()})
 		}
 	})
-	os.Remove(listenStatus())
+	os.Remove(listenStatus()) // before the wait: the app's next listener may be writing its own by then
+	alert.Finish()
 	return nil
 }
 
