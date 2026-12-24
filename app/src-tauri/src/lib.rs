@@ -2515,12 +2515,37 @@ struct Ring {
 }
 
 /// Shows drawn images in the menu bar. Main thread only.
+/// What each menu-bar item was last told: its tooltip, and whether it shows ("" is the one item
+/// of the combined look). An item is told only what changed: telling it the same again made
+/// AppKit redraw the item's copies for the other menu bars each time (a full-screen Space has its
+/// own), about 10 ms for every item every 2 s, the largest part of what DeviceTally cost with the
+/// display on (profiled on 2.5: 123 of 291 ms of main-thread work in 15 s).
+static ITEM_TOLD: Mutex<std::collections::BTreeMap<String, (Option<String>, Option<bool>)>> = Mutex::new(std::collections::BTreeMap::new());
+
+fn tell_shown(item: &str, t: &tauri::tray::TrayIcon, shown: bool) {
+    let mut told = ITEM_TOLD.lock().unwrap();
+    let e = told.entry(item.to_string()).or_default();
+    if e.1 != Some(shown) {
+        let _ = t.set_visible(shown);
+        e.1 = Some(shown);
+    }
+}
+
+fn tell_tip(item: &str, t: &tauri::tray::TrayIcon, tip: &str) {
+    let mut told = ITEM_TOLD.lock().unwrap();
+    let e = told.entry(item.to_string()).or_default();
+    if e.0.as_deref() != Some(tip) {
+        let _ = t.set_tooltip(Some(tip));
+        e.0 = Some(tip.to_string());
+    }
+}
+
 fn apply_menubar(app: &AppHandle, want: &[String], drawn: Vec<(String, Option<Drawn>)>, tip: String) {
     let state = app.state::<AppState>();
     let Some(tray) = app.tray_by_id(TRAY_ID) else { return };
     let separate = !want.is_empty();
     sync_trays(app, want);
-    let _ = tray.set_visible(!separate);
+    tell_shown("", &tray, !separate);
     if !cfg!(target_os = "macos") {
         // Linux trays show a title next to the icon (no tooltips, no clicks); Windows a tooltip.
         static LAST: Mutex<String> = Mutex::new(String::new());
@@ -2541,9 +2566,9 @@ fn apply_menubar(app: &AppHandle, want: &[String], drawn: Vec<(String, Option<Dr
         match d {
             Some(d) => {
                 if separate {
-                    let _ = t.set_visible(true);
+                    tell_shown(&item, &t, true);
                 }
-                let _ = t.set_tooltip(Some(&d.tip));
+                tell_tip(&item, &t, &d.tip);
                 let prev = icons.get(&item);
                 if prev.map(|p| &p.0) != Some(&d.rgba) {
                     // The image and whether macOS tints it (a template), together: a plain set_icon
@@ -2563,9 +2588,7 @@ fn apply_menubar(app: &AppHandle, want: &[String], drawn: Vec<(String, Option<Dr
                 }
             }
             // Nothing to show (e.g. no temperature sensor, no battery): hide that item.
-            None if separate => {
-                let _ = t.set_visible(false);
-            }
+            None if separate => tell_shown(&item, &t, false),
             None => {
                 if icons.remove(&item).is_some() {
                     if let Ok(img) = tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png")) {
@@ -3814,6 +3837,8 @@ fn make_trays(app: &AppHandle, order: &[String], want: &[String]) {
         let _ = app.remove_tray_by_id(&format!("mb-{k}"));
     }
     state.item_icons.lock().unwrap().clear();
+    // New items know nothing yet (the combined item, "", is not one of them).
+    ITEM_TOLD.lock().unwrap().retain(|k, _| k.is_empty());
     have.clear();
     let mut made = vec![];
     for k in order {

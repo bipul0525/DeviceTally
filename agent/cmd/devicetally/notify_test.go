@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -141,7 +142,8 @@ func TestShellHookLineInZshrc(t *testing.T) {
 	if on, over := shellHookStatus(rc); !on || over != 60 {
 		t.Errorf("status = %v, %d", on, over)
 	}
-	if info, _ := os.Stat(rc); info.Mode().Perm() != 0o600 {
+	// (Windows has no such permission bits to keep.)
+	if info, _ := os.Stat(rc); runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Errorf("mode changed to %v", info.Mode().Perm())
 	}
 	if err := setShellHook(rc, ""); err != nil {
