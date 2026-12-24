@@ -262,6 +262,45 @@ func backward(path string, limit int64, each func(line []byte) bool) bool {
 	return pos == 0
 }
 
+// Version is the Claude Code that writes a transcript now ("" = not known).
+func Version(transcript string) (v string) {
+	backward(transcript, 1<<20, func(line []byte) bool {
+		var r struct {
+			Version string `json:"version"`
+		}
+		json.Unmarshal(line, &r)
+		v = r.Version
+		return v == ""
+	})
+	return v
+}
+
+// LastMessage is what the agent wrote to the person at the end of its last turn, whole ("" = none).
+func LastMessage(transcript string) (text string) {
+	backward(transcript, 4<<20, func(line []byte) bool {
+		var r row
+		if json.Unmarshal(line, &r) != nil || r.Sidechain {
+			return true
+		}
+		content := blocks(r.Message.Content)
+		switch r.Type {
+		case "assistant":
+			var parts []string
+			for _, b := range content {
+				if b.Type == "text" && strings.TrimSpace(b.Text) != "" {
+					parts = append(parts, strings.TrimSpace(b.Text))
+				}
+			}
+			text = strings.Join(parts, "\n\n")
+			return text == ""
+		case "user":
+			return !r.prompt(content) // the turn's start: it ended without a word
+		}
+		return true
+	})
+	return text
+}
+
 // head calls each with the lines in the first limit bytes of a file, until each returns false.
 func head(path string, limit int64, each func(line []byte) bool) {
 	f, err := os.Open(path)

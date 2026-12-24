@@ -117,11 +117,16 @@ func (s *State) Save() error {
 }
 
 func WriteJSON(p string, v any) error {
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		return err
-	}
 	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
+		return err
+	}
+	return WriteFile(p, b)
+}
+
+// WriteFile replaces a file whole (a reader never sees half of it), for this user only.
+func WriteFile(p string, b []byte) error {
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
 	}
 	tmp := p + ".tmp"

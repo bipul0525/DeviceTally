@@ -154,11 +154,15 @@ func TestApproveHookAsksThePhoneOnlyWhenAway(t *testing.T) {
 
 	in := `{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"npm publish"},"cwd":"/home/me/web-app"}`
 	var out bytes.Buffer
-	start := time.Now()
+	awayPoll = 20 * time.Millisecond
+	// At the computer the window asks; the hook only waits to see whether you leave.
+	was := approveWait
+	approveWait = 200 * time.Millisecond
 	approveHook(strings.NewReader(in), &out)
-	if out.Len() != 0 || time.Since(start) > time.Second {
-		t.Fatal("not away: no answer, at once")
+	if out.Len() != 0 {
+		t.Fatal("not away: no answer")
 	}
+	approveWait = was
 	os.WriteFile(filepath.Join(dir, "away"), nil, 0o600)
 	approveHook(strings.NewReader(in), &out)
 	if strings.TrimSpace(out.String()) != `{"hookSpecificOutput":{"decision":{"behavior":"allow"},"hookEventName":"PermissionRequest"}}` {
@@ -199,7 +203,7 @@ func TestApproveHookAsksThePhoneOnlyWhenAway(t *testing.T) {
 		t.Fatalf("Use the terminal: no answer, got %q", out.String())
 	}
 	ln.Close() // the app quit: at once, no answer
-	start = time.Now()
+	start := time.Now()
 	approveHook(strings.NewReader(in), &out)
 	if out.Len() != 0 || time.Since(start) > time.Second {
 		t.Fatal("app not running: no answer, at once")
@@ -237,7 +241,6 @@ func TestApproveHookAsksThePhoneOnlyWhenAway(t *testing.T) {
 		}
 	}()
 	silent.Store(true)
-	awayPoll = 20 * time.Millisecond
 	os.WriteFile(filepath.Join(dir, "away"), nil, 0o600)
 	time.AfterFunc(150*time.Millisecond, func() { os.Remove(filepath.Join(dir, "away")) })
 	out.Reset()

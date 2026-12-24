@@ -69,6 +69,7 @@ Plan limits, alerts and the audit log
   devicetally alert send --event done|needs_you|long|limit|test [--channels telegram,ntfy,...]
                                       Send an alert to your own channels (set up in the app)
   devicetally approve on | off        Answer Claude Code's permission requests from your phone while away
+  devicetally reply on | off          Reply to an agent's message in your Telegram chat to tell it what to do next
   devicetally approve here on | off   ... or from a card on this computer, without going to the terminal
   devicetally audit [--verify]        What was paused, removed or changed here, with its chain check
   devicetally audit add --actor user|admin|app|tracker --action WORD [--detail JSON]
@@ -101,6 +102,15 @@ func main() {
 	case "approve-hook":
 		approveHook(os.Stdin, os.Stdout) // blocking, but returns at once unless you're away
 		return
+	case "reply-hook":
+		if replyHook(os.Stdin, os.Stderr) { // in the background: Claude Code waits for nothing
+			os.Exit(2) // wakes Claude Code with what was written
+		}
+		return
+	case "listen":
+		err = listenCmd()
+	case "reply":
+		err = replyCmd(os.Args[2:])
 	case "statusline":
 		err = statuslineCmd(os.Args[2:])
 	case "alert":
@@ -179,6 +189,9 @@ func hook() {
 	h.App = hostApp()
 	now := time.Now().UnixMilli()
 	s := activity.Record(activity.Dir(state.Dir()), h, now)
+	if in.Event == "SessionEnd" && sessionID.MatchString(in.SessionID) {
+		os.Remove(waitingFile(in.SessionID)) // its reply hook has nobody to wake any more
+	}
 	if in.Event == "PermissionRequest" { // what keeps being asked (`devicetally permissions`): the rule only
 		permissions.Record(state.Dir(), b, s.Project, s.Cwd, now)
 	}
@@ -279,6 +292,9 @@ func syncCmd() error {
 						health.AddEvent(state.Dir(), health.Event{At: time.Now().UnixMilli(), Kind: "hooks", Text: "Claude Code tracking hooks were removed from " + p + "; DeviceTally put them back"})
 					}
 					hooks.RefreshApprove(p, exe)
+					if hooks.ReplyIn(p) {
+						hooks.InstallReply(p, exe)
+					}
 				}
 			}
 			hooks.InstallCodex(codexConfig(), exe)
@@ -786,6 +802,7 @@ func uninstall(a *approval) error {
 	for _, d := range state.ClaudeDirs() {
 		p := filepath.Join(d, "settings.json")
 		hooks.UninstallApprove(p)
+		hooks.UninstallReply(p)
 		if changed, err := hooks.Uninstall(p); err != nil {
 			return err
 		} else if changed {

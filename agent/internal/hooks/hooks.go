@@ -166,8 +166,9 @@ func remove(path string, match func(any) bool) (bool, error) {
 }
 
 // ApproveTimeout is how long (seconds) Claude Code lets the approve hook run: the hook holds a
-// request for an answer on the card or the phone for a little less (see approveWait).
-const ApproveTimeout = 1810
+// request for an answer on the card or the phone for a little less (see approveWait). Half a day:
+// the window asks at the same time, so nobody waits for the hook, and you may be away for long.
+const ApproveTimeout = 43210
 
 func timeoutOf(h any) int {
 	switch t := asMap(h)["timeout"].(type) {
@@ -234,6 +235,67 @@ func InstallApprove(path, exe string) (bool, error) {
 		"hooks": []any{map[string]any{"type": "command", "command": ApproveCommand(exe), "timeout": ApproveTimeout}},
 	})
 	return true, Save(path, s, original)
+}
+
+// ReplyCommand is the background Stop hook that waits for a reply from Telegram.
+func ReplyCommand(exe string) string { return fmt.Sprintf(`"%s" reply-hook`, exe) }
+
+func oursReply(h any) bool {
+	cmd := command(h)
+	return strings.Contains(cmd, marker) && strings.HasSuffix(cmd, " reply-hook")
+}
+
+// ReplyTimeout is how long (seconds) Claude Code lets the reply hook wait: half a day.
+const ReplyTimeout = 43200
+
+// InstallReply adds the reply hook: in the background (nothing waits for it), and one that wakes
+// Claude Code when it ends with code 2, with what it wrote as what to do next.
+func InstallReply(path, exe string) (bool, error) {
+	s, original, err := Load(path)
+	if err != nil {
+		return false, err
+	}
+	var found []any
+	for _, g := range asList(asMap(s["hooks"])["Stop"]) {
+		for _, h := range asList(asMap(g)["hooks"]) {
+			if oursReply(h) {
+				found = append(found, h)
+			}
+		}
+	}
+	if len(found) == 1 && command(found[0]) == ReplyCommand(exe) && timeoutOf(found[0]) == ReplyTimeout && asMap(found[0])["asyncRewake"] == true {
+		return false, nil
+	}
+	strip(s, oursReply)
+	hooks, _ := s["hooks"].(map[string]any)
+	if hooks == nil {
+		hooks = map[string]any{}
+		s["hooks"] = hooks
+	}
+	groups, _ := hooks["Stop"].([]any)
+	hooks["Stop"] = append(groups, map[string]any{
+		"hooks": []any{map[string]any{"type": "command", "command": ReplyCommand(exe), "async": true, "asyncRewake": true, "timeout": ReplyTimeout}},
+	})
+	return true, Save(path, s, original)
+}
+
+// UninstallReply removes the reply hook.
+func UninstallReply(path string) (bool, error) { return remove(path, oursReply) }
+
+// ReplyIn reports whether the reply hook is in a settings file.
+func ReplyIn(path string) bool {
+	s, _, err := Load(path)
+	if err != nil {
+		return false
+	}
+	for _, g := range asList(asMap(s["hooks"])["Stop"]) {
+		for _, h := range asList(asMap(g)["hooks"]) {
+			if oursReply(h) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // EventCount is how many hook commands run for one event, and how many of them are DeviceTally's.

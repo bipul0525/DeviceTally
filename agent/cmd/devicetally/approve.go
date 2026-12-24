@@ -1,9 +1,9 @@
 package main
 
-// Approve without going to the terminal (opt-in): one blocking PermissionRequest hook that asks
-// the person where they are, and answers Claude Code with Allow or Deny. At the computer: a card
-// from the DeviceTally app (approve here). Away: their phone (approve). Everything else about the
-// hooks stays async and never blocks Claude Code.
+// Approve without going to the terminal (opt-in): one PermissionRequest hook that asks the person
+// where they are, and answers Claude Code. The window asks at the same time; the first answer
+// counts. At the computer: a card from the DeviceTally app (approve here). Away: their phone
+// (approve). Everything else about the hooks stays async and never blocks Claude Code.
 
 import (
 	"bufio"
@@ -15,10 +15,10 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
-	"devicetally/agent/internal/activity"
 	"devicetally/agent/internal/alert"
 	"devicetally/agent/internal/filter"
 	"devicetally/agent/internal/hooks"
@@ -34,27 +34,11 @@ func approveCmd(args []string) error {
 		return fmt.Errorf("usage: devicetally approve [here] on|off")
 	}
 	on := args[0] == "on"
-	// channels.json belongs to the app: change only this switch, keep everything else as it is.
-	c := map[string]any{}
-	if b, err := os.ReadFile(alert.Path(state.Dir())); err == nil {
-		json.Unmarshal(b, &c)
-	}
-	c[key] = on
-	if err := state.WriteJSON(alert.Path(state.Dir()), c); err != nil {
+	if err := setChannel(key, on); err != nil {
 		return err
 	}
-	// One hook serves both switches: it stays while either is on.
-	exe := hookExe()
-	for _, d := range state.ClaudeDirs() {
-		var err error
-		if c["approve"] == true || c["approve_here"] == true {
-			_, err = hooks.InstallApprove(settingsPath(d), exe)
-		} else {
-			_, err = hooks.UninstallApprove(settingsPath(d))
-		}
-		if err != nil {
-			return err
-		}
+	if err := answerHooks(); err != nil {
+		return err
 	}
 	logAudit("user", key+"_"+args[0], nil)
 	if key == "approve_here" {
@@ -73,6 +57,29 @@ func approveCmd(args []string) error {
 	return nil
 }
 
+// answerHooks puts the two hooks that answer Claude Code in its settings, or takes them out, as the
+// switches say. The approve hook serves three of them: it also asks an agent's questions on
+// Telegram while replies are on.
+func answerHooks() error {
+	c, exe := alert.Load(state.Dir()), hookExe()
+	for _, d := range state.ClaudeDirs() {
+		approve, reply := hooks.UninstallApprove, hooks.UninstallReply
+		if c.Approve || c.ApproveHere || c.Reply {
+			approve = func(p string) (bool, error) { return hooks.InstallApprove(p, exe) }
+		}
+		if c.Reply {
+			reply = func(p string) (bool, error) { return hooks.InstallReply(p, exe) }
+		}
+		if _, err := approve(settingsPath(d)); err != nil {
+			return err
+		}
+		if _, err := reply(settingsPath(d)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // approveWait is how long a request is held for an answer on the card or the phone; after that
 // the terminal asks as usual. A little less than the hook's timeout in Claude Code's settings.
 var approveWait = (hooks.ApproveTimeout - 10) * time.Second
@@ -87,39 +94,42 @@ func awayNow(marker string) bool {
 	return err == nil && time.Since(fi.ModTime()) < time.Minute
 }
 
-// approveHook answers a PermissionRequest (code.claude.com/docs/en/hooks#permissionrequest). It
-// prints nothing, so the terminal asks as usual, unless someone answered in time: on the app's card
-// (at the computer, approve here on) or on the phone (away, phone approvals on). The request
-// follows you: from the card to the phone when you leave, and back to the computer when you return.
+// approveHook answers a PermissionRequest (code.claude.com/docs/en/hooks#permissionrequest): a
+// permission, or a question with options (AskUserQuestion). It prints nothing, so the window asks as
+// usual, unless someone answered first: on the app's card (at the computer, approve here on) or on
+// the phone (away, phone approvals on; a question: on Telegram, also with replies on). The request
+// follows you: to the phone when you leave, and back to the computer when you return.
 func approveHook(in io.Reader, out io.Writer) {
 	defer func() { recover() }()
 	marker := filepath.Join(state.Dir(), "away")
 	c := alert.Load(state.Dir())
-	phone := c.Approve && c.CanAsk()
-	if away := awayNow(marker); !(away && phone) && !(!away && c.ApproveHere) {
-		return
-	}
 	var req struct {
-		ToolName  string          `json:"tool_name"`
-		ToolInput json.RawMessage `json:"tool_input"`
-		Cwd       string          `json:"cwd"`
-		Session   string          `json:"session_id"`
+		ToolName   string          `json:"tool_name"`
+		ToolInput  json.RawMessage `json:"tool_input"`
+		Cwd        string          `json:"cwd"`
+		Session    string          `json:"session_id"`
+		Transcript string          `json:"transcript_path"`
 	}
 	b, _ := io.ReadAll(io.LimitReader(in, 4<<20))
-	if json.Unmarshal(b, &req) != nil || req.ToolName == "" || req.ToolName == "AskUserQuestion" {
-		return // a question needs answers typed in, not a button
+	if json.Unmarshal(b, &req) != nil || req.ToolName == "" {
+		return
+	}
+	question := req.ToolName == "AskUserQuestion"
+	phone, card := c.Approve && c.CanAsk(), c.ApproveHere
+	if question {
+		phone, card = (c.Approve || c.Reply) && c.Telegram.Token != "" && c.Telegram.Chat != "", false
+	}
+	// At the computer with no card there is nothing to do but to see whether you leave before you
+	// answer. (Not under an older Claude Code, which may hold its own dialog back for this hook.)
+	away := awayNow(marker)
+	if !(away && phone) && !(!away && card) && !(phone && wakes(req.Transcript)) {
+		return
 	}
 	host, _ := os.Hostname()
 	// The project as the session is known everywhere else (named when it started), not the
 	// folder the agent is in for this one command: after a `cd` that is a subfolder.
 	project := "Claude Code"
-	var known struct {
-		Project string `json:"project"`
-	}
-	if b, err := os.ReadFile(filepath.Join(activity.Dir(state.Dir()), req.Session+".json")); err == nil && req.Session != "" {
-		json.Unmarshal(b, &known)
-	}
-	if known.Project != "" {
+	if known, _ := session(req.Session); known.Project != "" {
 		project = known.Project
 	} else if req.Cwd != "" {
 		project = filepath.Base(filter.ProjectRoot(req.Cwd))
@@ -136,23 +146,32 @@ func approveHook(in io.Reader, out io.Writer) {
 	// Answered in the terminal first: Claude Code ends this process, and the phone is told.
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	alert.AskDir = filepath.Join(state.Dir(), "ask")
+	takeReplies(c)
 	detail := describeInput(req.ToolInput)
 	for ctx.Err() == nil {
 		away := awayNow(marker)
-		var ask func(context.Context) (bool, bool)
-		var from string
+		var ask func(context.Context) map[string]any // the decision, nil without an answer
 		switch {
 		case away && phone:
-			from = "the phone"
-			ask = func(ctx context.Context) (bool, bool) {
-				return alert.Ask(ctx, c, fmt.Sprintf("? %s · Claude wants to use %s\n%s\n%s", project, req.ToolName, detail, host))
+			ask = func(ctx context.Context) map[string]any {
+				defer askedOnPhone(req.Session)()
+				if question {
+					return askQuestions(ctx, c.Telegram, project, host, req.ToolInput)
+				}
+				a, ok := alert.Ask(ctx, c, filter.Redact(fmt.Sprintf("? %s · Claude wants to use %s\n%s\n%s", project, req.ToolName, detail, host)))
+				return decision(ok, a.Allow, "the phone", a.Said, req.ToolName, req.ToolInput)
 			}
-		case !away && c.ApproveHere:
-			from = "the DeviceTally card"
-			ask = func(ctx context.Context) (bool, bool) {
-				return askApp(ctx, state.Dir(), project, req.ToolName, detail, req.Session)
+		case !away && card:
+			ask = func(ctx context.Context) map[string]any {
+				allow, ok := askApp(ctx, state.Dir(), project, req.ToolName, detail, req.Session)
+				return decision(ok, allow, "the DeviceTally card", "", req.ToolName, req.ToolInput)
 			}
+		case phone:
+			select { // the window asks; the phone does once you have left
+			case <-ctx.Done():
+			case <-time.After(awayPoll):
+			}
+			continue
 		default:
 			return // back at the computer with no card: the terminal asks
 		}
@@ -173,18 +192,11 @@ func approveHook(in io.Reader, out io.Writer) {
 				}
 			}
 		}()
-		allow, ok := ask(sub)
+		d := ask(sub)
 		moved := context.Cause(sub) == alert.ErrMoved
 		move(nil)
-		if ok {
-			decision := map[string]any{"behavior": "deny", "message": "Denied from " + from + " (DeviceTally)"}
-			if allow {
-				decision = map[string]any{"behavior": "allow"}
-				if req.ToolName == "ExitPlanMode" && len(req.ToolInput) > 0 {
-					decision["updatedInput"] = req.ToolInput // this tool's allow needs its input back
-				}
-			}
-			json.NewEncoder(out).Encode(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "PermissionRequest", "decision": decision}})
+		if d != nil {
+			json.NewEncoder(out).Encode(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "PermissionRequest", "decision": d}})
 			return
 		}
 		if !moved {
@@ -192,6 +204,83 @@ func approveHook(in io.Reader, out io.Writer) {
 		}
 	}
 }
+
+// decision is what Claude Code is told: Allow, or Deny with where it was said and, when typed on
+// the phone, what to do instead. Nil without an answer.
+func decision(answered, allow bool, from, said, tool string, input json.RawMessage) map[string]any {
+	switch {
+	case !answered:
+		return nil
+	case !allow && said != "":
+		return map[string]any{"behavior": "deny", "message": "Your user did not allow this, and wrote from " + from + " (DeviceTally): " + said}
+	case !allow:
+		return map[string]any{"behavior": "deny", "message": "Denied from " + from + " (DeviceTally)"}
+	}
+	d := map[string]any{"behavior": "allow"}
+	if tool == "ExitPlanMode" && len(input) > 0 {
+		d["updatedInput"] = input // this tool's allow needs its input back
+	}
+	return d
+}
+
+// askQuestions asks an agent's questions on Telegram, one message each: a button per option, or any
+// answer typed in reply. The decision hands the answers back the way the tool takes them; nil when
+// one was not answered (then the window's own dialog asks them all).
+func askQuestions(ctx context.Context, t alert.Telegram, project, host string, input json.RawMessage) map[string]any {
+	var in struct {
+		Questions []struct {
+			Question string `json:"question"`
+			Options  []struct {
+				Label       string `json:"label"`
+				Description string `json:"description"`
+			} `json:"options"`
+			Multi bool `json:"multiSelect"`
+		} `json:"questions"`
+	}
+	whole := map[string]any{}
+	if json.Unmarshal(input, &in) != nil || json.Unmarshal(input, &whole) != nil || len(in.Questions) == 0 {
+		return nil
+	}
+	answers := map[string]string{}
+	for i, q := range in.Questions {
+		head := "? " + project + " asks"
+		if len(in.Questions) > 1 {
+			head += fmt.Sprintf(" (%d of %d)", i+1, len(in.Questions))
+		}
+		lines, labels := []string{head, q.Question, ""}, []string{}
+		for n, o := range q.Options {
+			labels = append(labels, o.Label)
+			line := fmt.Sprintf("%d. %s", n+1, o.Label)
+			if o.Description != "" {
+				line += ": " + short(o.Description, 200)
+			}
+			lines = append(lines, line)
+		}
+		how := "Press one, or reply with your own answer."
+		if q.Multi {
+			how = "Reply with the numbers you want (1, 3), or with your own answer."
+		}
+		a, ok := alert.Choose(ctx, t, filter.Redact(strings.Join(append(lines, "", how, host), "\n")), labels, q.Multi)
+		if !ok {
+			return nil
+		}
+		answers[q.Question] = a
+	}
+	whole["answers"] = answers
+	return map[string]any{"behavior": "allow", "updatedInput": whole}
+}
+
+// askedOnPhone notes, while it lasts, that a session's request is on the phone with its buttons:
+// the "needs you" alert would say the same a second time.
+func askedOnPhone(id string) (done func()) {
+	if !sessionID.MatchString(id) {
+		return func() {}
+	}
+	state.WriteFile(askedFile(id), nil)
+	return func() { os.Remove(askedFile(id)) }
+}
+
+func askedFile(id string) string { return filepath.Join(inboxDir(), id+".asked") }
 
 // describeInput is the part of a tool call a person decides on: the command, file or address.
 func describeInput(raw json.RawMessage) string {

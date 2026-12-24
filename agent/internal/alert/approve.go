@@ -3,9 +3,6 @@ package alert
 import (
 	"bufio"
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,86 +17,113 @@ import (
 // CanAsk reports whether a phone can be asked: Telegram or ntfy set up.
 func (c Channels) CanAsk() bool { return c.on("telegram") || c.on("ntfy") }
 
+// Answer is what was answered on the phone. Said: the words typed instead of a press (Telegram):
+// with a Deny, what to do instead.
+type Answer struct {
+	Allow bool
+	Said  string
+}
+
 // Ask sends text with Allow / Deny to the phone (Telegram if set up, else ntfy) and waits for the
 // answer until ctx ends. answered is false on timeout or any error: the terminal asks as usual.
 // Cancel ctx with ErrMoved when the person is back at the computer.
-func Ask(ctx context.Context, c Channels, text string) (allow, answered bool) {
-	var err error
+func Ask(ctx context.Context, c Channels, text string) (a Answer, answered bool) {
 	if c.on("telegram") {
-		allow, answered, err = askTelegram(ctx, c.Telegram, text)
-	} else if c.on("ntfy") {
-		allow, answered, err = askNtfy(ctx, c.Ntfy, text)
+		got, err := askTelegram(ctx, c.Telegram, text, func(id string) [][][2]string {
+			return [][][2]string{{{"Allow", id + ":allow"}, {"Deny", id + ":deny"}}}
+		}, askOutcome)
+		said, typed := strings.CutPrefix(got, "text:")
+		switch {
+		case err != nil:
+			return a, false
+		case !typed:
+			return Answer{Allow: got == "allow"}, true
+		case saysYes[strings.ToLower(strings.Trim(said, " .!"))]:
+			return Answer{Allow: true}, true
+		}
+		return Answer{Said: said}, true
 	}
-	return allow, answered && err == nil
+	if c.on("ntfy") {
+		allow, ok, err := askNtfy(ctx, c.Ntfy, text)
+		return Answer{Allow: allow}, ok && err == nil
+	}
+	return a, false
 }
 
-func nonce(bytes int) string {
-	b := make([]byte, bytes)
-	rand.Read(b)
-	return hex.EncodeToString(b)
+// saysYes: the only typed replies to a permission request that allow it. Any other text denies it
+// and goes to the agent as what to do instead, as it does in the terminal.
+var saysYes = map[string]bool{"yes": true, "y": true, "ok": true, "okay": true, "allow": true, "approve": true, "approved": true, "👍": true}
+
+// Choose asks a question with options on Telegram and waits as Ask does. It returns the option
+// picked, or what was typed in reply (several options by number, "1, 3", when multi is set).
+func Choose(ctx context.Context, t Telegram, text string, options []string, multi bool) (string, bool) {
+	got, err := askTelegram(ctx, t, text, func(id string) (rows [][][2]string) {
+		if multi {
+			return nil
+		}
+		for i, o := range options {
+			rows = append(rows, [][2]string{{short(o, 60), id + ":" + strconv.Itoa(i+1)}})
+		}
+		return rows
+	}, func(answer string) string { return "✓ " + pick(answer, options, multi) })
+	if err != nil {
+		return "", false
+	}
+	return pick(got, options, multi), true
+}
+
+// pick turns an answer into the option it names: a button's number, a number typed in reply, or
+// numbers ("1, 3") where several may be chosen; anything else typed is the answer as it is.
+func pick(answer string, options []string, multi bool) string {
+	said, _ := strings.CutPrefix(answer, "text:")
+	var labels []string
+	for _, f := range strings.FieldsFunc(said, func(r rune) bool { return r == ',' || r == ' ' }) {
+		n, err := strconv.Atoi(f)
+		if err != nil || n < 1 || n > len(options) || (len(labels) > 0 && !multi) {
+			return said
+		}
+		labels = append(labels, options[n-1])
+	}
+	if len(labels) == 0 {
+		return said
+	}
+	return strings.Join(labels, ", ")
+}
+
+func short(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return s
 }
 
 // ErrMoved ends an Ask because the person is back at the computer: the request is asked there.
 var ErrMoved = errors.New("back at the computer")
 
-// AskDir is where the Telegram requests waiting on this computer meet ("" = the temp folder).
-// Telegram hands a bot's button presses to one reader at a time, so one of the waiting requests
-// reads for all of them and leaves each answer here for the request it belongs to.
-var AskDir string
-
-// askAge: a press older than this for a request nobody here waits for is dropped. A newer one is
-// left unread: it may answer a request from another computer that uses the same bot.
-const askAge = 45 * time.Minute
-
-var askPoll, askLockStale = 10, 20 * time.Second // one read of Telegram (s); a reader that died
-
-func askDir(t Telegram) string {
-	dir := AskDir
-	if dir == "" {
-		dir = filepath.Join(os.TempDir(), "devicetally-ask")
-	}
-	sum := sha256.Sum256([]byte(t.Token))
-	return filepath.Join(dir, hex.EncodeToString(sum[:6]))
-}
-
-func pause(ctx context.Context, d time.Duration) {
-	select {
-	case <-ctx.Done():
-	case <-time.After(d):
-	}
-}
-
-// askTelegram sends the request with two inline buttons and waits for a press of one of them, in
-// the configured chat only, carrying this request's nonce.
-func askTelegram(ctx context.Context, t Telegram, text string) (bool, bool, error) {
+// askTelegram sends the request with its buttons and waits for a press of one of them, or a typed
+// reply ("text:…"), in the configured chat only. The message then says how it ended.
+func askTelegram(ctx context.Context, t Telegram, text string, buttons func(id string) [][][2]string, outcome func(string) string) (string, error) {
 	id, dir := nonce(8), askDir(t)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return false, false, err
+		return "", err
 	}
-	waiting, answer, lock := filepath.Join(dir, id+".wait"), filepath.Join(dir, id), filepath.Join(dir, "lock")
+	waiting, answer := filepath.Join(dir, id+".wait"), filepath.Join(dir, id)
 	os.WriteFile(waiting, nil, 0o600)
 	defer os.Remove(answer)
 	defer os.Remove(waiting)
-	var sent struct {
-		MessageID int64 `json:"message_id"`
-	}
-	keyboard := map[string]any{"inline_keyboard": [][]map[string]string{{
-		{"text": "Allow", "callback_data": id + ":allow"}, {"text": "Deny", "callback_data": id + ":deny"},
-	}}}
-	if err := telegram(ctx, t.Token, "sendMessage", map[string]any{"chat_id": t.Chat, "text": text, "reply_markup": keyboard}, &sent); err != nil {
-		return false, false, err
+	message, err := sendTelegram(ctx, t, text, "ask:"+id, buttons(id)...)
+	if err != nil {
+		return "", err
 	}
 	// Show the outcome in place of the buttons (with its own time: ctx may have ended).
-	finish := func(outcome string) {
-		c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		telegram(c, t.Token, "editMessageText", map[string]any{"chat_id": t.Chat, "message_id": sent.MessageID, "text": text + "\n\n" + outcome}, nil)
+	finish := func(line string) {
+		say(t, "editMessageText", map[string]any{"chat_id": t.Chat, "message_id": message, "text": text + "\n\n" + line})
 	}
 	for {
 		if b, err := os.ReadFile(answer); err == nil {
-			allow := string(b) == "allow"
-			finish(askOutcome(allow))
-			return allow, true, nil
+			got := string(b)
+			finish(outcome(got))
+			return got, nil
 		}
 		if ctx.Err() != nil {
 			switch context.Cause(ctx) {
@@ -110,84 +134,32 @@ func askTelegram(ctx context.Context, t Telegram, text string) (bool, bool, erro
 			default:
 				finish("⌛ No answer: asked at the computer")
 			}
-			return false, false, ctx.Err()
+			return "", ctx.Err()
 		}
-		// One request reads Telegram at a time; the others look for their answer meanwhile.
-		if os.Mkdir(lock, 0o700) != nil {
-			if fi, err := os.Stat(lock); err == nil && time.Since(fi.ModTime()) > askLockStale {
-				os.Remove(lock)
-			}
+		// One process reads Telegram at a time; the others look for their answer meanwhile.
+		release, ok := acquire(dir)
+		if !ok {
 			pause(ctx, 300*time.Millisecond)
 			continue
 		}
-		held, err := pollTelegram(ctx, t, dir)
-		os.Remove(lock)
+		held, err := pollTelegram(ctx, t, dir, askPoll)
+		release()
 		if held || (err != nil && ctx.Err() == nil) {
-			pause(ctx, 2*time.Second) // an answer left for another computer, or Telegram not reachable: again soon
+			pause(ctx, 2*time.Second) // left for another computer, or Telegram not reachable: again soon
 		}
 	}
 }
 
-func askOutcome(allow bool) string {
-	return map[bool]string{true: "✓ Allowed", false: "✗ Denied"}[allow]
-}
-
-// pollTelegram reads the bot's button presses once and files each answer under its request.
-// held: a press was left unread for another computer.
-func pollTelegram(ctx context.Context, t Telegram, dir string) (held bool, err error) {
-	var offset int64
-	if b, err := os.ReadFile(filepath.Join(dir, "offset")); err == nil {
-		offset, _ = strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+func askOutcome(answer string) string {
+	switch said, typed := strings.CutPrefix(answer, "text:"); {
+	case answer == "allow", typed && saysYes[strings.ToLower(strings.Trim(said, " .!"))]:
+		return "✓ Allowed"
+	case answer == "deny":
+		return "✗ Denied"
+	case typed:
+		return "✗ Denied, and told: " + short(said, 200)
 	}
-	wait := askPoll
-	if dl, ok := ctx.Deadline(); ok {
-		wait = min(wait, max(1, int(time.Until(dl).Seconds())))
-	}
-	var updates []struct {
-		UpdateID int64 `json:"update_id"`
-		Callback *struct {
-			ID      string `json:"id"`
-			Data    string `json:"data"`
-			Message struct {
-				Date int64 `json:"date"`
-				Chat struct {
-					ID int64 `json:"id"`
-				} `json:"chat"`
-			} `json:"message"`
-		} `json:"callback_query"`
-	}
-	if err := telegram(ctx, t.Token, "getUpdates", map[string]any{"offset": offset, "timeout": wait, "allowed_updates": []string{"callback_query"}}, &updates); err != nil {
-		return false, err
-	}
-	reply := func(id, text string) {
-		c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		telegram(c, t.Token, "answerCallbackQuery", map[string]any{"callback_query_id": id, "text": text}, nil)
-	}
-	for _, u := range updates {
-		if cb := u.Callback; cb != nil && strconv.FormatInt(cb.Message.Chat.ID, 10) == strings.TrimSpace(t.Chat) {
-			id, answer, _ := strings.Cut(cb.Data, ":")
-			known := func(name string) bool { _, err := os.Stat(filepath.Join(dir, name)); return err == nil }
-			switch {
-			case answer != "allow" && answer != "deny", strings.ContainsAny(id, `/\.`), id == "":
-			case known(id + ".wait"):
-				if !known(id) {
-					os.WriteFile(filepath.Join(dir, id+".tmp"), []byte(answer), 0o600)
-					os.Rename(filepath.Join(dir, id+".tmp"), filepath.Join(dir, id))
-					reply(cb.ID, askOutcome(answer == "allow"))
-				}
-			case time.Since(time.Unix(cb.Message.Date, 0)) < askAge:
-				held = true // not asked from here: maybe from another computer with the same bot
-			default:
-				reply(cb.ID, "This request is over")
-			}
-		}
-		if !held {
-			offset = u.UpdateID + 1
-		}
-	}
-	os.WriteFile(filepath.Join(dir, "offset"), []byte(strconv.FormatInt(offset, 10)), 0o600)
-	return held, nil
+	return "✓"
 }
 
 // askNtfy publishes the request with two http actions that post "allow" or "deny" to a fresh

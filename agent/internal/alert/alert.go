@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -47,6 +48,7 @@ type Channels struct {
 	Webhook     Hook     `json:"webhook"`
 	Approve     bool     `json:"approve"`      // from the phone, while away
 	ApproveHere bool     `json:"approve_here"` // from a card on this computer, while at it
+	Reply       bool     `json:"reply"`        // a reply in the Telegram chat tells the agent what to do next
 }
 
 func Path(dir string) string { return filepath.Join(dir, "channels.json") }
@@ -97,6 +99,12 @@ type Message struct {
 	TookS    int64  `json:"took_s"`
 	Text     string `json:"text"`
 	At       int64  `json:"at"`
+
+	// For Telegram only, never in the webhook's JSON: the agent it is about ("" = none), its own
+	// text when that says more than Text, and whether to put the usual next steps under it as buttons.
+	Session  string `json:"-"`
+	Telegram string `json:"-"`
+	Next     bool   `json:"-"`
 }
 
 // Timeout is how long each channel gets.
@@ -145,7 +153,18 @@ func send(ctx context.Context, c Channels, name string, m Message) error {
 	}
 	switch name {
 	case "telegram":
-		return telegram(ctx, c.Telegram.Token, "sendMessage", map[string]any{"chat_id": c.Telegram.Chat, "text": m.Text}, nil)
+		text := m.Text
+		if m.Telegram != "" {
+			text = m.Telegram
+		}
+		if m.Session != "" {
+			if m.Next {
+				return SendAgent(ctx, c.Telegram, m.Session, text, "Carry on", "Run the tests", "Commit this")
+			}
+			return SendAgent(ctx, c.Telegram, m.Session, text)
+		}
+		_, err := sendTelegram(ctx, c.Telegram, text, map[bool]string{true: "test"}[m.Event == "test"])
+		return err
 	case "ntfy":
 		title, body, _ := strings.Cut(m.Text, "\n")
 		if body == "" {
@@ -204,7 +223,7 @@ func telegram(ctx context.Context, token, method string, body, out any) error {
 		Result      json.RawMessage `json:"result"`
 	}
 	if err := post(ctx, TelegramAPI+"/bot"+token+"/"+method, body, nil, &r); err != nil {
-		return err
+		return errors.New(strings.ReplaceAll(err.Error(), token, "…")) // the address holds the bot's token
 	}
 	if !r.OK {
 		return fmt.Errorf("%s", r.Description)

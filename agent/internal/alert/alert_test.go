@@ -143,7 +143,8 @@ func TestTelegramApprovalTakesOnlyTheButtonFromTheConfiguredChat(t *testing.T) {
 	TelegramAPI, AskDir = s.URL, t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	allow, ok := Ask(ctx, Channels{Telegram: Telegram{Token: "T", Chat: "42"}}, "? web-app · Bash\nrm -rf build")
+	a, ok := Ask(ctx, Channels{Telegram: Telegram{Token: "T", Chat: "42"}}, "? web-app · Bash\nrm -rf build")
+	allow := a.Allow
 	if !ok || allow {
 		t.Fatal(allow, ok)
 	}
@@ -190,8 +191,8 @@ func TestTelegramApprovalsAtOnceEachGetTheirOwnAnswer(t *testing.T) {
 	ask := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		allow, ok := Ask(ctx, c, "?")
-		out <- res{allow, ok}
+		a, ok := Ask(ctx, c, "?")
+		out <- res{a.Allow, ok}
 	}
 	go ask()
 	for { // the second is sent once the first is out, so the order is known
@@ -274,8 +275,8 @@ func TestNtfyApprovalListensOnARandomReplyTopic(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	allow, ok := Ask(ctx, Channels{Ntfy: Ntfy{Server: s.URL, Topic: "me"}}, "? web-app · Bash\nnpm publish")
-	if !ok || !allow {
-		t.Fatal(allow, ok)
+	a, ok := Ask(ctx, Channels{Ntfy: Ntfy{Server: s.URL, Topic: "me"}}, "? web-app · Bash\nnpm publish")
+	if !ok || !a.Allow {
+		t.Fatal(a, ok)
 	}
 }
