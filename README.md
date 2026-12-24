@@ -120,7 +120,7 @@ DeviceTally · my-laptop
   Tracking   on · just this computer (nothing leaves it)
 ```
 
-With the app installed, the same commands are there too: `devicetally` is put on your PATH.
+With the app installed, the same commands are there too: `devicetally` is put on your PATH. Two of them talk to the app: `devicetally notify "<text>"` shows a notice where the app's others show, and `devicetally shell-hook on` makes zsh do that for every command that ran long (see [Answer without switching windows](#answer-without-switching-windows)).
 
 ### Install with an AI agent
 
@@ -190,18 +190,21 @@ The menu-bar icon (the tray icon on Windows and Linux) turns while an agent work
 
 - **Notifications from the notch** (Mac with a notch): done, needs you and permission prompts grow out of the notch and go back into it. Rest the pointer on the notch to see every agent, one row per project, each with its own Go. Elsewhere they show as a card at the top of the screen. They show over full-screen apps.
 - **Go to the agent:** every notice about an agent has a **Go** button that brings that session's own window to the front: the editor window with that project (VS Code, Cursor, Antigravity, Windsurf, Zed, JetBrains and others), or the terminal app it runs in. With several projects open, you land in the right one. macOS for now; a terminal comes forward as an app, not yet the exact tab. To follow an app to its full-screen Space, macOS needs **System Settings → Desktop & Dock → Mission Control → "When switching to an application, switch to a Space with open windows for the application"** turned on (it is by default); DeviceTally tells you if it is off.
-- **Quiet unless needed:** a notice appears when an agent is done, needs you, looks stuck or asks for a permission (and for a plan limit, a nearly full disk or an update, if you leave those on). Nothing else pops up. Each kind can be turned off, per project, with quiet hours, and notices can sit at the top right instead of the notch.
-- **Approve here** (opt-in): a permission prompt shows as a card with **Allow** and **Deny** over whatever you're in. You can still answer in the terminal.
+- **Quiet unless needed:** a notice appears when an agent is done, needs you, looks stuck or asks for a permission (and for a plan limit, a nearly full disk or an update, if you leave those on). Nothing else pops up. Each kind can be turned off, per project, with quiet hours, and notices can sit at the top right instead of the notch. Each notice says what it is about (Done, Needs you, Stuck, Same file, Plan limit…), and a press on it goes to its agent, never to DeviceTally's own window.
+- **Long commands too** (opt-in, zsh): a notice when a build, a test run or a deploy that ran 30 seconds or more finishes, with whether it failed. Not while its terminal is the app in front, not for a command you stopped, and not for editors, pagers or agents. Turn it on in **Alerts → Long commands**, or `devicetally shell-hook on`. From any script: `devicetally notify "Backup finished"`, or `make build; devicetally notify --status $? "make build"`. These stay on your computer.
+- **Approve here** (opt-in): a permission prompt shows as a card with **Allow** and **Deny** over whatever you're in, with the whole command on up to four lines. **Go** hands the prompt back to its own window and brings that forward, when you want to read what led to it. Notices that arrive while a prompt waits are kept: the prompt shows how many (+2), and the newest shows once you have answered.
 - **Approve from the phone** (opt-in): while you're away (5 minutes without touching the computer), the prompt goes to Telegram or ntfy with Allow and Deny, and the agent waits for you, up to 30 minutes. The request follows you: leave your desk and it moves from the card to your phone; come back and it is asked at the computer again. Two agents asking at once each get their own answer.
 - **Alerts on your phone:** done, needs you, stuck and plan-limit alerts to Telegram, ntfy, Slack, Discord or any webhook, per project, with quiet hours, only while you're away.
 - **Fewer permission prompts:** **Interruptions** lists which permission prompts keep coming back, by rule and by project. One click always allows the safe ones by adding the rule to your Claude Code settings, and you can undo it. Rules that would let an agent run any code (`python3 *`, `node *`, `curl *`, `rm *`…) are marked as risky and are never offered as one click. In a terminal: `devicetally permissions`.
 
 ## Usage and plan limits
 
+- **Today, against your usual day:** the Usage screen opens on today's tokens beside what a day usually comes to (the middle one of the days you used it in the last 30), and on one line about your plan limits. Below: the period you choose, with the usual day drawn across the trend, the busiest day and the days you used it; then where it went, by project (with what your agents finished there, for today and 7 days), model, tool and computer.
 - **Tokens** by tool, model and project for Claude Code (input, output, cache, thinking), with the API-equivalent cost per model once connected to a server (it matches [ccusage](https://github.com/ryoppippi/ccusage)), plus token totals for Codex, OpenCode and Kimi (via [tokscale](https://github.com/junhoyeo/tokscale)). It reads the transcripts Claude Code already wrote, so your history is there on day one. In a terminal: `devicetally usage`.
 - **Plan limits with a forecast:** DeviceTally takes the **5-hour and weekly limits** straight from Claude Code's statusline. Each limit is drawn as a bar with a marker for an even pace, and says when you'll run out at the pace so far, or that you're on pace to last until it resets. An alert can warn you before you hit the limit. It works with Claude Pro and Max plans. In the terminal, run `devicetally statusline on`; your own statusline keeps showing.
 
-<p align="center"><img src="docs/assets/overview-dark.png" alt="Claude Code usage: tokens per day as a trend, a day strip, when you code as an hour grid, models, and 5-hour and weekly plan limits with pace" width="100%"></p>
+<p align="center"><img src="docs/assets/overview-dark.png" alt="Claude Code usage: today's tokens against a usual day, 5-hour and weekly plan limits with when they run out, the last 30 days as a trend with the usual day drawn across, when you code as an hour grid, and where it went by project, model and tool" width="100%"><br>
+<sub>The Usage screen, with sample data.</sub></p>
 
 ## More than one computer
 
@@ -225,7 +228,7 @@ Running your own server without Cloudflare? See [Can I run the server without Cl
 
 ## Extras
 
-Off the main path, and each can be turned off in Settings. What DeviceTally costs is measured, not promised: on 2.4.1 with everything on, the window closed and an agent working, the app used about 2% of one CPU core and 32 MB, and its three web view helper processes 0% and about 38 MB together, with under one wake-up a second (an Apple-silicon MacBook, 60 seconds; the log is in [docs/dev/ENERGY.md](docs/dev/ENERGY.md)). "Agent alerts only" turns the sampling off. **Settings** shows the live numbers.
+Off the main path, and each can be turned off in Settings. What DeviceTally costs is measured, not promised (an Apple-silicon MacBook, 2.5.0, window closed; the log is in [docs/dev/ENERGY.md](docs/dev/ENERGY.md)): with the display off, about 0.5% of one CPU core; with the display on and a live item such as the network speed in the menu bar, about 2% and 26 MB, nearly all of it macOS redrawing that item every 2 seconds. On battery the menu bar is refreshed every 5 seconds instead. With only the agent status in the menu bar there is nothing to redraw, and "Agent alerts only" turns the sampling off. **Settings** shows the live numbers.
 
 <p align="center"><img src="docs/assets/panels.png" alt="DeviceTally menu-bar panels: Agents with what each one is doing, everything at once with plan limits, Network with connection checks, CPU with top processes, Battery with health" width="100%"></p>
 
@@ -298,7 +301,7 @@ First run ends with one screen that lists everything and why; each can be skippe
 | What | Why | When |
 |---|---|---|
 | Claude Code hooks (in Claude Code's own settings) | To know when an agent starts, needs you or finishes. Each only writes a line on your computer. | Added at set-up; `devicetally uninstall` removes them |
-| The folder your projects are in | Only if it is Desktop, Documents or Downloads, which macOS guards: to see what is uncommitted, what agents load, and to bring the right window forward with Go | When you press Allow; macOS asks again after an update, because DeviceTally has no paid Apple signature |
+| The folder your projects are in | Only if it is Desktop, Documents or Downloads, which macOS guards: to see what is uncommitted, what agents load, and to bring the right window forward with Go | When you press Allow. macOS remembers it across updates from 2.5 on (the Mac app is signed with DeviceTally's own certificate; before that every update was a new app to macOS). It asks once more after the update to 2.5 |
 | Mission Control: "When switching to an application, switch to a Space with open windows…" | So Go can take you to a full-screen editor. On by default in macOS | Only if it is off |
 | Open at login | So alerts work after a restart | Your choice at first run |
 | Full Disk Access | Optional, only for Storage, to measure folders macOS guards | Only if you open it from Storage or Permissions |
@@ -420,6 +423,8 @@ cd app && npm ci && npm run app        # app (Tauri: Rust + Preact); tests: carg
 ```
 
 **Try the app locally before releasing (macOS):** `./try` builds what is in your working folder, quits the installed DeviceTally and opens your build with your own data. It says **Local build** with the commit and time in the sidebar, and it does not update itself. `./try back` returns to the installed app. For quick UI work with live reload, on any system: quit DeviceTally, then `cd app && npm run try` (changes in `app/src` show up as you save; Ctrl+C stops it).
+
+**Look at a screen while changing it:** `cd app && npm run build && node scripts/shots.mjs shots usage notice-ask-long` takes pictures of the built pages with sample data, in headless Chrome, without running the app (the names are in `app/scripts/shots.mjs`; `SERVE=1 node scripts/shots.mjs` only serves them for a real browser). The Usage picture in this README is made that way.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and [CHANGELOG.md](CHANGELOG.md). Design notes are in [docs/dev](docs/dev).
 

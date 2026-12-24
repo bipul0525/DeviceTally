@@ -1,6 +1,7 @@
 // A stand-in for Tauri's bridge, put into the page by scripts/shots.mjs: every `invoke` the page
 // makes is answered here with sample data (made up; no real project or person), so a screen can
-// be looked at in a browser. window.SHOT = { mock: '' | 'local' | 'empty', dark }.
+// be looked at in a browser. window.SHOT = { mock, dark }; mock: '' (an admin with three computers),
+// 'solo' (one computer joined to a server), 'local' (this computer only, no server) or 'empty'.
 (() => {
   const shot = window.SHOT || {}
   let seed = 7
@@ -31,7 +32,7 @@
         project: share(sum, [['p/web-app', 0.41], ['p/api', 0.27], ['p/design-sys', 0.14], ['p/mobile', 0.09], ['p/docs', 0.05], ['p/infra', 0.03], ['p/notes', 0.01]]),
       },
       labels: {
-        devices: shot.mock === 'local' ? [] : [{ id: 'd1', name: 'Studio' }, { id: 'd2', name: 'MacBook Air' }, { id: 'd3', name: 'Workstation' }],
+        devices: shot.mock === 'local' ? [] : shot.mock === 'solo' ? [{ id: 'd1', name: 'Studio' }] : [{ id: 'd1', name: 'Studio' }, { id: 'd2', name: 'MacBook Air' }, { id: 'd3', name: 'Workstation' }],
         projects: ['web-app', 'api', 'design-sys', 'mobile', 'docs', 'infra', 'notes'].map((p) => ({ key: `p/${p}`, display_name: p })),
         tools: { claude: 'Claude Code', codex: 'Codex' }, tools_seen: ['codex'],
       },
@@ -58,7 +59,7 @@
     return Promise.reject(`no sample for ${p.pathname}`)
   }
   const answers = {
-    status: () => (shot.mock === 'local' || shot.mock === 'empty' ? { server: '', signed_in: false, this_device_connected: false, agent_server: '', local: true } : { server: 'https://example.workers.dev', signed_in: true, this_device_connected: true, agent_server: 'https://example.workers.dev' }),
+    status: () => (shot.mock === 'local' || shot.mock === 'empty' ? { server: '', signed_in: false, this_device_connected: false, agent_server: '', local: true } : { server: 'https://example.workers.dev', signed_in: shot.mock !== 'solo', this_device_connected: true, agent_server: 'https://example.workers.dev' }),
     get_modules: () => ({ usage: true, system: true, storage: true, devices: true }),
     api: ({ path }) => api(path),
     plan_limits: () => (shot.mock === 'empty' ? null : { at: now, five_hour: { used: 62, resets_at: now + 2 * 3600_000 }, seven_day: { used: 71, resets_at: now + 3 * DAY } }),

@@ -26,10 +26,10 @@
   "@type": "SoftwareApplication",
   "name": "DeviceTally",
   "description": "Menu-bar app that shows what your coding agents actually did: whether tests ran after the last edit and passed, uncommitted files, stuck agents and daily quality signals for Claude Code. Also usage and plan limits, on one computer or several. Free, open source, local.",
-  "featureList": ["Proof of done: whether tests ran after the last edit and passed", "Stuck-agent and same-file alerts", "Quality signals over time, with Claude Code version changes marked", "Notification when an AI coding agent is done or needs you, with a button to go to its window", "Approve permission prompts from a card or the phone", "Claude Code token usage and cost across computers", "5-hour and weekly plan limits with a forecast", "Allow safe permission prompts in one click", "Alerts to Telegram, ntfy, Slack, Discord and webhooks", "CPU, memory, network, disk and battery in the menu bar", "Storage cleanup for AI models and developer caches"],
+  "featureList": ["Proof of done: whether tests ran after the last edit and passed", "Stuck-agent and same-file alerts", "Quality signals over time, with Claude Code version changes marked", "Notification when an AI coding agent is done or needs you, with a button to go to its window", "Approve permission prompts from a card or the phone", "A notice when a long terminal command finishes or fails", "Claude Code token usage and cost across computers", "5-hour and weekly plan limits with a forecast", "Allow safe permission prompts in one click", "Alerts to Telegram, ntfy, Slack, Discord and webhooks", "CPU, memory, network, disk and battery in the menu bar", "Storage cleanup for AI models and developer caches"],
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "macOS, Windows, Linux",
-  "softwareVersion": "2.4.1",
+  "softwareVersion": "2.5.0",
   "license": "https://opensource.org/licenses/MIT",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
   "url": "https://bipul0525.github.io/DeviceTally/",
@@ -179,25 +179,26 @@
   <h2>Answer without switching windows</h2>
   <div class="grid">
     <div class="card"><h3>From the notch</h3><p>On a Mac with a notch, done, needs you and permission prompts grow out of the notch, over full-screen apps too. Elsewhere, a card at the top of the screen.</p></div>
-    <div class="card"><h3>Allow or Deny on a card</h3><p>A permission prompt shows with Allow and Deny over whatever you're in. Opt-in; the terminal still works.</p></div>
+    <div class="card"><h3>Allow or Deny on a card</h3><p>A permission prompt shows with the whole command and Allow and Deny, over whatever you're in. Opt-in; the terminal still works.</p></div>
     <div class="card"><h3>From your phone</h3><p>Away from the computer, the prompt goes to Telegram or ntfy and the agent waits for you, up to 30 minutes. Back at your desk, it asks there again.</p></div>
     <div class="card"><h3>Alerts your way</h3><p>Telegram, ntfy, Slack, Discord or any webhook when an agent is done, stuck, needs you or nears your plan limit; per project, with quiet hours.</p></div>
+    <div class="card"><h3>Long commands too</h3><p>A notice when a build, a test run or a deploy that ran 30 seconds or more finishes, and whether it failed. Opt-in, zsh; or <code>devicetally notify</code> from any script. It stays on your computer.</p></div>
     <div class="card"><h3>Fewer permission prompts</h3><p>See which prompts keep interrupting you and always allow the safe ones in one click. Risky commands are never offered.</p></div>
-    <div class="card"><h3>Never slows Claude Code</h3><p>Hooks only write a line locally (about 1 ms). Measured on 2.4.1 with everything on, an agent working and the window closed: about 2% of one CPU core and 70 MB with its web view helpers.</p></div>
+    <div class="card"><h3>Never slows Claude Code</h3><p>Hooks only write a line locally (about 1 ms). Measured on 2.5.0 with the window closed: about 0.5% of one CPU core with the display off, about 2% with it on and the network speed live in the menu bar (macOS redrawing that item), less on battery.</p></div>
   </div>
   <figure style="margin-top:18px"><img src="assets/agent-states.png" alt="The four agent states in the menu bar: idle mark, turning ring, needs you, done" width="900" height="220" loading="lazy"><figcaption>In the menu bar: idle, working, needs you, done</figcaption></figure>
 
   <h2 id="mac">On your Mac</h2>
   <div class="grid">
     <div class="card"><h3>From the notch</h3><p>Notices grow out of the notch and go back into it, over full-screen apps too. Rest the pointer on it to see every agent, a row per project, each with its own Go. No notch, or you prefer the corner? They show at the top right.</p></div>
-    <div class="card"><h3>What it uses, and why</h3><p>First run lists it with a reason and a button each: the Claude Code hooks, the folder your projects are in (only if macOS guards it), opening at login. No Accessibility, no Screen Recording, no control of other apps.</p></div>
+    <div class="card"><h3>What it uses, and why</h3><p>First run lists it with a reason and a button each: the Claude Code hooks, the folder your projects are in (only if macOS guards it), opening at login. macOS keeps your answers across updates. No Accessibility, no Screen Recording, no control of other apps.</p></div>
     <div class="card"><h3>Not notarized, and checkable</h3><p>Apple's notarization needs a paid developer account, so macOS warns about a browser download. The installs here avoid that, check their download against the release's checksums, and every build has a public record you can verify.</p></div>
     <div class="card"><h3>Leaves cleanly</h3><p><code>devicetally uninstall</code> takes the hooks out of Claude Code's settings and removes its data; the README lists the three other things to delete.</p></div>
   </div>
 
   <h2>Also in the box</h2>
   <div class="grid">
-    <div class="card"><h3>Usage</h3><p>Claude Code tokens by model and project from the transcripts you already have, plus Codex, OpenCode and Kimi. Cost per model matches ccusage.</p></div>
+    <div class="card"><h3>Usage</h3><p>Opens on today against your usual day, then where it went: Claude Code tokens by project, model and tool from the transcripts you already have, plus Codex, OpenCode and Kimi. Cost per model matches ccusage.</p></div>
     <div class="card"><h3>Plan limits with a forecast</h3><p>Your 5-hour and weekly Claude limits with an even-pace marker and "at this pace it runs out Thursday about 16:00".</p></div>
     <div class="card"><h3>More than one computer</h3><p>Add your other computers later and see them in one view, on your own free Cloudflare account or any Docker host. Filtered and redacted on each computer first.</p></div>
     <div class="card"><h3>In your terminal</h3><p><code>devicetally agents --detail</code>, <code>drift</code>, <code>usage</code> and more, with <code>--json</code> for scripts. One-line install, no app needed.</p></div>
@@ -210,7 +211,7 @@
     <figure><img src="assets/week-dark.png" alt="Your week: agents' hours vs waiting for you" loading="lazy"><figcaption>Your week with agents</figcaption></figure>
     <figure><img src="assets/context-dark.png" alt="Context: what agents load before you type, memory files, skills, MCP servers" loading="lazy"><figcaption>What your agents load</figcaption></figure>
     <figure><img src="assets/alerts-dark.png" alt="Alerts per project and event, with Telegram, ntfy, Slack, Discord and webhooks" loading="lazy"><figcaption>Alerts, on your phone too</figcaption></figure>
-    <figure><img src="assets/overview-dark.png" alt="Usage: Claude Code tokens per day, when you code, models and plan limits with pace" width="1800" height="1153" loading="lazy"><figcaption>Usage and plan limits</figcaption></figure>
+    <figure><img src="assets/overview-dark.png" alt="Usage: today's tokens against a usual day, plan limits with when they run out, the last 30 days, when you code, and where it went by project, model and tool" width="1800" height="1407" loading="lazy"><figcaption>Usage and plan limits</figcaption></figure>
     <figure><img src="assets/panels.png" alt="Menu-bar panels: Agents, combined, Network, CPU and Battery" loading="lazy"><figcaption>Menu-bar panels</figcaption></figure>
   </div>
 

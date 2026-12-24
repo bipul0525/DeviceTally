@@ -187,7 +187,7 @@ export function RankRows({ items, color = 'var(--c-work)', max }: { items: { key
     <div class="rank">
       {items.map((it) => (
         <div class="rank-row" key={it.key} title={it.title}>
-          <i class="rank-fill" style={{ width: `${(drawn ? Math.max(0, it.value) / m : 0) * 100}%`, background: color }} />
+          <i class="rank-fill" style={{ width: `${(drawn ? Math.min(1, Math.max(0, it.value) / m) : 0) * 100}%`, background: color }} />
           <span class="clip">{it.label}{it.note && <small class="rank-note clip">{it.note}</small>}</span><b class="num">{it.text}</b>
         </div>
       ))}

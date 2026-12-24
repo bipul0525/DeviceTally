@@ -205,3 +205,35 @@ One kit for every panel, 340 px wide: a 44 px header (glyph, title, live value),
 - One list of everything the app uses that the system guards, each row with its name, why in plain words, and its state or one button: `app/src/access.tsx` (`AccessStep`, the last step of first run; `AccessGroup`, Settings → Permissions). Rows: Claude Code hooks (state only), each guarded folder that holds a project (Desktop, Documents, Downloads: Allow / macOS is asking / Allowed / Not allowed + Open Privacy settings), Mission Control's "switch to a Space with open windows" (On, or Turn on + Open the setting), Open at login (a switch), Full Disk Access (optional, a button). Windows and Linux show the hooks and login rows only.
 - Nothing is asked of macOS without a press. macOS can't be asked for the answer without showing its question, so a folder is looked into on its own thread only after Allow was pressed in this build (`app-access.json`: the build and the folders asked), and "asking" is that thread still waiting (`app/src-tauri/src/access.rs`).
 - Unsigned builds are a new app to macOS at every version, so folder answers are forgotten on update. Go never waits for that question (the app comes forward, a card says macOS is asking).
+
+## DeviceTally 2.5 (24 Dec 2026)
+
+Decided under the owner's standing instruction of 24 Dec 2026 ("decide, finish and release; report afterwards"). Research: `my-research/devicetally-narrative/reports/DeviceTally notch for Mac adoption.md` (N1 to N10).
+
+### Usage: answers before charts
+The screen opened on a token total and a chart of it; the owner did not find it useful. It now follows rule 3 ("one answer first") in this order (`OverviewTab` in `app/src/window.tsx`):
+1. **Today** (always, whatever period is chosen): today's tokens as the focal number, a `PaceBar` filled to today with its tick at **a usual day**, and one line ("2.2× a usual day", "About a usual day", "35% of a usual day so far"). Beside it **Plan limits**: one line that says which window stops you first and when ("5-hour limit runs out about 17:40", "Both on pace to last"), amber or red with a dot, then the two pace bars. A window's own sentence is shown only when the headline did not already say it.
+2. **The chosen period** (hidden for Today): total and change, the trend with the usual day drawn across as a dashed line, then facts (API-priced cost, sessions, active time, busiest day, days used). 12 months is drawn by week, with every day as a calendar (`DayGrid`) in a card below. Beside it **When you code**: the hour grid and what it adds up to (at weekends, before 09:00, after 21:00).
+3. **Where it went:** projects as ranked rows with their share, and for Today and 7 days what the agents finished there on this computer ("5 tasks done · 3 with tests passed", from the finished-task history, which is kept about a week); models, tools and computers as one share bar each (tools and computers only when there are several).
+4. The admin's table of computers, last.
+
+- **A usual day** is one number everywhere: the middle one (median) of the days with any usage in the last 30, today left out because it is not over. Not said on fewer than three such days.
+- Counts are shortened to three digits that matter (523M, 36.3M, 1.28B) everywhere in the window.
+- Facts under a graphic wrap and carry no dividers. No new chart kinds: `Trend` gained a level line, `PaceBar` a nameable tick, `RankRows` a note beside the name.
+- Removed: the day strip under the trend (the same days twice), the "Replies" card, the three small "By …" cards.
+
+### The island
+- **What a notice is about** is said by the app, not read from its title (`Extra.what`): the label beside the notch and the badge follow it (Done, Needs you, Long task, Plan limit, Stuck, Same file, Today, While away, Disk, Computer, Finished, Failed, Note). A red ✕ badge for "Failed" is the only new shape.
+- **A permission prompt** shows its whole command: beside the buttons while it is 30 characters or fewer, else below them in the code font on up to four lines. The app counts the lines as the page wraps them (`ask_lines`: at spaces, 58 cells a line) and sizes the island for them; the page cuts the command with "…" at exactly that many, so nothing is cut without a sign. Its **Go** answers "in the terminal" and brings that agent's window forward.
+- **Nothing is dropped behind a prompt:** notices that come while it waits are held (the newest per agent, eight at most); the prompt shows "+N" beside the notch's right edge and bumps; when it is answered the newest shows, with "+N" for the rest. The rest are in the hover list and in the window.
+- **The hover list** shows four agents; with more, a last row says how many and has **Open** (the Agents screen). The list's label is "Agents".
+- **The rest before it opens** is a choice in Alerts: a short rest (150 ms), a rest (300 ms, the default; was 180), a long rest (600 ms), off. It is counted from the pointer's latest arrival on the notch.
+- **Displays:** the strip over the notch is placed again when the displays change, and removed while the screen with the menu bar has no notch. On the MacBook Pro with a hardware Dynamic Island (a gap of 2 to 8% of the screen's width in the menu bar, where a notch takes 11 to 13%) DeviceTally draws nothing there: notices show at the top right. Not checked on that Mac.
+- **Quiet hours** hold every notice: also disk, a computer's tracking, a new version (they come when quiet hours end). The daily summary still comes at its own time.
+
+### Notices for more than agents
+- `devicetally notify <text> [--title T] [--status N] [--took S]` hands a title and a line to the app on this computer through the door the permission hook uses (`app.json`: a port on 127.0.0.1 and a token for this run). `--status 0` reads "<command> finished" (green check), any other "failed" (red ✕) with the exit code. Nothing is uploaded and nothing goes to the phone.
+- **Long commands** (Alerts): one marked line in `~/.zshrc` (`devicetally shell-hook on|off|status`) makes zsh report every command that ran 30 s or more (10 s, 1 min and 5 min are the other choices). Not shown while the terminal's app is in front, for a command stopped with Ctrl-C, or for editors, pagers, shells and agents. zsh only.
+
+### Signing (macOS)
+Release builds are signed with a self-made certificate ("DeviceTally Self-Signed"; `scripts/mac-cert.sh`), so macOS identifies the app by `identifier "dev.devicetally.app" and certificate root = H"…"` instead of by each build's hash and keeps its permission answers across updates. It is not an Apple Developer ID: Gatekeeper and the "not notarized" notes are unchanged. Local builds (`./try`) stay ad-hoc. The Permissions list keeps "asked" across builds only from a signed build to a signed build (`app-access.json` now says whether it was written by one).

@@ -8,8 +8,10 @@
 //! folder on a thread of its own: it is listed (allowed), refused (not allowed), or the thread
 //! waits because macOS is showing its question (asking).
 //!
-//! DeviceTally isn't signed with a paid certificate, so macOS takes every new version for a new
-//! app and forgets the answer: what was asked is kept per build.
+//! Release builds from 2.5 are signed with DeviceTally's own certificate, so macOS knows the app
+//! by it and keeps its answers across updates: what was asked is kept across builds too. An
+//! ad-hoc build (a local one, and every release before 2.5) is a new app to macOS each time and
+//! the answer is forgotten: there, what was asked is kept per build.
 
 use serde::Serialize;
 use std::collections::HashMap;
@@ -81,9 +83,27 @@ fn probe(name: &'static str, dir: PathBuf) {
     });
 }
 
-/// This build (macOS forgets its answers with every new one) and the folders asked for in it.
+/// The folders asked for, with the build they were asked in and whether that build was signed.
 fn asked_file() -> PathBuf {
     crate::agent_dir().join("app-access.json")
+}
+
+/// Whether this app is signed with a certificate (not ad-hoc): asked once per run.
+fn signed() -> bool {
+    static SIGNED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SIGNED.get_or_init(|| {
+        let Ok(exe) = std::env::current_exe() else { return false };
+        std::process::Command::new("codesign").arg("-dv").arg(exe).output().is_ok_and(|o| {
+            let said = String::from_utf8_lossy(&o.stderr);
+            said.contains("Identifier=") && !said.contains("Signature=adhoc")
+        })
+    })
+}
+
+/// Whether what was asked in an earlier build still holds: in the same build always; in another
+/// one only from a signed build to a signed build (macOS kept the answers then).
+fn still_holds(same_build: bool, signed_now: bool, signed_then: bool) -> bool {
+    same_build || (signed_now && signed_then)
 }
 
 fn build_id() -> String {
@@ -93,7 +113,7 @@ fn build_id() -> String {
 
 fn asked() -> Vec<String> {
     let v: serde_json::Value = std::fs::read(asked_file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    if v["build"].as_str() != Some(&build_id()) {
+    if !still_holds(v["build"].as_str() == Some(&build_id()), signed(), v["signed"].as_bool() == Some(true)) {
         return vec![];
     }
     v["asked"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect()
@@ -114,7 +134,7 @@ pub async fn access_status(ask: Vec<String>) -> Status {
     let fresh: Vec<&&str> = need.iter().filter(|n| ask.iter().any(|a| a == **n) && !before.iter().any(|b| b == **n)).collect();
     if !fresh.is_empty() {
         before.extend(fresh.iter().map(|n| n.to_string()));
-        let _ = std::fs::write(asked_file(), serde_json::json!({ "build": build_id(), "asked": before }).to_string());
+        let _ = std::fs::write(asked_file(), serde_json::json!({ "build": build_id(), "signed": signed(), "asked": before }).to_string());
     }
     for n in &need {
         if before.iter().any(|b| b == n) {
@@ -153,6 +173,16 @@ pub fn access_open(pane: String) {
 #[cfg(test)]
 mod tests {
     use super::needed;
+
+    #[test]
+    fn answers_carry_over_only_between_signed_builds() {
+        use super::still_holds;
+        assert!(still_holds(true, false, false), "the same build");
+        assert!(still_holds(false, true, true), "an update of a signed app");
+        assert!(!still_holds(false, true, false), "2.4.1 (ad-hoc) to 2.5 (signed): macOS forgot");
+        assert!(!still_holds(false, false, true), "a local build after a release");
+        assert!(!still_holds(false, false, false));
+    }
 
     #[test]
     fn only_the_guarded_folders_that_hold_a_project() {

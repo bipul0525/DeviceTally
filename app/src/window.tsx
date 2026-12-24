@@ -377,13 +377,15 @@ function PeriodCard({ d, name, usual, span }: { d: Overview; name: string; usual
 }
 
 /** Where it went, by project: each with its share, and on this Mac what the agents finished there. */
-function ProjectsCard({ d, range, history, span }: { d: Overview; range: string; history: Finished[]; span: number }) {
+function ProjectsCard({ d, range, history, here, span }: { d: Overview; range: string; history: Finished[]; here: boolean; span: number }) {
   const rows = d.by.project
   const total = rows.reduce((n, x) => n + x.tokens, 0)
   const name = (k: string) => d.labels.projects.find((p) => p.key === k)?.display_name ?? k
-  // Finished tasks are kept for about a week, so they are only counted for Today and 7 days.
+  // Finished tasks are kept for about a week, so they are only counted for Today and 7 days; and
+  // they are this computer's Claude Code and Codex tasks, so not beside another computer's or
+  // another tool's usage (`here`).
   const now = new Date()
-  const since = range === '1' ? new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() : range === '7' ? Date.now() - 7 * 86_400_000 : 0
+  const since = !here ? 0 : range === '1' ? new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() : range === '7' ? Date.now() - 7 * 86_400_000 : 0
   const outcome = (project: string) => {
     const done = since ? history.filter((f) => f.at >= since && f.project === project) : []
     if (!done.length) return undefined
@@ -394,7 +396,7 @@ function ProjectsCard({ d, range, history, span }: { d: Overview; range: string;
   const restSum = rest.reduce((n, x) => n + x.tokens, 0)
   return (
     <Card span={span} label="Projects" take={rows[0] ? `Mostly ${name(rows[0].key)}` : undefined}>
-      <RankRows max={rows[0]?.tokens} items={[
+      <RankRows items={[
         ...rows.slice(0, 6).map((x) => ({ key: x.key, label: name(x.key), value: x.tokens, text: `${fmt(x.tokens)} · ${pct(x.tokens, total)}`, note: outcome(name(x.key)), title: 'Finished tasks are counted on this computer' })),
         ...(rest.length ? [{ key: ' rest', label: <span class="muted">{rest.length} more</span>, value: restSum, text: `${fmt(restSum)} · ${pct(restSum, total)}` }] : []),
       ]} />
@@ -474,7 +476,7 @@ function OverviewTab({ admin }: { admin: boolean }) {
                 {range !== '1' && <PeriodCard d={d} name={rangeName} usual={base ? usualDay(base) : 0} span={heat ? 7 : 12} />}
                 {heat && <Card span={5} class="foot" label="When you code" take={busiest(d.heat!)}><Heat grid={d.heat!} /><Facts items={hours(d.heat!)} /></Card>}
                 {d.daily.length > 100 && <Card span={12} label="Every day"><DayGrid days={d.daily.map((x) => ({ day: x.day, value: x.tokens }))} format={(v) => `${fmt(v)} tokens`} /></Card>}
-                {d.by.project.length > 0 && <ProjectsCard d={d} range={range} history={history} span={shares ? 7 : 12} />}
+                {d.by.project.length > 0 && <ProjectsCard d={d} range={range} history={history} here={!device && (!tool || tool === 'claude')} span={shares ? 7 : 12} />}
                 {shares && <SharesCard d={d} admin={admin} span={d.by.project.length > 0 ? 5 : 12} />}
               </div>
             </>

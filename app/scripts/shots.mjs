@@ -23,7 +23,19 @@ mkdirSync(out, { recursive: true })
 const enc = encodeURIComponent
 // A notice's page: title, body, kind and what it is about (the app's `Extra`), as the app opens it.
 // The island's height below the notch follows the app's `island_height`.
-const askLines = (b) => (b.length <= 30 ? 0 : Math.min(4, Math.ceil(b.length / 54)))
+// (`ask_lines` in the app: wrapped at spaces, 58 cells a line, four lines at most.)
+const askLines = (b) => {
+  const cells = (w) => [...w].reduce((n, c) => n + (c.charCodeAt(0) < 128 ? 1 : 2), 0)
+  if (cells(b) <= 30) return 0
+  let lines = 1, col = 0
+  for (const word of b.split(' ')) {
+    const w = cells(word), joined = col ? col + 1 + w : w
+    if (joined <= 58) col = joined
+    else if (w <= 58) { lines++; col = w }
+    else { lines += (col ? 1 : 0) + Math.floor((w - 1) / 58); col = ((w - 1) % 58) + 1 }
+  }
+  return Math.min(4, lines)
+}
 const card = (t, b, k, { what = '', more = 0, session = '', place = 'island&n=32&nw=179' } = {}) => {
   const rows = /^glance:(\d+)/.exec(k)
   const h = k.startsWith('approve:') && askLines(b) ? 74 + 16 * askLines(b) : rows && rows[1] > 1 ? 16 + 34 * rows[1] : 60
@@ -41,6 +53,8 @@ const SHOTS = {
   'usage-today': ['view=main&tab=overview', 1280, 1100, { press: press('Today') }],
   'usage-year': ['view=main&tab=overview', 1280, 1700, { press: press('12 months') }],
   'usage-narrow': ['view=main&tab=overview', 900, 1900, {}],
+  // docs/assets/overview-dark.png (the README and the site): the window down to "where it went".
+  'usage-readme': ['view=main&tab=overview', 1200, 938, { mock: 'solo' }],
   agents: ['view=main&tab=agents', 1280, 1100, {}],
   alerts: ['view=main&tab=alerts', 1280, 1500, {}],
   settings: ['view=main&tab=settings', 1280, 1700, {}],
@@ -53,6 +67,7 @@ const SHOTS = {
   'notice-failed': [card('cargo test failed', 'in api · exit 101 · took 48 s', '', { what: 'failed' }), 560, 150, { island: true }],
   'notice-ask': [card('api wants to use Bash', 'npm test', 'approve:7', { session: 's1' }), 560, 150, { island: true }],
   'notice-ask-long': [card('api wants to use Bash', 'cd packages/server && npm run build && npx prisma migrate deploy --schema ./prisma/schema.prisma && node scripts/seed.js --env staging', 'approve:7', { session: 's1', more: 1 }), 560, 220, { island: true }],
+  'notice-ask-words': [card('infra wants to use Bash', 'cd x && kubectl apply -f deployments/payments-service/overlays/production/kustomization.yaml --prune', 'approve:7', { session: 's1' }), 560, 220, { island: true }],
   'notice-ask-max': [card('infra wants to use Bash', 'kubectl --context production-eu-west-1 apply -f deployments/payments-service/overlays/production/kustomization.yaml --server-side --force-conflicts --field-manager=release-bot --prune --selector app.kubernetes.io/part-of=payments,environment=production --dry-run=server -o yaml | tee /tmp/plan.yaml', 'approve:7', { session: 's1' }), 560, 240, { island: true }],
   'notice-list': [card('1 working · 1 waiting for you', rows([['s3', 'waiting', 'portfolio', 'Rebuild the hero section with the new photos'], ['s1', 'working', 'api', 'Fix the flaky login test'], ['s2', 'done', 'web-app', 'Add rate limits']]), 'glance:3'), 560, 210, { island: true }],
   'notice-list-more': [card('3 working · 1 waiting for you', rows([['s3', 'waiting', 'portfolio', 'Rebuild the hero section'], ['s1', 'working', 'api', 'Fix the flaky login test'], ['s4', 'working', 'docs', 'Install guide'], ['s5', 'working', 'infra', 'Terraform plan'], ['', 'more', '2 more', '']]), 'glance:5'), 560, 280, { island: true }],

@@ -34,7 +34,9 @@ pub fn listen(app: AppHandle) {
     let path = agent_dir().join("app.json");
     let _ = std::fs::create_dir_all(agent_dir());
     let tmp = path.with_extension("tmp");
-    if std::fs::write(&tmp, serde_json::json!({ "port": port, "token": token }).to_string()).is_err() {
+    // "notify": this app takes `devicetally notify` (from 2.5). An app from before that takes any
+    // line for a permission prompt, so the tracker looks for this first.
+    if std::fs::write(&tmp, serde_json::json!({ "port": port, "token": token, "notify": true }).to_string()).is_err() {
         return;
     }
     #[cfg(unix)]

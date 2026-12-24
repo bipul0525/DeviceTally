@@ -47,7 +47,7 @@ function Rows({ login, setLogin }: { login: boolean; setLogin: (on: boolean) => 
         <Flag kind="ok">Added</Flag>
       </Row>
       {st.mac && st.folders.map((f) => (
-        <Row key={f.name} title={`Your ${f.name} folder`} why={<>Your projects are in it, and macOS guards it. DeviceTally looks only into projects your agents ran in: which files are not committed when an agent says done, what the agent loads (CLAUDE.md, skills), and so <b>Go</b> can bring the right project window forward. Nothing is uploaded. macOS asks again after an update, because DeviceTally has no paid Apple signature.{f.state === 'denied' && <> <b>To allow it now:</b> Privacy &amp; Security → Files and Folders → DeviceTally → {f.name} Folder.</>}</>}>
+        <Row key={f.name} title={`Your ${f.name} folder`} why={<>Your projects are in it, and macOS guards it. DeviceTally looks only into projects your agents ran in: which files are not committed when an agent says done, what the agent loads (CLAUDE.md, skills), and so <b>Go</b> can bring the right project window forward. Nothing is uploaded. macOS remembers your answer across updates (from 2.5 on).{f.state === 'denied' && <> <b>To allow it now:</b> Privacy &amp; Security → Files and Folders → DeviceTally → {f.name} Folder.</>}</>}>
           {f.state === 'allowed' ? <Flag kind="ok">Allowed</Flag>
             : f.state === 'asking' ? <Flag kind="warn">macOS is asking: choose Allow</Flag>
             : f.state === 'denied' ? <><Flag kind="bad">Not allowed</Flag><button class="btn" onClick={() => invoke('access_open', { pane: 'files' })}>Open Privacy settings</button></>

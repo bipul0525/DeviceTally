@@ -321,8 +321,10 @@ function NoticeCard() {
     const kind = ask || doubt ? 'waiting' : state
     const label = ask ? 'Permission' : n.kind === 'update' ? 'Update' : doubt ? doubt : about ? about[0] : state === 'waiting' ? 'Needs you' : state === 'done' ? 'Done' : state === 'working' ? 'Working' : 'DeviceTally'
     // A permission prompt's command: beside the buttons while it is short, else the whole of it
-    // below them on up to four lines (the app sizes the island the same way: `ask_lines`).
-    const tall = ask && n.body.length > 30
+    // below them. The app decides (`ask_lines`) and sizes the island for that many lines; the
+    // command is cut with "…" at exactly those, so nothing is ever cut without a sign.
+    const lines = ask ? Math.max(0, Math.round(((n.h ?? 60) - 74) / 16)) : 0
+    const tall = lines > 0
     const stop = (f: () => void) => (e: Event) => { e.stopPropagation(); f() }
     // The notch's hover: every agent in a row of its own (the body is the rows), each with its Go.
     type AgentRow = { id: string; state: string; project: string; prompt: string }
@@ -382,11 +384,12 @@ function NoticeCard() {
           <div class={tall ? 'isl-body tall' : 'isl-body'}>
             {kind && <StateBadge state={kind} solo />}{tall ? <div class="pp-note-text"><b>{n.title}</b></div> : text}
             {ask ? <span class="isl-btns"><button class="primary" onClick={stop(() => answer('allow'))}>Allow</button><button onClick={stop(() => answer('deny'))}>Deny</button>
-              {/* To read what led to it: its window comes forward and the prompt is answered there. */}
-              {mac && n.session && <button class="note-go" aria-label="Answer it in its window" title="Answer it in its window" onClick={stop(() => { answer('terminal'); invoke('focus_agent', { id: n.session }).catch(() => {}) })}>Go<Icon k="jump" size={11} /></button>}</span>
+              {/* To read what led to it: its window comes forward, and only then is the prompt handed
+                  back to it (if the window can't be found the prompt stays here, still answerable). */}
+              {mac && n.session && <button class="note-go" aria-label="Answer it in its window" title="Answer it in its window" onClick={stop(() => { invoke<boolean>('focus_agent', { id: n.session }).then(() => answer('terminal'), () => {}) })}>Go<Icon k="jump" size={11} /></button>}</span>
               : n.kind === 'update' ? <span class="isl-btns"><button class="primary" onClick={stop(() => invoke('card_update', { install: true }))}>Update now</button><button onClick={stop(() => invoke('card_update', { install: false }))}>Later</button></span>
               : go ? <span class="isl-btns">{go}</span> : null}
-            {tall && <code class="isl-cmd">{n.body}</code>}
+            {tall && <code class="isl-cmd" style={{ WebkitLineClamp: lines, maxHeight: `${lines * 16}px` }}>{n.body}</code>}
           </div>
         </div></div>
       </div>

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -84,7 +86,10 @@ func commandNotice(cmd string, status int, took int64, dir string) notice {
 	return n
 }
 
-var errNoApp = errors.New("the DeviceTally app isn't running on this computer (it shows the notice)")
+var (
+	errNoApp  = errors.New("the DeviceTally app isn't running on this computer (it shows the notice)")
+	errOldApp = errors.New("this DeviceTally app is older than 2.5 and can't show it: update the app")
+)
 
 // tellApp hands the notice to the app on this computer (see askApp for how it is found). shown is
 // false when the app chose not to show it: quiet hours, or the command's own window is in front.
@@ -92,10 +97,16 @@ func tellApp(dir string, n notice) (shown bool, err error) {
 	var app struct {
 		Port  int    `json:"port"`
 		Token string `json:"token"`
+		// Whether the app takes notices (2.5 and later say so). An older one would take the
+		// line for a permission prompt and put up Allow and Deny.
+		Notify bool `json:"notify"`
 	}
 	b, err := os.ReadFile(filepath.Join(dir, "app.json"))
 	if err != nil || json.Unmarshal(b, &app) != nil || app.Port == 0 {
 		return false, errNoApp
+	}
+	if !app.Notify {
+		return false, errOldApp
 	}
 	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", app.Port), 300*time.Millisecond)
 	if err != nil {
@@ -111,7 +122,7 @@ func tellApp(dir string, n notice) (shown bool, err error) {
 	}
 	line, _ := bufio.NewReader(conn).ReadBytes('\n')
 	if json.Unmarshal(line, &reply) != nil || reply.Shown == nil {
-		return false, errors.New("this DeviceTally app is older than 2.5 and can't show it: update the app")
+		return false, errOldApp
 	}
 	return *reply.Shown, nil
 }
@@ -259,13 +270,24 @@ func shellHookCmd(args []string) error {
 	return nil
 }
 
-// zshrc is zsh's startup file for interactive shells.
+// zshrc is zsh's startup file for interactive shells: .zshrc in ZDOTDIR, else in the home folder.
+// ZDOTDIR is usually set in ~/.zshenv, which the app (it runs this command for the switch in
+// Alerts) never read: zsh itself is asked, and this process's own ZDOTDIR is only the fallback.
 func zshrc() string {
-	if d := os.Getenv("ZDOTDIR"); d != "" {
-		return filepath.Join(d, ".zshrc")
-	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".zshrc")
+	dir := os.Getenv("ZDOTDIR")
+	if zsh, err := exec.LookPath("zsh"); err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		// (Not interactive: it reads .zshenv and nothing else, so a slow .zshrc is not run.)
+		if out, err := exec.CommandContext(ctx, zsh, "-c", `print -rn -- "${ZDOTDIR:-}"`).Output(); err == nil {
+			dir = strings.TrimSpace(string(out))
+		}
+	}
+	if dir == "" || !filepath.IsAbs(dir) {
+		dir = home
+	}
+	return filepath.Join(dir, ".zshrc")
 }
 
 // hookMark ends DeviceTally's line in ~/.zshrc: how it is found again.

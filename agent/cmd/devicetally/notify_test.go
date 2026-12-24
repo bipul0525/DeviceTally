@@ -72,7 +72,7 @@ func fakeApp(t *testing.T, dir string, reply string) chan map[string]any {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { l.Close() })
-	os.WriteFile(filepath.Join(dir, "app.json"), []byte(fmt.Sprintf(`{"port":%d,"token":"tok"}`, l.Addr().(*net.TCPAddr).Port)), 0o600)
+	os.WriteFile(filepath.Join(dir, "app.json"), []byte(fmt.Sprintf(`{"port":%d,"token":"tok","notify":true}`, l.Addr().(*net.TCPAddr).Port)), 0o600)
 	got := make(chan map[string]any, 1)
 	go func() {
 		c, err := l.Accept()
@@ -109,9 +109,9 @@ func TestTellApp(t *testing.T) {
 	if shown, err := tellApp(dir, notice{Title: "x"}); err != nil || shown {
 		t.Errorf("shown = %v, err = %v", shown, err)
 	}
-	// An app from before 2.5 treats it as a permission prompt and sends no such answer.
-	fakeApp(t, dir, `{"answer":"terminal"}`)
-	if _, err := tellApp(dir, notice{Title: "x"}); err == nil || !strings.Contains(err.Error(), "older") {
+	// An app from before 2.5 would take the line for a permission prompt: it is not sent one.
+	os.WriteFile(filepath.Join(dir, "app.json"), []byte(`{"port":1,"token":"tok"}`), 0o600)
+	if _, err := tellApp(dir, notice{Title: "x"}); err != errOldApp {
 		t.Errorf("old app: err = %v", err)
 	}
 }
@@ -167,5 +167,24 @@ func TestTheHookIsValidZsh(t *testing.T) {
 	os.WriteFile(f, []byte(fmt.Sprintf(zshHook, 30, shellQuote("/tmp/it's here/devicetally"))+hookLine("/tmp/it's here/devicetally", 30)+"\n"), 0o600)
 	if out, err := exec.Command("/bin/zsh", "-n", f).CombinedOutput(); err != nil {
 		t.Errorf("zsh -n: %v\n%s", err, out)
+	}
+}
+
+func TestZshrcFollowsZdotdirFromZshenv(t *testing.T) {
+	if _, err := exec.LookPath("zsh"); err != nil {
+		t.Skip("no zsh here")
+	}
+	// ZDOTDIR set where it usually is, in ~/.zshenv, and not in this process's environment
+	// (as for the app, which was not started from a shell).
+	home, dots := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("ZDOTDIR", "")
+	os.Unsetenv("ZDOTDIR")
+	if got := zshrc(); got != filepath.Join(home, ".zshrc") {
+		t.Errorf("without ZDOTDIR: %s", got)
+	}
+	os.WriteFile(filepath.Join(home, ".zshenv"), []byte("export ZDOTDIR="+shellQuote(dots)+"\n"), 0o600)
+	if got := zshrc(); got != filepath.Join(dots, ".zshrc") {
+		t.Errorf("with ZDOTDIR in .zshenv: %s, want it in %s", got, dots)
 	}
 }

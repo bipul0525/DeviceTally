@@ -1048,11 +1048,14 @@ async fn device_check(app: &AppHandle) {
     let state = app.state::<AppState>();
     let server = state.config.lock().unwrap().server.clone();
     let Some(token) = (!server.is_empty()).then(|| state.token(&server)).flatten() else { return };
+    // Quiet hours: nothing is said, and what is new is found (against what was known before
+    // them) at the first look afterwards. Only the very first look, which says nothing anyway and
+    // notes what is already there, still happens.
+    if quiet_now(app) && state.device_alerted.lock().unwrap().is_some() {
+        return;
+    }
     let Ok(res) = state.http.get(format!("{server}/api/devices")).header("cookie", format!("dt_session={token}")).send().await else { return };
     let Ok(devices) = res.json::<Value>().await else { return };
-    if quiet_now(app) {
-        return; // looked at again, and said, when quiet hours are over
-    }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
     let found = device_alerts(&devices, now);
     let new: Vec<_> = {
@@ -1316,7 +1319,7 @@ fn notch_span() -> Option<(f64, f64, f64)> {
     let (frame, left, right) = (screen.frame(), screen.auxiliaryTopLeftArea(), screen.auxiliaryTopRightArea());
     let (x0, x1) = (left.origin.x + left.size.width, right.origin.x);
     let mid = frame.origin.x + frame.size.width / 2.0;
-    if island_gap(x1 - x0) {
+    if island_gap(x1 - x0, frame.size.width) {
         HARDWARE_ISLAND.store(true, std::sync::atomic::Ordering::Relaxed);
         return None;
     }
@@ -1325,12 +1328,15 @@ fn notch_span() -> Option<(f64, f64, f64)> {
 }
 
 /// The MacBook Pro with a Dynamic Island in place of the notch (late 2026): the gap in its menu
-/// bar is a pill of about 59 to 70 pt, where a notch is 160 pt and more. macOS draws its own
-/// activities around that pill, so DeviceTally draws nothing there: no strip, no island, and its
-/// notices show at the top right. (Reasoned from Apple's figures; no such Mac was at hand.)
+/// bar is a pill of about 59 to 70 pt on a screen about 1512 pt wide (some 4% of the width), where
+/// a notch takes 11 to 13% (179 of 1470 pt on a MacBook Air, about 190 of 1512 on a 14-inch Pro).
+/// As a share of the screen's width, because a scaled resolution ("Larger Text", "More Space")
+/// changes both in points and leaves the share as it is. macOS draws its own activities around
+/// that pill, so DeviceTally draws nothing there: no strip, no island, and its notices show at the
+/// top right. (Reasoned from Apple's figures; no such Mac was at hand.)
 #[cfg(any(target_os = "macos", test))]
-fn island_gap(width: f64) -> bool {
-    width > 40.0 && width < 120.0
+fn island_gap(width: f64, screen: f64) -> bool {
+    screen > 0.0 && width / screen > 0.02 && width / screen < 0.08
 }
 
 #[cfg(target_os = "macos")]
@@ -1428,6 +1434,9 @@ objc2::define_class!(
         fn entered(&self, _event: &objc2::runtime::AnyObject) {
             let Some(app) = HOVER_APP.get() else { return };
             OVER_NOTCH.store(true, std::sync::atomic::Ordering::Relaxed);
+            // Which entry this is: the rest is counted from the latest one (a pointer that crossed
+            // the notch, left and came back has only rested since it came back).
+            let entry = NOTCH_ENTRY.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
             let app = app.clone();
             let rest = match app.state::<AppState>().config.lock().unwrap().notch_hover_ms {
                 0 => 300,
@@ -1442,7 +1451,7 @@ objc2::define_class!(
                         let c = state.config.lock().unwrap();
                         (c.notice_place == "side", c.notch_hover_off)
                     };
-                    if !OVER_NOTCH.load(std::sync::atomic::Ordering::Relaxed) || place_side || hover_off || (state.card_id.load(std::sync::atomic::Ordering::Relaxed) != 0 && a.get_webview_window("card").is_some_and(|w| w.is_visible().unwrap_or(false))) {
+                    if !OVER_NOTCH.load(std::sync::atomic::Ordering::Relaxed) || NOTCH_ENTRY.load(std::sync::atomic::Ordering::Relaxed) != entry || place_side || hover_off || (state.card_id.load(std::sync::atomic::Ordering::Relaxed) != 0 && a.get_webview_window("card").is_some_and(|w| w.is_visible().unwrap_or(false))) {
                         return; // turned off, or a notice is showing (one that is closing opens again)
                     }
                     // Only as the island: its rows are drawn there (the screen with the notch may
@@ -1475,6 +1484,10 @@ objc2::define_class!(
 
 #[cfg(target_os = "macos")]
 static OVER_NOTCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// How many times the pointer has come onto the notch.
+#[cfg(target_os = "macos")]
+static NOTCH_ENTRY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// The strip over the notch (kept for the whole run) and what it was last placed for: the notch's
 /// left and right edges, its height and the top of its screen. Main thread only.
@@ -1616,11 +1629,33 @@ fn glance_of(mut all: Vec<activity::Session>, now: i64) -> (String, String, usiz
 #[cfg(any(target_os = "macos", test))]
 fn ask_lines(body: &str) -> usize {
     const ASK_SHORT: usize = 30;
-    const ASK_LINE: usize = 54; // what a line holds for certain, broken at its spaces
-    match body.chars().count() {
-        n if n <= ASK_SHORT => 0,
-        n => n.div_ceil(ASK_LINE).min(4),
+    // What a line of the island holds in its code font, with a little to spare (61 fit).
+    const ASK_LINE: usize = 58;
+    // In the code font every character is one cell wide, the ones outside ASCII two at most.
+    let cells = |s: &str| s.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum::<usize>();
+    if cells(body) <= ASK_SHORT && !body.contains('\n') {
+        return 0;
     }
+    // Wrapped as the page wraps it: at spaces; a word longer than a line is broken where it ends.
+    let mut lines = 0;
+    for para in body.split('\n') {
+        lines += 1;
+        let mut col = 0;
+        for word in para.split(' ') {
+            let w = cells(word);
+            let joined = if col == 0 { w } else { col + 1 + w };
+            if joined <= ASK_LINE {
+                col = joined;
+            } else if w <= ASK_LINE {
+                lines += 1;
+                col = w;
+            } else {
+                lines += usize::from(col > 0) + (w - 1) / ASK_LINE;
+                col = (w - 1) % ASK_LINE + 1;
+            }
+        }
+    }
+    lines.min(4)
 }
 
 /// The island's height below the notch for a card of this kind: one notice, a row per agent, or a
@@ -4284,7 +4319,20 @@ pub fn run() {
                     // that finished or needs you (the phone hears of it) at a fifth of the work.
                     // Measured on 2.4.1: the same 2% of a core day and night, on a Mac whose
                     // display was off 17 hours of 25.
-                    tokio::time::sleep(Duration::from_millis(if fast { FRAME_MS } else if display_asleep() { 10_000 } else { 2000 })).await;
+                    // On battery: every 5 s. Each new picture for a menu-bar item costs about 25 ms
+                    // of work in AppKit (macOS 27 redraws the item's copies for the other menu
+                    // bars and hands them to the menu bar's own process), and a live network, CPU
+                    // or clock item has a new picture at every tick: 2% of a core at 2 s, measured
+                    // on 2.4.1 and again on 2.5; under 1% at 5 s. On the charger it stays at 2 s.
+                    // An agent that finishes or needs you is noticed within the same time.
+                    let on_battery = {
+                        let state = h2.state::<AppState>();
+                        let s = state.last_stats.lock().unwrap();
+                        s.battery.is_some() && !s.charging
+                    };
+                    // Support check: DEVICETALLY_TICK_MS sets it, to measure what a tick costs.
+                    let forced = std::env::var("DEVICETALLY_TICK_MS").ok().and_then(|v| v.parse::<u64>().ok());
+                    tokio::time::sleep(Duration::from_millis(if fast { FRAME_MS } else if let Some(ms) = forced { ms.max(500) } else if display_asleep() { 10_000 } else if on_battery { 5000 } else { 2000 })).await;
                     draw_menubar(&h2);
                     if last_tick.elapsed() >= Duration::from_secs(10) {
                         last_tick = std::time::Instant::now();
@@ -4450,12 +4498,18 @@ mod jump_tests {
         let h = |body: &str| super::island_height("approve:1", body);
         // Short: beside the buttons, as any notice.
         assert_eq!((super::ask_lines("npm test"), h("npm test")), (0, 60.0));
-        // Longer: one line below per 54 characters, four at most (the rest is in the hover text).
+        // Longer: below the buttons, on as many lines as it wraps to (58 cells a line), four at
+        // most (the page cuts it there with "…", and the rest is in the hover text).
         assert_eq!((super::ask_lines(&"x".repeat(31)), h(&"x".repeat(31))), (1, 90.0));
         assert_eq!((super::ask_lines(&"x".repeat(150)), h(&"x".repeat(150))), (3, 122.0));
         assert_eq!(super::ask_lines(&"x".repeat(300)), 4);
-        // Counted in characters, not bytes.
-        assert_eq!(super::ask_lines(&"é".repeat(30)), 0);
+        // It wraps at spaces, so long words need more lines than the count of characters says:
+        // 100 characters that fit two full lines take three.
+        let long = "cd x && kubectl apply -f deployments/payments-service/overlays/production/kustomization.yaml --prune";
+        assert_eq!((long.len(), super::ask_lines(long)), (100, 3));
+        assert_eq!(super::ask_lines("npm run build && npm test -- --watch=false && echo done-with-it"), 2);
+        // Counted in cells, not bytes: 15 two-cell characters are short, 16 are not.
+        assert_eq!((super::ask_lines(&"é".repeat(15)), super::ask_lines(&"日".repeat(16))), (0, 1));
         // Other kinds: one notice, or a row per agent.
         assert_eq!(super::island_height("agent:s", &"x".repeat(200)), 60.0);
         assert_eq!(super::island_height("glance:3", ""), 16.0 + 34.0 * 3.0);
@@ -4471,13 +4525,17 @@ mod jump_tests {
 
     #[test]
     fn a_pill_is_not_a_notch() {
-        // The hardware island's gap (about 59 to 70 pt) against the notches' (160 pt and more).
+        // The hardware island's gap (about 59 to 70 pt of 1512) against the notches'.
         for pill in [59.0, 64.0, 70.0] {
-            assert!(super::island_gap(pill), "{pill}");
+            assert!(super::island_gap(pill, 1512.0), "{pill}");
         }
-        for notch in [160.0, 179.0, 185.0, 200.0, 0.0, 12.0] {
-            assert!(!super::island_gap(notch), "{notch}");
+        for (notch, screen) in [(179.0, 1470.0), (190.0, 1512.0), (200.0, 1728.0), (0.0, 1470.0), (12.0, 1470.0)] {
+            assert!(!super::island_gap(notch, screen), "{notch} of {screen}");
         }
+        // A scaled resolution changes the points, not what it is: a notch at "Larger Text"
+        // (179 of 1470 becomes about 125 of 1024) is still a notch, a pill at "More Space" still a pill.
+        assert!(!super::island_gap(125.0, 1024.0));
+        assert!(super::island_gap(64.0 * 1800.0 / 1512.0, 1800.0));
     }
 
     #[test]

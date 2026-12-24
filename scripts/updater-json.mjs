@@ -5,6 +5,7 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { gunzipSync } from 'node:zlib'
 import { cask } from './cask.mjs'
 
 const tag = process.argv[2]
@@ -43,6 +44,19 @@ const optional = {
   'linux-aarch64-deb': (n) => n.endsWith('_arm64.deb'),
   'linux-x86_64-rpm': (n) => n.endsWith('.x86_64.rpm'),
   'linux-aarch64-rpm': (n) => n.endsWith('.aarch64.rpm'),
+}
+// The Mac app must carry DeviceTally's certificate (scripts/mac-cert.sh) when this repository
+// has one (MAC_SIGNED, set by the workflow): macOS keeps its permission answers only for an app
+// signed like the one before it. A build that fell back to ad-hoc signing stops here, before the
+// update file is written, and the release stays a pre-release. The certificate is inside the
+// signature of every program in the archive, its name in plain bytes.
+const signedWith = (archive, name = 'DeviceTally Self-Signed') => gunzipSync(archive).includes(Buffer.from(name))
+if (process.env.MAC_SIGNED === 'true') {
+  for (const file of ['DeviceTally_aarch64.app.tar.gz', 'DeviceTally_x64.app.tar.gz']) {
+    const archive = execFileSync('curl', ['-fsSL', `https://github.com/${repo}/releases/download/${tag}/${file}`], { maxBuffer: 1 << 30 })
+    if (!signedWith(archive)) throw new Error(`${tag}: ${file} is not signed with DeviceTally's certificate`)
+    console.log(`${file}: signed with DeviceTally's certificate`)
+  }
 }
 const platforms = {}
 for (const [platform, match] of Object.entries({ ...want, ...optional })) {

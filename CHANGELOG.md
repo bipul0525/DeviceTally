@@ -1,12 +1,38 @@
 # Changelog
 
-## Unreleased
+## 2.5.0
 
+Usage
+- **The Usage screen answers before it charts.** It opens on **today**, against what a day usually comes to for you (the middle one of the days you used it in the last 30: "2.2× a usual day", "35% of a usual day so far"), and on one line about your **plan limits** ("5-hour limit runs out about 17:40", or "Both on pace to last"). Then the period you choose, with the usual day drawn across the trend, the busiest day and how many days you used it; a year is drawn by week, with every day as a calendar. Then where it went: **projects with their share**, and for today and 7 days what your agents finished there ("5 tasks done · 3 with tests passed"); models, tools and computers as one bar each. Gone: the strip that repeated the trend's days, the "Replies" card, three small cards with two rows each.
+- Counts are shortened to three digits that matter (523M, 36.3M) instead of 522.86M.
+
+Notices
 - **A press on a notice never opens DeviceTally's window.** It used to, anywhere except on a button. Now a press on a notice about an agent goes to that agent (the whole notice, like its Go button); in the notch's list, a press on a row goes to that row's agent; anywhere else a press does nothing. A notice whose details are on a screen of DeviceTally (the recap, a full disk, a plan limit, a computer that stopped reporting, a failed update) has its own **Open** button.
-- **The notch stays quiet when there is nothing to say:** resting the pointer on it no longer opens an empty "No agents running" list. The list can also be turned off (Alerts → List agents when the pointer rests on the notch).
+- **The notch stays quiet when there is nothing to say:** resting the pointer on it no longer opens an empty "No agents running" list.
+- **A notice for any command, not only for agents.** `devicetally notify "Backup finished"` shows a notice where the app's others show; with `--status $?` it says finished or failed. And zsh can tell you about every **long command**: turn on **Alerts → Long commands** (or `devicetally shell-hook on`) and a build, a test run or a deploy that ran 30 seconds or more gets a notice when it ends. Not while its terminal is the app in front, not for a command you stopped, not for editors, pagers and agents. It is one marked line in `~/.zshrc`, which `devicetally shell-hook off` and `devicetally uninstall` take out. These notices stay on your computer.
+- **A permission prompt you can read.** The card shows the whole command, on up to four lines, instead of one cut line. Its new **Go** hands the prompt back to its own window and brings that forward.
+- **Nothing is lost behind a permission prompt.** Notices that arrived while a prompt waited for Allow or Deny were dropped. They are kept now: the prompt shows how many wait (+2) and the newest shows once you have answered.
+- **Each notice says what it is about.** The label beside the notch read "DeviceTally" for everything but done, needs you and working. It now says Stuck, Same file, Plan limit, Long task, Disk, Computer, Today, Finished or Failed, with a red ✕ for a command that failed.
+- **More than four agents:** the list on the notch says how many more there are, with **Open**.
+- **The notch opens after a rest you choose:** short, usual or long, or never (Alerts). The usual rest is a little longer than before (0.3 s, was 0.18 s), so reaching for the menu bar opens it less often.
+- **The list on the notch works after the displays change.** Its strip was placed once at start: started with the lid closed, or after a monitor became the main display, resting on the notch did nothing until DeviceTally was started again.
+- On the MacBook Pro with the hardware Dynamic Island, DeviceTally draws nothing at the island and shows its notices at the top right. (Worked out from the island's size; not checked on that Mac.)
+- Quiet hours now also hold the notices that are not about an agent: a nearly full disk, a computer whose tracking changed, a new version. They come when quiet hours end.
+
+macOS
+- **macOS keeps your permission answers across updates.** The Mac app is now signed with DeviceTally's own certificate, so macOS knows it as the same app after an update. Until now every update was a new app to macOS, and it asked for your Desktop or Documents folder again each time (and Go waited on that question). It asks **once more** after this update. This is not Apple's paid signature: the "Apple could not verify" notes in the README still apply to a copy downloaded in a browser.
+
+Lighter
 - **Lighter while the display is off.** The menu bar was redrawn and the system read every 2 seconds day and night; with the display asleep that now happens every 10 seconds (an agent that finishes or needs you is still noticed, and your phone still hears of it). Found in a checkup of a 25-hour run: 1.9% of one CPU core on average, the same with the display off, which it was for 17 of those hours.
+- **Lighter on battery.** With the display on, most of what DeviceTally costs is not its own work: every new picture for a menu-bar item costs about 25 ms in macOS (it redraws the item for its other menu bars and hands it to the menu bar's own process), and a live network, CPU or clock item has a new picture at every refresh. At a refresh every 2 seconds that is about 2% of one CPU core, measured on 2.4.1 and again on 2.5 (window closed, agent status and network in the menu bar). On battery the menu bar is now refreshed every 5 seconds; on the charger it stays at 2. An agent that finishes or needs you is noticed within the same time. With only the agent status in the menu bar there is no such cost.
+- Free disk space is asked for every two minutes instead of every 30 seconds, and the disk's size once: macOS works out what it could free each time it is asked, about 70 ms of work, which was most of what DeviceTally did while nothing was happening (73 of 85 ms in a 20-second profile with the display off).
+- A menu-bar item is told its tooltip and whether it shows only when they change, not every 2 seconds.
+
+Releasing
 - **Releases can no longer be half-published.** A release starts as a pre-release and becomes "the latest" only after every installer and the update file are confirmed on it. Until then the installers and the in-app updater keep getting the release before. (On 22 Dec 2026 GitHub had no Apple-silicon Mac runner for two hours; 2.4.1 was "the latest" without its Apple-silicon files until it was marked a pre-release by hand.)
 - The Mac installers, and CI's Mac job, are built on GitHub's Intel Mac runner, which is not short of machines; a hand-run workflow can rebuild a release's Mac installers on any runner.
+- A release whose Mac app is not signed with DeviceTally's certificate stops before the update file is written, and stays a pre-release.
+- `app/scripts/shots.mjs` takes pictures of the app's pages with sample data in headless Chrome, without running the app: for looking at a screen while changing it, and for the pictures in the README.
 
 ## 2.4.1
 
