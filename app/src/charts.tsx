@@ -44,10 +44,12 @@ type TrendProps = {
   dot?: boolean
   /** Hairlines at these points (say, the day a version changed). */
   marks?: { i: number; title: string }[]
+  /** A dashed line across at this value (say, what a day usually comes to), named at its left end. */
+  level?: { value: number; label: string }
 }
 
 /** A smooth line over a flat, light fill, newest on the right. Hover reads out a value. */
-export function Trend({ values, max, color = 'var(--c-work)', height = 56, label, format, flip, dot = true, marks }: TrendProps) {
+export function Trend({ values, max, color = 'var(--c-work)', height = 56, label, format, flip, dot = true, marks, level }: TrendProps) {
   const [at, setAt] = useState<number | null>(null)
   const W = 300, pad = 3
   const top = Math.max(max ?? 0, ...values, 1e-9)
@@ -72,6 +74,7 @@ export function Trend({ values, max, color = 'var(--c-work)', height = 56, label
         </>}
       </svg>
       {n > 1 && marks?.map((m) => <i key={m.i + m.title} class="trend-mark" style={{ left: `${(x(m.i) / W) * 100}%` }} title={m.title} />)}
+      {n > 1 && level && level.value > 0 && level.value <= top && <div class="trend-level" style={{ top: `${(yv(level.value) / height) * 100}%` }}><span>{level.label}</span></div>}
       {dot && n > 1 && at === null && <i class="trend-dot" style={{ left: '100%', top: `${(yv(last) / height) * 100}%`, background: color }} />}
       {at !== null && <>
         <i class="trend-rule" style={{ left: `${(x(at) / W) * 100}%` }} />
@@ -120,7 +123,7 @@ export function Rings({ rings, size = 72, children, label }: { rings: { value: n
 }
 
 /** A value against a limit, with a marker for where an even pace would be now. */
-export function PaceBar({ used, pace, color }: { used: number; pace?: number | null; color?: string }) {
+export function PaceBar({ used, pace, color, mark = 'Where an even pace would be now' }: { used: number; pace?: number | null; color?: string; mark?: string }) {
   const drawn = useDrawn()
   const v = Math.max(0, Math.min(1, used))
   // Neutral ink until it matters (docs/dev/DESIGN.md: amber over 75%, red over 90%).
@@ -128,7 +131,7 @@ export function PaceBar({ used, pace, color }: { used: number; pace?: number | n
   return (
     <div class="pace" aria-hidden="true">
       <i class="pace-fill" style={{ width: `${(drawn ? v : 0) * 100}%`, background: col }} />
-      {pace != null && pace > 0 && pace < 1 && <i class="pace-mark" style={{ left: `${pace * 100}%` }} title="Where an even pace would be now" />}
+      {pace != null && pace > 0 && pace < 1 && <i class="pace-mark" style={{ left: `${pace * 100}%` }} title={mark} />}
     </div>
   )
 }
@@ -177,7 +180,7 @@ export function DayStrip({ days, format, color = 'var(--c-work)' }: { days: { da
 }
 
 /** A ranked list where each row carries its own soft fill: no separate bars to read across. */
-export function RankRows({ items, color = 'var(--c-work)', max }: { items: { key: string; label: ComponentChildren; value: number; text: string; title?: string }[]; color?: string; max?: number }) {
+export function RankRows({ items, color = 'var(--c-work)', max }: { items: { key: string; label: ComponentChildren; value: number; text: string; title?: string; note?: string }[]; color?: string; max?: number }) {
   const drawn = useDrawn()
   const m = max ?? Math.max(1e-9, ...items.map((i) => i.value))
   return (
@@ -185,7 +188,7 @@ export function RankRows({ items, color = 'var(--c-work)', max }: { items: { key
       {items.map((it) => (
         <div class="rank-row" key={it.key} title={it.title}>
           <i class="rank-fill" style={{ width: `${(drawn ? Math.max(0, it.value) / m : 0) * 100}%`, background: color }} />
-          <span class="clip">{it.label}</span><b class="num">{it.text}</b>
+          <span class="clip">{it.label}{it.note && <small class="rank-note clip">{it.note}</small>}</span><b class="num">{it.text}</b>
         </div>
       ))}
     </div>

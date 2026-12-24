@@ -14,17 +14,18 @@ import { AgentsTab, WeekTab, type Live } from './agents'
 import { AlertsTab } from './alerts'
 import { AccessGroup } from './access'
 import { AboutMe, AuditLog, Requests, TrustSettings } from './trust'
-import { Card, Chip as StatusChip, Heat, Logo, Meter, ramp, Ring as LimitRing, Share, short, span, Stat, StateMark, Strip } from './ui'
+import { Card, Chip as StatusChip, Empty, Heat, inkRamp, Logo, Meter, ramp, Ring as LimitRing, Share, short, span, Stat, StateMark, Strip } from './ui'
 import { DayGrid, DayStrip, PaceBar, RankRows, Trend } from './charts'
 import './screens.css'
 import { ContextTab } from './context'
-import { PlanLimits as Limits2 } from './limits'
+import { LimitRows, useLimits, verdict, type Windows } from './limits'
 import { QualityTab } from './quality'
 import { SystemTab } from './system'
 
 const api = <T,>(path: string, method = 'GET', body?: unknown) => invoke<T>('api', { method, path, body: body ?? null })
 
-const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 2 })
+// Three digits that matter: 523M, 36.3M, 1.28B.
+const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumSignificantDigits: 3 })
 const whole = new Intl.NumberFormat('en')
 export const fmt = (n: number) => (n < 10_000 ? whole.format(n) : compact.format(n))
 const usd = (n: number) => new Intl.NumberFormat('en', { style: 'currency', currency: 'USD' }).format(n)
@@ -278,22 +279,161 @@ function busiest(heat: number[][]) {
   return best[2] > 0 ? `Busiest on ${['Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays', 'Sundays'][best[0]]} around ${String(best[1]).padStart(2, '0')}:00` : ''
 }
 
-type Window = { used: number; resets_at: number }
+// The Usage screen (docs/dev/DESIGN.md, 2.5): answers before charts. Today against a usual day and
+// whether the plan limits will last; then the chosen period; then where it went.
+type Finished = { at: number; project: string; receipt?: { tests?: string } | null }
 
-/** Plan limits from Claude Code (statusline): each window as a pace bar with its forecast. */
-export function PlanLimits({ bare }: { bare?: boolean }) {
-  const [on, setOn] = useState(true)
-  if (!on) return null
-  const body = <Limits2 onEmpty={() => setOn(false)} />
-  return bare ? <><div class="sub-head">Plan limits, from Claude Code</div>{body}</> : <Card label="Plan limits">{body}</Card>
+const median = (v: number[]) => { const s = [...v].sort((a, b) => a - b), n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : 0 }
+/** What a day usually comes to: the middle one of the days with any usage in the last 30, today left
+ *  out (it isn't over). Nothing is said on fewer than three such days. The same number on every card. */
+const usualDay = (base: Overview) => { const on = base.daily.slice(0, -1).map((d) => d.tokens).filter((t) => t > 0); return on.length >= 3 ? median(on) : 0 }
+/** Whole weeks ending today, oldest first: a year reads better by week than by day. */
+const byWeek = (days: { day: string; tokens: number }[]) => {
+  const out: { day: string; tokens: number }[] = []
+  for (let i = days.length % 7; i < days.length; i += 7) out.push({ day: days[i].day, tokens: days.slice(i, i + 7).reduce((n, d) => n + d.tokens, 0) })
+  return out
+}
+const pct = (v: number, of: number) => (of > 0 ? `${Math.round((v / of) * 100)}%` : '')
+
+type Fact = [value: string, label: string, title?: string]
+/** What the weekday-by-hour grid adds up to. */
+const hours = (heat: number[][]): Fact[] => {
+  const of = (pick: (day: number, hour: number) => boolean) => heat.reduce((n, row, d) => n + row.reduce((m, v, h) => m + (pick(d, h) ? v : 0), 0), 0)
+  const all = of(() => true)
+  return [[pct(of((d) => d >= 5), all), 'At weekends'], [pct(of((_, h) => h < 9), all), 'Before 09:00'], [pct(of((_, h) => h >= 21), all), 'After 21:00']]
+}
+/** Small numbers under a graphic, each with its name: only the ones there are. */
+function Facts({ items }: { items: (Fact | false | null | undefined)[] }) {
+  const shown = items.filter(Boolean) as Fact[]
+  if (!shown.length) return null
+  return <div class="strip-stats facts">{shown.map(([value, label, title]) => <Stat key={label} value={value} label={label} title={title} />)}</div>
+}
+
+/** Today so far, against what a day usually comes to. */
+function TodayCard({ base, span }: { base: Overview; span: number }) {
+  const today = base.daily[base.daily.length - 1]
+  if (!today) return null
+  const usual = usualDay(base)
+  const ratio = usual ? today.tokens / usual : 0
+  const scale = Math.max(today.tokens, usual) * 1.15 || 1
+  const say = ratio >= 1.15 ? `${ratio >= 9.5 ? Math.round(ratio) : ratio.toFixed(1)}× a usual day` : ratio >= 0.85 ? 'About a usual day' : `${Math.round(ratio * 100)}% of a usual day so far`
+  const week = base.daily.slice(-7).reduce((n, d) => n + d.tokens, 0)
+  return (
+    <Card span={span} label="Today" take={<span class="focal-num">{fmt(today.tokens)}<small>tokens</small></span>}>
+      {usual > 0 && (
+        <div class="vs-usual" title="A usual day: the middle one of the days you used it in the last 30. The tick marks it.">
+          <PaceBar used={today.tokens / scale} pace={usual / scale} color="var(--c-work)" mark={`A usual day: ${fmt(usual)} tokens`} />
+          <span>{say}</span><span class="v num">usual {fmt(usual)}</span>
+        </div>
+      )}
+      <Facts items={[
+        today.cost > 0 && [usd(today.cost), 'At API prices', 'What today would cost at API prices. Subscriptions are a flat fee.'],
+        today.sessions > 0 && [fmt(today.sessions), 'Sessions'],
+        today.active_seconds > 0 && [dur(today.active_seconds), 'Active'],
+        week > today.tokens && [fmt(week), 'Last 7 days'],
+      ]} />
+    </Card>
+  )
+}
+
+/** Plan limits from Claude Code (its status line): will they last, then each window as a pace bar. */
+function LimitsCard({ w, span }: { w: Windows; span: number }) {
+  const v = verdict(w)
+  return (
+    <Card span={span} label={<span title="Claude Code's own numbers, read from its status line">Plan limits</span>}
+      take={<>{v.tone && <i class="dot" style={{ background: v.tone === 'bad' ? 'var(--c-bad)' : 'var(--c-wait)' }} />}{v.text}</>}>
+      <LimitRows w={w} said={v.of} />
+    </Card>
+  )
+}
+
+/** The chosen period: its total and change, the days as a trend with the usual day drawn across, then the facts. */
+function PeriodCard({ d, name, usual, span }: { d: Overview; name: string; usual: number; span: number }) {
+  const t = d.totals
+  const change = d.previous.tokens ? Math.round(((t.tokens - d.previous.tokens) / d.previous.tokens) * 100) : null
+  const weekly = d.daily.length > 100
+  const series = weekly ? byWeek(d.daily) : d.daily
+  const top = d.daily.reduce((a, x) => (x.tokens > a.tokens ? x : a), d.daily[0])
+  const on = d.daily.filter((x) => x.tokens > 0).length
+  const short = (day: string) => new Date(`${day}T00:00:00`).toLocaleDateString([], { day: 'numeric', month: 'short' })
+  return (
+    <Card span={span} label={`Last ${name}`} take={<span class="focal-num">{fmt(t.tokens)}<small>tokens</small></span>}
+      right={change !== null && <Stat value={`${change >= 0 ? '↑' : '↓'} ${Math.abs(change)}%`} label={`vs the ${name} before`} />}>
+      {series.length > 1 && <div class="trend-box">
+        <Trend values={series.map((x) => x.tokens)} height={132} label={weekly ? 'Tokens per week' : 'Tokens per day'}
+          format={(v, i) => `${weekly ? `Week of ${short(series[i].day)}` : dayName(series[i].day)} · ${fmt(v)}`}
+          level={!weekly && usual ? { value: usual, label: `usual day ${fmt(usual)}` } : undefined} />
+        <div class="daystrip-x"><span>{short(series[0].day)}</span>{series.length > 20 && <span>{short(series[Math.floor(series.length / 2)].day)}</span>}<span>{weekly ? 'This week' : 'Today'}</span></div>
+      </div>}
+      <Facts items={[
+        t.cost > 0 && [usd(t.cost), 'At API prices', 'What this usage would cost at API prices. Subscriptions are a flat fee.'],
+        t.sessions > 0 && [fmt(t.sessions), 'Sessions'],
+        t.active_seconds > 0 && [dur(t.active_seconds), 'Active'],
+        top && top.tokens > 0 && [fmt(top.tokens), `Busiest · ${dayName(top.day)}`],
+        d.daily.length > 1 && [`${on} of ${d.daily.length}`, 'Days used'],
+      ]} />
+    </Card>
+  )
+}
+
+/** Where it went, by project: each with its share, and on this Mac what the agents finished there. */
+function ProjectsCard({ d, range, history, span }: { d: Overview; range: string; history: Finished[]; span: number }) {
+  const rows = d.by.project
+  const total = rows.reduce((n, x) => n + x.tokens, 0)
+  const name = (k: string) => d.labels.projects.find((p) => p.key === k)?.display_name ?? k
+  // Finished tasks are kept for about a week, so they are only counted for Today and 7 days.
+  const now = new Date()
+  const since = range === '1' ? new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() : range === '7' ? Date.now() - 7 * 86_400_000 : 0
+  const outcome = (project: string) => {
+    const done = since ? history.filter((f) => f.at >= since && f.project === project) : []
+    if (!done.length) return undefined
+    const ok = done.filter((f) => f.receipt?.tests === 'passed').length
+    return `${done.length} ${done.length === 1 ? 'task' : 'tasks'} done${ok ? ` · ${ok} with tests passed` : ''}`
+  }
+  const rest = rows.slice(6)
+  const restSum = rest.reduce((n, x) => n + x.tokens, 0)
+  return (
+    <Card span={span} label="Projects" take={rows[0] ? `Mostly ${name(rows[0].key)}` : undefined}>
+      <RankRows max={rows[0]?.tokens} items={[
+        ...rows.slice(0, 6).map((x) => ({ key: x.key, label: name(x.key), value: x.tokens, text: `${fmt(x.tokens)} · ${pct(x.tokens, total)}`, note: outcome(name(x.key)), title: 'Finished tasks are counted on this computer' })),
+        ...(rest.length ? [{ key: ' rest', label: <span class="muted">{rest.length} more</span>, value: restSum, text: `${fmt(restSum)} · ${pct(restSum, total)}` }] : []),
+      ]} />
+    </Card>
+  )
+}
+
+/** Where it went, by model, tool and computer: one bar of shares each (tools and computers only when there are several). */
+function SharesCard({ d, admin, span }: { d: Overview; admin: boolean; span: number }) {
+  const parts = (rows: ({ key: string } & Totals)[], name: (k: string) => string, color: (i: number) => string) => [
+    ...rows.slice(0, 4).map((x, i) => ({ label: name(x.key), value: x.tokens, color: color(i) })),
+    ...(rows.length > 4 ? [{ label: 'Other', value: rows.slice(4).reduce((n, x) => n + x.tokens, 0), color: color(4) }] : []),
+  ]
+  const tools = d.by.tool.length > 1
+  const computers = admin && d.labels.devices.length > 1 && d.by.device.length > 1
+  return (
+    <Card span={span} label="Models" take={`Mostly ${modelName(d.by.model[0].key)}`}>
+      <Share parts={parts(d.by.model, modelName, ramp)} />
+      {tools && <><div class="sub-head">Tools</div><Share parts={parts(d.by.tool, (k) => d.labels.tools[k] ?? k, inkRamp)} /></>}
+      {computers && <><div class="sub-head">Computers</div><Share parts={parts(d.by.device, (k) => d.labels.devices.find((v) => v.id === k)?.name ?? 'Unknown', inkRamp)} /></>}
+    </Card>
+  )
 }
 
 function OverviewTab({ admin }: { admin: boolean }) {
   const [range, setRange] = useState<(typeof RANGES)[number][0]>('30')
   const [tool, setTool] = useState('')
   const [device, setDevice] = useState('')
-  const q = useLoad<Overview>(`/overview?days=${range}${tool ? `&tool=${tool}` : ''}${device ? `&device=${device}` : ''}`)
-  const devIndex = (id: string) => q.data?.labels.devices.findIndex((d) => d.id === id) ?? 0
+  const filter = `${tool ? `&tool=${tool}` : ''}${device ? `&device=${device}` : ''}`
+  const q = useLoad<Overview>(`/overview?days=${range}${filter}`)
+  // Today and the usual day are read from the last 30 days, whatever period is shown below.
+  const month = useLoad<Overview>(range === '30' ? null : `/overview?days=30${filter}`)
+  const kept = useRef<Overview | undefined>(undefined)
+  const fresh = q.data?.daily.length === 30 ? q.data : range === '30' ? undefined : month.data
+  if (fresh) kept.current = fresh
+  const base = kept.current && kept.current.totals.tokens > 0 ? kept.current : undefined
+  const limits = useLimits()
+  const [history, setHistory] = useState<Finished[]>([])
+  useEffect(() => { invoke<Finished[]>('agent_history').then(setHistory, () => {}) }, [])
   const rangeName = RANGES.find((r) => r[0] === range)![1].toLowerCase()
   return (
     <div class="page">
@@ -310,58 +450,38 @@ function OverviewTab({ admin }: { admin: boolean }) {
             {q.data.labels.devices.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
           </select>
         )}
-        <Seg label="Range" value={range} options={RANGES} onChange={setRange} />
+        <Seg label="Period" value={range} options={RANGES} onChange={setRange} />
       </div>
       <AccountNotice admin={admin} />
-      {admin && <DevicesAtGlance selected={device} select={setDevice} />}
+      {(base || limits) && (
+        <div class="grid">
+          {base && <TodayCard base={base} span={limits ? 7 : 12} />}
+          {limits && <LimitsCard w={limits} span={base ? 5 : 12} />}
+        </div>
+      )}
       <Load q={q}>
         {(d) => {
-          const t = d.totals
-          const change = d.previous.tokens ? Math.round(((t.tokens - d.previous.tokens) / d.previous.tokens) * 100) : null
           const fallback = (d as { fallback?: string }).fallback
-          const projectName = (k: string) => d.labels.projects.find((p) => p.key === k)?.display_name ?? k
+          const heat = range !== '1' && !!d.heat && d.heat.flat().some((v) => v > 0)
+          const shares = d.by.model.length > 0
+          if (d.totals.tokens === 0 && !d.by.project.length && !shares) {
+            return <>{fallback && <FallbackNote error={fallback} />}<Card><Empty>{range === '1' ? 'Nothing used yet today.' : `Nothing used in the last ${rangeName}.`} It fills in as you use Claude Code.</Empty></Card></>
+          }
           return (
             <>
               {fallback && <FallbackNote error={fallback} />}
-              <Card label={range === '1' ? 'Today' : `Last ${rangeName}`} take={<span class="focal-num">{fmt(t.tokens)}<small>tokens</small></span>}
-                right={<div class="strip-stats" style={{ gridAutoColumns: 'auto' }}>
-                  {t.cost > 0 && <Stat value={usd(t.cost)} label="At API prices" title="What this usage would cost at API prices. Subscriptions are a flat fee." />}
-                  {change !== null && <Stat value={`${change >= 0 ? '↑' : '↓'} ${Math.abs(change)}%`} label={range === '1' ? 'vs yesterday' : `vs the ${rangeName} before`} />}
-                  {t.sessions > 0 && <Stat value={fmt(t.sessions)} label="Sessions" />}
-                  {t.active_seconds > 0 && <Stat value={dur(t.active_seconds)} label="Active" />}
-                </div>}>
-                {d.daily.length > 1 && <Trend values={d.daily.map((x) => x.tokens)} height={120} label="Tokens per day" format={(v, i) => `${dayName(d.daily[i].day)} · ${fmt(v)}`} />}
-                {d.daily.length > 1 && (d.daily.length <= 100
-                  ? <DayStrip days={d.daily.map((x) => ({ day: x.day, value: x.tokens }))} format={(v) => `${fmt(v)} tokens`} />
-                  : <DayGrid days={d.daily.map((x) => ({ day: x.day, value: x.tokens }))} format={(v) => `${fmt(v)} tokens`} />)}
-              </Card>
               <div class="grid">
-                {d.heat && d.heat.flat().some((v) => v > 0) && <Card span={6} label="When you code" take={busiest(d.heat)}><Heat grid={d.heat} /></Card>}
-                {d.by.model.length > 0 && <Card span={6} label="Models" take={`Mostly ${modelName(d.by.model[0].key)}`}>
-                  <Share parts={[...d.by.model.slice(0, 4).map((x, i) => ({ label: modelName(x.key), value: x.tokens, color: ramp(i) })), ...(d.by.model.length > 4 ? [{ label: 'Other', value: d.by.model.slice(4).reduce((n, x) => n + x.tokens, 0), color: ramp(4) }] : [])]} />
-                  <PlanLimits bare />
-                </Card>}
-                {d.by.model.length === 0 && <div class="s6"><PlanLimits /></div>}
-                <Card span={4} label="By tool" take={d.by.tool[0] ? d.labels.tools[d.by.tool[0].key] ?? d.by.tool[0].key : undefined}>
-                  <RankRows items={d.by.tool.map((x) => ({ key: x.key, label: <><Mark of={x.key} />{d.labels.tools[x.key] ?? x.key}</>, value: x.tokens, text: fmt(x.tokens) }))} />
-                </Card>
-                <Card span={4} label="By project" take={d.by.project[0] ? projectName(d.by.project[0].key) : undefined}>
-                  <RankRows items={d.by.project.slice(0, 6).map((x) => ({ key: x.key, label: projectName(x.key), value: x.tokens, text: fmt(x.tokens) }))} />
-                </Card>
-                {admin && d.labels.devices.length > 1 ? (
-                  <Card span={4} label="By computer" take={d.labels.devices.find((v) => v.id === d.by.device[0]?.key)?.name}>
-                    <RankRows items={d.by.device.map((x) => ({ key: x.key, label: <><Chip i={devIndex(x.key)} /> {d.labels.devices.find((v) => v.id === x.key)?.name ?? 'Unknown'}</>, value: x.tokens, text: fmt(x.tokens) }))} />
-                  </Card>
-                ) : (
-                  <Card span={4} label="Replies" take={t.prompts ? `${fmt(t.turns)} ${t.turns === 1 ? 'reply' : 'replies'} to ${fmt(t.prompts)} ${t.prompts === 1 ? 'prompt' : 'prompts'}` : `${fmt(t.turns)} replies`}>
-                    <div class="strip-stats">{t.prompts > 0 && <Stat value={(t.turns / t.prompts).toFixed(1)} label="Replies per prompt" />}<Stat value={t.turns ? fmt(Math.round(t.tokens / t.turns)) : '–'} label="Tokens per reply" /></div>
-                  </Card>
-                )}
+                {range !== '1' && <PeriodCard d={d} name={rangeName} usual={base ? usualDay(base) : 0} span={heat ? 7 : 12} />}
+                {heat && <Card span={5} class="foot" label="When you code" take={busiest(d.heat!)}><Heat grid={d.heat!} /><Facts items={hours(d.heat!)} /></Card>}
+                {d.daily.length > 100 && <Card span={12} label="Every day"><DayGrid days={d.daily.map((x) => ({ day: x.day, value: x.tokens }))} format={(v) => `${fmt(v)} tokens`} /></Card>}
+                {d.by.project.length > 0 && <ProjectsCard d={d} range={range} history={history} span={shares ? 7 : 12} />}
+                {shares && <SharesCard d={d} admin={admin} span={d.by.project.length > 0 ? 5 : 12} />}
               </div>
             </>
           )
         }}
       </Load>
+      {admin && <DevicesAtGlance selected={device} select={setDevice} />}
     </div>
   )
 }

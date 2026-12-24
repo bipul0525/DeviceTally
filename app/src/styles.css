@@ -891,3 +891,21 @@ input.toggle, .mb-main .field input[type='checkbox'] { background: rgb(120 120 1
 /* A slider shrinks with its card instead of pushing its value out of it. */
 .field .slider { flex: 0 1 auto; min-width: 0; }
 .field .slider input[type='range'] { flex: 1 1 170px; width: auto; min-width: 64px; }
+
+/* ---------- Usage (2.5): answers before charts ---------- */
+.vs-usual { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; align-items: baseline; }
+.vs-usual .pace { grid-column: 1 / -1; }
+.vs-usual .v { color: var(--muted); font-size: 12px; }
+/* Facts wrap instead of running into each other, so they carry no dividers. */
+.strip-stats.facts { display: flex; flex-wrap: wrap; gap: 10px 28px; border-top: 1px solid var(--hair); padding-top: 12px; }
+.strip-stats.facts > .stat { padding: 0; border: 0; }
+.strip-stats.facts .stat-num { font-size: 15px; letter-spacing: -0.01em; }
+.trend-box { display: grid; gap: 4px; }
+.trend-level { position: absolute; left: 0; right: 0; height: 0; border-top: 1px dashed color-mix(in srgb, var(--fg) 34%, transparent); pointer-events: none; }
+.trend-level > span { position: absolute; left: 4px; bottom: 3px; font-size: 10.5px; line-height: 15px; color: var(--muted); white-space: nowrap; padding: 0 5px; border-radius: 4px; background: color-mix(in srgb, var(--card) 84%, transparent); }
+/* A card whose last block sits at its foot, so the facts of two cards side by side line up. */
+.card.foot { align-content: stretch; grid-template-rows: auto 1fr auto; }
+.card.foot > :last-child { align-self: end; }
+.rank-note { font-size: 11.5px; color: var(--muted); font-weight: 400; margin-left: 2px; }
+.card-take > .dot { margin-right: 7px; vertical-align: 1px; }
+.card.foot > .heat { align-self: start; }
