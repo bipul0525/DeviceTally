@@ -15,6 +15,7 @@ For the person who set up a DeviceTally server and manages the computers joined 
 | Collect prompt text or not, retention | **Settings → Tracking** |
 | Read prompts | **Settings → Data → View prompts** |
 | Export or delete data | **Settings → Data** |
+| Keep every computer on the same version | Nothing to do: your app asks each computer that is behind to update at its next check-in. **Devices → Versions** says which ones are behind and why (off since when). To leave one to its user: **Devices** → *Details* → **Updates: ask the user** |
 | Update your server | The **Update server** banner (asks for a Cloudflare token, used once) |
 | Manage another server | **Settings → Add server…** |
 | Stop using DeviceTally | **Settings → Stop using DeviceTally** (deletes your server and data in Cloudflare) |

@@ -1,6 +1,6 @@
 [package]
 name = "devicetally-app"
-version = "2.5.1"
+version = "2.6.0"
 description = "DeviceTally: AI coding tool usage in your menu bar"
 edition = "2021"
 license = "MIT"
