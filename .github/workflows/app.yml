@@ -59,6 +59,14 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
           AGENT_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '0.0.0-dev' }}
+      # macOS: sign with DeviceTally's own certificate (free, not an Apple Developer ID), so macOS
+      # keeps its permission answers across updates. See scripts/mac-cert.sh.
+      - name: Signing certificate (macOS)
+        if: runner.os == 'macOS'
+        run: ../scripts/mac-cert.sh import
+        env:
+          MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
       # Pinned to an exact commit (v0 as of 2026-12-21): the floating v0 tag renamed an input
       # (uploadUpdaterJson became includeUpdaterJson), ours was then ignored without failing, every
       # platform uploaded latest.json at once and one of them lost the race (v2.3.0, Windows x64:
@@ -81,6 +89,9 @@ jobs:
           # Uploading races with the other release jobs (an asset it means to replace can be gone by
           # the time it deletes it: "Not Found"); retry instead of failing the platform.
           retryAttempts: 3
+      - name: How the Mac app is signed
+        if: runner.os == 'macOS'
+        run: ../scripts/mac-cert.sh check src-tauri/target/${{ matrix.target }}/release/bundle/macos/DeviceTally.app
       # A signed statement, kept by GitHub, that each installer was built here from this commit.
       # Anyone can check a download: gh attestation verify <file> --repo bipul0525/devicetally
       # (It goes by the file's contents, so the clearer names given later don't matter.) New in

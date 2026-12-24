@@ -59,6 +59,14 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
           AGENT_VERSION: ${{ inputs.tag }}
+      # macOS: sign with DeviceTally's own certificate (free, not an Apple Developer ID), so macOS
+      # keeps its permission answers across updates. See scripts/mac-cert.sh.
+      - name: Signing certificate (macOS)
+        if: runner.os == 'macOS'
+        run: ../scripts/mac-cert.sh import
+        env:
+          MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
       - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -71,6 +79,9 @@ jobs:
           releaseDraft: false
           includeUpdaterJson: false
           retryAttempts: 3
+      - name: How the Mac app is signed
+        if: runner.os == 'macOS'
+        run: ../scripts/mac-cert.sh check src-tauri/target/${{ matrix.target }}/release/bundle/macos/DeviceTally.app
       - name: Attest the installers
         continue-on-error: true
         uses: actions/attest-build-provenance@v2
