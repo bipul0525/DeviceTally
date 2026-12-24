@@ -36,6 +36,17 @@ pub fn save(app: &AppHandle, m: &Memory) {
     let _ = std::fs::write(p, serde_json::to_vec(m).unwrap_or_default());
 }
 
+/// Look for a new release at the next round instead of waiting out the 3 hours: another of the
+/// admin's computers is already on a newer version than this one. Not once a newer version has
+/// been found here (it is waiting to be installed, or "Later" was chosen).
+pub fn look_soon(app: &AppHandle) {
+    let mut m = load(app);
+    if m.checked != 0 && m.available.is_empty() {
+        m.checked = 0;
+        save(app, &m);
+    }
+}
+
 /// Whether someone is using DeviceTally right now (its window or panel is open): updates wait.
 pub fn in_use(app: &AppHandle) -> bool {
     ["main", "popover"].iter().any(|l| app.get_webview_window(l).is_some_and(|w| w.is_visible().unwrap_or(false)))
