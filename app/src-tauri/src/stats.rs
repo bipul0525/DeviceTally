@@ -61,10 +61,16 @@ pub struct Sampler {
     temps: Option<sysinfo::Components>, // read only when the menu bar shows the temperature
     procs: Option<System>,              // only while a CPU or Memory panel is open
     last: Instant,
-    /// Free and total disk space, and when they were read: asked at most every 30 s (macOS works
-    /// out what it could free each time, which cost about 3% CPU when asked every 2 s).
+    /// Free and total disk space, and when they were read (see `DISK_EVERY`).
     disk: Option<(u64, u64, Instant)>,
 }
+
+/// How often free disk space is asked for, in seconds. macOS works out what it could free each
+/// time it is asked: about 70 ms of work, which every 2 s cost 3% of a core, and every 30 s was
+/// still most of what DeviceTally cost while idle (2.4.1, profiled 24 Dec 2026: 73 of 85 ms in
+/// 20 s). Free space moves slowly: two minutes serves the menu-bar item and the 80% and 90%
+/// alerts, and the disk's size, which never changes, is read once.
+const DISK_EVERY: u64 = 120;
 
 impl Sampler {
     pub fn new() -> Self {
@@ -129,13 +135,20 @@ impl Sampler {
                 }
             }
         }
-        if !self.disk.is_some_and(|d| d.2.elapsed().as_secs() < 30) {
-            let disks = Disks::new_with_refreshed_list();
-            let root = disks.iter().find(|d| {
-                let m = d.mount_point().to_string_lossy();
-                m == "/" || m == "/System/Volumes/Data" || m.eq_ignore_ascii_case("C:\\")
+        if !self.disk.is_some_and(|d| d.2.elapsed().as_secs() < DISK_EVERY) {
+            let known_total = self.disk.map(|d| d.1).filter(|t| *t > 0);
+            self.disk = Some(match (free_as_finder_counts(), known_total) {
+                // macOS, after the first time: only what is free is asked.
+                (Some(free), Some(total)) => (free, total, Instant::now()),
+                (finder, _) => {
+                    let disks = Disks::new_with_refreshed_list();
+                    let root = disks.iter().find(|d| {
+                        let m = d.mount_point().to_string_lossy();
+                        m == "/" || m == "/System/Volumes/Data" || m.eq_ignore_ascii_case("C:\\")
+                    });
+                    (finder.or(root.map(|d| d.available_space())).unwrap_or(0), root.map(|d| d.total_space()).unwrap_or(0), Instant::now())
+                }
             });
-            self.disk = Some((free_as_finder_counts().or(root.map(|d| d.available_space())).unwrap_or(0), root.map(|d| d.total_space()).unwrap_or(0), Instant::now()));
         }
         let (disk_free, disk_total, _) = self.disk.unwrap_or((0, 0, Instant::now()));
         let b = battery();
