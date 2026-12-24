@@ -171,7 +171,7 @@ pub fn limit_events(st: &Studio, said: &mut Said, l: &Limits, now: i64) -> Vec<E
             said.limit.insert(name, w.resets_at);
             let left = (w.resets_at - now) / 60_000;
             let when = if left >= 120 { format!("{} h", left / 60) } else { format!("{left} min") };
-            out.push(Event { kind: "limit", project: String::new(), tool: String::new(), prompt: String::new(), secs: 0, title: format!("Plan limit {:.0}%", w.used), body: format!("{label} window · resets in {when}"), session: String::new() });
+            out.push(Event { kind: "limit", project: String::new(), tool: String::new(), prompt: String::new(), secs: 0, title: format!("Plan limit {:.0}%", w.used), body: format!("{label} window · resets in {when}"), session: "open:overview".into() });
         }
     }
     out
@@ -222,7 +222,7 @@ pub fn digest(st: &Studio, said: &mut Said, day: &str, hm: &str, done: usize, wo
     if waited >= 60_000 {
         body.push_str(&format!(" · waited for you {}", span(waited)));
     }
-    Some(Event { kind: "digest", project: String::new(), tool: String::new(), prompt: String::new(), secs: 0, title: "Your agents today".into(), body, session: String::new() })
+    Some(Event { kind: "digest", project: String::new(), tool: String::new(), prompt: String::new(), secs: 0, title: "Your agents today".into(), body, session: "open:agents".into() })
 }
 
 /// Alerts from what the tracker read in the transcripts (`agents --detail --json`): an agent that

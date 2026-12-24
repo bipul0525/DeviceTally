@@ -36,11 +36,13 @@ export function AlertsTab() {
   const [st, setSt] = useState<Studio | null>(null)
   const [legacy, setLegacy] = useState<Legacy | null>(null)
   const [place, setPlace] = useState('')
+  const [hoverOn, setHoverOn] = useState(true)
   const [projects, setProjects] = useState<string[]>([])
   const [week, setWeek] = useState<{ done: number; waiting: number; dots: { min: number; state: string }[] } | null>(null)
   useEffect(() => {
     invoke<Studio>('get_alerts').then(setSt, () => {})
     invoke<string>('get_notice_place').then(setPlace, () => {})
+    invoke<boolean>('get_notch_hover').then(setHoverOn, () => {})
     // Changed from a notification's own button while this page is open.
     const moved = listen<string>('dt:notice-place', (e) => setPlace(e.payload))
     invoke<{ alerts: Legacy }>('get_menubar').then((m) => setLegacy(m.alerts), () => {})
@@ -113,6 +115,8 @@ export function AlertsTab() {
               <select value={st.digest_at} onChange={(e) => save({ ...st, digest_at: e.currentTarget.value })}>{[['', 'Off'], ['12:00', 'At 12:00'], ['17:00', 'At 17:00'], ['18:00', 'At 18:00'], ['19:00', 'At 19:00'], ['21:00', 'At 21:00']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></div>
             <div class="field"><span title="DeviceTally's own notifications: done, needs you, permission prompts. The small button on each notification changes this too.">Where notifications show</span>
               <select value={place} onChange={(e) => { const p = e.currentTarget.value; setPlace(p); invoke('set_notice_place', { place: p }) }}><option value="">{navigator.userAgent.includes('Mac') ? 'Under the notch (top centre)' : 'At the top centre'}</option><option value="side">At the top right</option></select></div>
+            {navigator.userAgent.includes('Mac') && place !== 'side' && <div class="field"><label for="dt-notch-hover">List agents when the pointer rests on the notch<div class="hint" style={{ margin: 0 }}>Each running agent in a row; a press on a row goes to its window. Off: the notch only opens for a notice.</div></label>
+              <input id="dt-notch-hover" type="checkbox" checked={hoverOn} onChange={(e) => { const on = e.currentTarget.checked; setHoverOn(on); invoke('set_notch_hover', { on }) }} /></div>}
             <div class="field"><span title="Shows a sample of DeviceTally's own notification where you chose above. Nothing is sent to your phone, and the permission sample answers nothing. Go takes you to your most recent agent's window.">Try a notification</span>
               <span class="btn-row">
                 <button class="btn" onClick={() => invoke('show_notice', { title: 'devicetally finished', body: 'A sample task · took 3 min · tests passed (test)', kind: 'agent' })}>Done</button>

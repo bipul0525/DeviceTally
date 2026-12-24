@@ -311,6 +311,10 @@ html[data-place='notch'] .pp-note:not(.hover):not(:hover) .pp-note-x:not(:focus-
 /* The notch's hover with several agents: a row each (34 px), its own Go at the right. */
 .isl-list { position: absolute; left: 16px; right: 14px; top: var(--nt); height: var(--h); padding: 6px 0 10px; display: grid; grid-auto-rows: 34px; }
 .isl-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+/* A notice or a row about an agent goes to that agent when pressed (anywhere on it, not only its Go). */
+.isl-row.go, .isl-body.go, .pp-note.go { cursor: pointer; }
+.isl-row.go { margin: 0 -8px; padding: 0 8px; border-radius: 10px; }
+.isl-row.go:hover { background: rgb(255 255 255 / 0.07); }
 .isl-row .note-badge.solo { width: 20px; height: 20px; }
 .isl-row .note-badge.solo svg { width: 11px; height: 11px; }
 .isl-row-text { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; font-size: 13px; white-space: nowrap; overflow: hidden; }

@@ -47,6 +47,9 @@ struct Config {
     /// notch on a Mac that has one), "side" the card at the top right.
     #[serde(default)]
     notice_place: String,
+    /// The list of agents when the pointer rests on the notch: on unless turned off here.
+    #[serde(default)]
+    notch_hover_off: bool,
     /// Windows and Linux: the main window was last maximized; None: never opened, so yes.
     #[serde(default)]
     window_full: Option<bool>,
@@ -398,6 +401,22 @@ fn window_folder(cwd: &str, root: &str, open: &[String]) -> String {
     if !root.is_empty() && within(root) { root } else { cwd }.to_string()
 }
 
+/// Whether the main display is asleep (off, lid closed): nothing drawn then is seen.
+fn display_asleep() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        #[link(name = "CoreGraphics", kind = "framework")]
+        extern "C" {
+            fn CGMainDisplayID() -> u32;
+            fn CGDisplayIsAsleep(display: u32) -> u32;
+        }
+        // SAFETY: two plain CoreGraphics queries with no arguments to get wrong.
+        unsafe { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
+    }
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
 /// Whether an app (by bundle identifier) has a window on the screen that is showing now. None: it
 /// isn't running. (Needs no permission: only who owns each window is read, not its title.)
 #[cfg(target_os = "macos")]
@@ -681,6 +700,21 @@ fn get_notice_place(state: State<'_, AppState>) -> String {
     state.config.lock().unwrap().notice_place.clone()
 }
 
+/// Whether resting the pointer on the notch lists the agents (Alerts).
+#[tauri::command]
+fn get_notch_hover(state: State<'_, AppState>) -> bool {
+    !state.config.lock().unwrap().notch_hover_off
+}
+
+#[tauri::command]
+fn set_notch_hover(app: AppHandle, state: State<'_, AppState>, on: bool) -> Result<(), String> {
+    let mut c = state.config.lock().unwrap().clone();
+    c.notch_hover_off = !on;
+    save_config(&app, &c)?;
+    *state.config.lock().unwrap() = c;
+    Ok(())
+}
+
 /// Sets it and shows one in the new place.
 #[tauri::command]
 fn set_notice_place(app: AppHandle, state: State<'_, AppState>, place: String) -> Result<(), String> {
@@ -815,7 +849,7 @@ fn alert_tick(app: &AppHandle, sessions: &[activity::Session]) {
                     if w > 0 {
                         parts.push(format!("{w} {} you", if w == 1 { "needs" } else { "need" }));
                     }
-                    show_card(app, "While you were away", &parts.join(" · "));
+                    show_card_as(app, "While you were away", &parts.join(" · "), "open:agents", 8);
                     *state.recap.lock().unwrap() = Some(r);
                 }
             }
@@ -898,7 +932,8 @@ async fn watch_agents(app: &AppHandle, receipts: bool) {
 
 /// A system notification. macOS: DeviceTally's own sender (shows even while DeviceTally is in front);
 /// elsewhere the notification plugin.
-/// `session`: the agent session it is about ("" = none), for the card's jump button.
+/// `session`: the agent session it is about, for the card's Go button; or "open:<tab>" for a notice
+/// whose details are on a screen of DeviceTally (its Open button); "" = neither.
 fn notify_user(app: &AppHandle, title: &str, body: &str, sound: Option<&str>, session: &str) {
     #[cfg(target_os = "macos")]
     notify_mac(app, title, body, sound, session, |_| {});
@@ -925,7 +960,7 @@ fn disk_check(app: &AppHandle) {
     let level = storage::alert_level(1.0 - s.disk_free as f64 / s.disk_total as f64);
     let mut done = state.disk_alerted.lock().unwrap();
     if cfg.disk_alert && level > *done {
-        notify_user(app, &format!("Disk {level}% full"), &format!("{} free. Open DeviceTally → Storage to see what's using space.", stats::bytes(s.disk_free)), cfg.sound(true), "");
+        notify_user(app, &format!("Disk {level}% full"), &format!("{} free. Storage shows what is using the space.", stats::bytes(s.disk_free)), cfg.sound(true), "open:storage");
     }
     *done = level;
 }
@@ -950,7 +985,7 @@ async fn device_check(app: &AppHandle) {
     };
     let sound = state.config.lock().unwrap().menubar.alerts.sound(true).map(String::from);
     for (_, title, body) in new.into_iter().take(3) {
-        notify_user(app, &title, &body, sound.as_deref(), "");
+        notify_user(app, &title, &body, sound.as_deref(), "open:devices");
     }
 }
 
@@ -1145,7 +1180,7 @@ async fn preview_sound(name: String) -> Result<(), String> {
 fn notify_mac(app: &AppHandle, title: &str, body: &str, sound: Option<&str>, session: &str, result: impl Fn(&'static str) + Send + Sync + 'static) {
     let (t, b, s) = (title.to_string(), body.to_string(), sound.map(String::from));
     // A card about an agent says which session ("agent:<id>"): its button jumps to that window.
-    let kind = if session.is_empty() { String::new() } else { format!("agent:{session}") };
+    let kind = if session.is_empty() || session.starts_with("open:") { session.to_string() } else { format!("agent:{session}") };
     let app2 = app.clone();
     notify::send(title, body, sound, move |r| {
         if r.is_ok() {
@@ -1299,20 +1334,30 @@ objc2::define_class!(
                 tokio::time::sleep(Duration::from_millis(180)).await;
                 let a = app.clone();
                 let _ = app.run_on_main_thread(move || {
-                    if !OVER_NOTCH.load(std::sync::atomic::Ordering::Relaxed) || a.state::<AppState>().config.lock().unwrap().notice_place == "side" || (a.state::<AppState>().card_id.load(std::sync::atomic::Ordering::Relaxed) != 0 && a.get_webview_window("card").is_some_and(|w| w.is_visible().unwrap_or(false))) {
-                        return; // a notice is showing (one that is closing opens again)
-                    }
-                    // SAFETY: AppKit's haptic performer, on the main thread (1 = alignment, 0 = default time).
-                    unsafe {
-                        let tap: objc2::rc::Retained<objc2::runtime::AnyObject> = objc2::msg_send![objc2::class!(NSHapticFeedbackManager), defaultPerformer];
-                        let _: () = objc2::msg_send![&*tap, performFeedbackPattern: 1isize, performanceTime: 0usize];
+                    let state = a.state::<AppState>();
+                    let (place_side, hover_off) = {
+                        let c = state.config.lock().unwrap();
+                        (c.notice_place == "side", c.notch_hover_off)
+                    };
+                    if !OVER_NOTCH.load(std::sync::atomic::Ordering::Relaxed) || place_side || hover_off || (state.card_id.load(std::sync::atomic::Ordering::Relaxed) != 0 && a.get_webview_window("card").is_some_and(|w| w.is_visible().unwrap_or(false))) {
+                        return; // turned off, or a notice is showing (one that is closing opens again)
                     }
                     // Only as the island: its rows are drawn there (the screen with the notch may
                     // no longer be the one with the menu bar).
                     if notch_span().is_none() {
                         return;
                     }
+                    // Nothing to list: the notch stays as it is (it used to open to say so, with
+                    // "Click to open DeviceTally").
                     let (title, rows, n) = glance(now_ms());
+                    if n == 0 {
+                        return;
+                    }
+                    // SAFETY: AppKit's haptic performer, on the main thread (1 = alignment, 0 = default time).
+                    unsafe {
+                        let tap: objc2::rc::Retained<objc2::runtime::AnyObject> = objc2::msg_send![objc2::class!(NSHapticFeedbackManager), defaultPerformer];
+                        let _: () = objc2::msg_send![&*tap, performFeedbackPattern: 1isize, performanceTime: 0usize];
+                    }
                     show_card_as(&a, &title, &rows, &format!("glance:{n}"), 5);
                 });
             });
@@ -1771,12 +1816,14 @@ fn policy_of(config: &Value) -> (String, i64) {
 #[tauri::command]
 fn card_action(app: AppHandle, open: bool) {
     close_card(&app);
-    if open && CARD_KIND.lock().unwrap().as_str() == "spaces" {
+    let kind = CARD_KIND.lock().unwrap().clone();
+    if open && kind == "spaces" {
         // Desktop & Dock, where Mission Control's switches are.
         #[cfg(target_os = "macos")]
         let _ = std::process::Command::new("open").arg("x-apple.systempreferences:com.apple.Desktop-Settings.extension").spawn();
     } else if open {
-        let _ = show_main(&app, "agents");
+        // The notice's own "Open" button ("open:<tab>": where its details are).
+        let _ = show_main(&app, kind.strip_prefix("open:").unwrap_or("agents"));
     }
 }
 
@@ -3768,7 +3815,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
-        .invoke_handler(tauri::generate_handler![status, sign_in, sign_out, summary, add_this_device, connect_with_code, setup_local, api, save_export, create_admin, create_server, update_server, delete_server, bundled_server_version, disconnect_this_computer, servers, switch_server, get_menubar, set_menubar, set_dock, get_dock, set_menubar_live, menubar_preview, menubar_dark, local_build, system_stats, stats_history, current_panel, top_processes, net_details, reset_net_totals, net_processes, public_ip, open_tab, activity, agent_history, test_alert, open_notification_settings, card_action, show_notice, debug_note, card_update, get_auto_update, set_auto_update, update_available, get_modules, set_modules, get_alerts, set_alerts, get_channels, set_channels, test_channel, set_phone_approve, set_approve_here, get_notice_place, set_notice_place, approve::card_answer, set_limits_feed, limits_feed, plan_limits, recent_projects, agent_timeline, my_audit, request_action, agent_detail, agent_context, self_usage, tracking_status, away_recap, dismiss_recap, focus_agent, access::access_status, access::access_follow_spaces, access::access_open, permission_stats, permission_rule, quality_drift, preview_sound, list_sounds, storage_scan, storage_history, open_full_disk_access, reveal_path, trash_path, lock_status, lock_computer, unlock_computer, open_dashboard, open_settings, quit])
+        .invoke_handler(tauri::generate_handler![status, sign_in, sign_out, summary, add_this_device, connect_with_code, setup_local, api, save_export, create_admin, create_server, update_server, delete_server, bundled_server_version, disconnect_this_computer, servers, switch_server, get_menubar, set_menubar, set_dock, get_dock, set_menubar_live, menubar_preview, menubar_dark, local_build, system_stats, stats_history, current_panel, top_processes, net_details, reset_net_totals, net_processes, public_ip, open_tab, activity, agent_history, test_alert, open_notification_settings, card_action, show_notice, debug_note, card_update, get_auto_update, set_auto_update, update_available, get_modules, set_modules, get_alerts, set_alerts, get_channels, set_channels, test_channel, set_phone_approve, set_approve_here, get_notice_place, set_notice_place, get_notch_hover, set_notch_hover, approve::card_answer, set_limits_feed, limits_feed, plan_limits, recent_projects, agent_timeline, my_audit, request_action, agent_detail, agent_context, self_usage, tracking_status, away_recap, dismiss_recap, focus_agent, access::access_status, access::access_follow_spaces, access::access_open, permission_stats, permission_rule, quality_drift, preview_sound, list_sounds, storage_scan, storage_history, open_full_disk_access, reveal_path, trash_path, lock_status, lock_computer, unlock_computer, open_dashboard, open_settings, quit])
         .setup(|app| {
             let handle = app.handle().clone();
             let cfg = load_config(&handle);
@@ -3979,8 +4026,12 @@ pub fn run() {
                 let mut last_tick = std::time::Instant::now();
                 loop {
                     let fast = h2.state::<AppState>().battery_moving.load(std::sync::atomic::Ordering::Relaxed);
-                    tokio::time::sleep(Duration::from_millis(if fast { FRAME_MS } else { 2000 })).await;
-                    // Every 2 s (faster only while the charger animation plays).
+                    // Every 2 s (faster only while the charger animation plays). With the display
+                    // off nobody sees the menu bar: every 10 s then, which still notices an agent
+                    // that finished or needs you (the phone hears of it) at a fifth of the work.
+                    // Measured on 2.4.1: the same 2% of a core day and night, on a Mac whose
+                    // display was off 17 hours of 25.
+                    tokio::time::sleep(Duration::from_millis(if fast { FRAME_MS } else if display_asleep() { 10_000 } else { 2000 })).await;
                     draw_menubar(&h2);
                     if last_tick.elapsed() >= Duration::from_secs(10) {
                         last_tick = std::time::Instant::now();

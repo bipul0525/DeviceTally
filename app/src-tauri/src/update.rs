@@ -48,7 +48,7 @@ pub async fn keep_up_to_date(app: AppHandle) {
     if m.updated_to == version {
         m.updated_to.clear();
         save(&app, &m);
-        show_card(&app, &format!("DeviceTally updated to {version}"), "Click to open DeviceTally.");
+        show_card(&app, &format!("DeviceTally updated to {version}"), "You are on the new version.");
     }
     open_at_login(&app);
     // A local build stays what was built: a release must not replace it while it is being tried.
@@ -150,7 +150,7 @@ async fn install(app: &AppHandle, u: tauri_plugin_updater::Update, wait_quiet: b
             save(app, &m);
             let msg = e.to_string();
             *app.state::<AppState>().update_error.lock().unwrap() = Some(msg.clone());
-            show_card(app, "DeviceTally couldn't update", &format!("{} Details: Settings → App.", plain(&msg)));
+            crate::show_card_as(app, "DeviceTally couldn't update", &format!("{} Details: Settings → App.", plain(&msg)), "open:settings", 10);
         }
     }
 }

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **A press on a notice never opens DeviceTally's window.** It used to, anywhere except on a button. Now a press on a notice about an agent goes to that agent (the whole notice, like its Go button); in the notch's list, a press on a row goes to that row's agent; anywhere else a press does nothing. A notice whose details are on a screen of DeviceTally (the recap, a full disk, a plan limit, a computer that stopped reporting, a failed update) has its own **Open** button.
+- **The notch stays quiet when there is nothing to say:** resting the pointer on it no longer opens an empty "No agents running" list. The list can also be turned off (Alerts → List agents when the pointer rests on the notch).
+- **Lighter while the display is off.** The menu bar was redrawn and the system read every 2 seconds day and night; with the display asleep that now happens every 10 seconds (an agent that finishes or needs you is still noticed, and your phone still hears of it). Found in a checkup of a 25-hour run: 1.9% of one CPU core on average, the same with the display off, which it was for 17 of those hours.
 - **Releases can no longer be half-published.** A release starts as a pre-release and becomes "the latest" only after every installer and the update file are confirmed on it. Until then the installers and the in-app updater keep getting the release before. (On 22 Dec 2026 GitHub had no Apple-silicon Mac runner for two hours; 2.4.1 was "the latest" without its Apple-silicon files until it was marked a pre-release by hand.)
 - The Mac installers, and CI's Mac job, are built on GitHub's Intel Mac runner, which is not short of machines; a hand-run workflow can rebuild a release's Mac installers on any runner.
 

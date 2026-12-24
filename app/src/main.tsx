@@ -279,16 +279,25 @@ function NoticeCard() {
   // (macOS): its editor window, or its terminal app. The notch's hover has one per agent.
   const mac = navigator.userAgent.includes('Mac')
   const session = mac ? /^agent:(.+)$/.exec(n.kind ?? '')?.[1] : undefined
+  // A click never opens DeviceTally's own window: on a notice about an agent it goes to that
+  // agent (the whole notice, and its Go button); a notice whose details are on a screen of
+  // DeviceTally has an Open button for that ("open:<tab>"); anywhere else a click does nothing.
+  const goNow = (id: string) => (e: Event) => {
+    e.stopPropagation()
+    invoke('debug_note', { text: `Go pressed for ${id}` })
+    // Where it runs isn't known yet (learned at the session's next prompt): the notice says so.
+    invoke<boolean>('focus_agent', { id }).then((went) => { if (went) invoke('card_action', { open: false }) },
+      (err) => invoke('show_notice', { title: "Can't go there yet", body: String(err), kind: '' }))
+  }
   const goTo = (id: string, name = 'this agent') => (
-    <button class="note-go" aria-label={`Go to ${name}'s window`} title={`Go to ${name}'s window`} onClick={(e) => {
-      e.stopPropagation()
-      invoke('debug_note', { text: `Go pressed for ${id}` })
-      // Where it runs isn't known yet (learned at the session's next prompt): DeviceTally's Agents instead.
-      // (false: macOS is asking for the folder first, and a card saying so took this one's place.)
-      invoke<boolean>('focus_agent', { id }).then((went) => { if (went) invoke('card_action', { open: false }) }, (err) => { invoke('debug_note', { text: `Go failed: ${err}` }); invoke('card_action', { open: true }) })
-    }}>Go<Icon k="jump" size={11} /></button>
+    <button class="note-go" aria-label={`Go to ${name}'s window`} title={`Go to ${name}'s window`} onClick={goNow(id)}>Go<Icon k="jump" size={11} /></button>
   )
-  const go = session && goTo(session)
+  const opens = /^open:/.test(n.kind ?? '')
+  const go = session ? goTo(session)
+    : opens ? <button class="note-go" aria-label="Open in DeviceTally" title="Open in DeviceTally" onClick={(e) => { e.stopPropagation(); invoke('card_action', { open: true }) }}>Open<Icon k="jump" size={11} /></button>
+    : null
+  // The notice's own click: to its agent; the Mission Control hint opens that setting.
+  const bodyClick = session ? goNow(session) : n.kind === 'spaces' ? () => { invoke('card_action', { open: true }) } : undefined
   if (q.get('p') === 'island') {
     // The row beside the notch: the app's icon and what kind of notice on the left; how long it took, the place
     // switch and close on the right. Below the notch: the notice itself.
@@ -312,14 +321,14 @@ function NoticeCard() {
     )
     const shape = { '--h': `${n.h ?? 60}px` }
     if (agents) return (
-      <div key={gen} class={`isl${open ? ' open' : ''}${hover ? ' hover' : ''}${gen ? ' swap' : ''}`} style={shape} role="alert" aria-label={n.title} onClick={() => invoke('card_action', { open: true })}>
+      <div key={gen} class={`isl${open ? ' open' : ''}${hover ? ' hover' : ''}${gen ? ' swap' : ''}`} style={shape} role="alert" aria-label={n.title}>
         <div class="isl-clip"><div class="isl-in">
           <span class="isl-l"><img src="/icon.png" width="22" height="22" alt="" draggable={false} /><b>{agents.length > 1 ? `${agents.length} agents` : agents.length ? LABEL[agents[0].state] ?? 'Agent' : 'DeviceTally'}</b></span>
           {controls}
           {agents.length > 1 ? (
             <div class="isl-list">
               {agents.map((a) => (
-                <div class="isl-row" key={a.id}>
+                <div class={mac ? 'isl-row go' : 'isl-row'} key={a.id} onClick={mac ? goNow(a.id) : undefined}>
                   <StateBadge state={a.state} solo />
                   <span class="isl-row-text"><b>{a.project || 'An agent'}</b>{a.prompt && <span>{a.prompt}</span>}</span>
                   <i class="isl-row-state">{LABEL[a.state]}</i>
@@ -328,9 +337,9 @@ function NoticeCard() {
               ))}
             </div>
           ) : (
-            <div class="isl-body">
+            <div class={agents[0] && mac ? 'isl-body go' : 'isl-body'} onClick={agents[0] && mac ? goNow(agents[0].id) : undefined}>
               {agents[0] && <StateBadge state={agents[0].state} solo />}
-              <div class="pp-note-text"><b>{agents[0] ? agents[0].project || 'An agent' : n.title}</b><span>{agents[0] ? agents[0].prompt || LABEL[agents[0].state] : 'Click to open DeviceTally'}</span></div>
+              <div class="pp-note-text"><b>{agents[0] ? agents[0].project || 'An agent' : n.title}</b><span>{agents[0] ? agents[0].prompt || LABEL[agents[0].state] : ''}</span></div>
               {agents[0] && mac && <span class="isl-btns">{goTo(agents[0].id, agents[0].project || 'this agent')}</span>}
             </div>
           )}
@@ -339,7 +348,7 @@ function NoticeCard() {
     )
     return (
       <div key={gen} class={`isl${open ? ' open' : ''}${hover ? ' hover' : ''}${gen ? ' swap' : ''}`} style={shape} role={ask ? 'alertdialog' : 'alert'} aria-label={n.title} title={ask ? n.body : undefined}
-        onClick={() => { if (!ask && n.kind !== 'update') invoke('card_action', { open: true }) }}>
+        onClick={ask || n.kind === 'update' ? undefined : bodyClick}>
         <div class="isl-clip"><div class="isl-in">
           <span class="isl-l"><img src="/icon.png" width="22" height="22" alt="" draggable={false} /><b>{label}</b></span>
           {controls}
@@ -377,7 +386,7 @@ function NoticeCard() {
     </div>
   )
   return (
-    <div class={`pp-note${hover ? ' hover' : ''}`} role="alert" onClick={() => invoke('card_action', { open: true })}>
+    <div class={`pp-note${hover ? ' hover' : ''}${bodyClick ? ' go' : ''}`} role="alert" onClick={bodyClick}>
       {mark}{text}
       {took && <span class="pp-note-took num">{took[2]}</span>}
       {go}
