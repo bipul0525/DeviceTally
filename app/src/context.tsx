@@ -48,6 +48,8 @@ export function ContextTab() {
   for (const s of scopes) for (const h of s.hooks) { const x = hooks.get(h.event) ?? { count: 0, ours: 0 }; hooks.set(h.event, { count: x.count + h.count, ours: x.ours + h.ours }) }
   const hookCount = [...hooks.values()].reduce((n, h) => n + h.count, 0)
   const plugins = scopes.flatMap((s) => s.plugins).filter((p) => p.enabled)
+  const others = [...hooks].filter(([, h]) => h.count > h.ours).sort((x, y) => y[1].count - y[1].ours - (x[1].count - x[1].ours))
+  const ours = [...hooks].reduce((n, [, h]) => n + h.ours, 0)
   return (
     <div class="page">
       <div class="page-head" data-tauri-drag-region><h1>Context</h1>
@@ -78,8 +80,9 @@ export function ContextTab() {
           <div class="rows">{mcp.map((m) => <div class="agent-row" key={m.name + m.source} style={{ gridTemplateColumns: 'minmax(0,1fr) auto' }}><span class="what"><b>{m.name}</b><small>{m.target}</small></span><Chip>{m.transport}</Chip></div>)}</div>
         </Card>
         <Card span={4} label="Hooks and commands" take={`${hookCount} ${hookCount === 1 ? 'hook' : 'hooks'} · ${commands.length} ${commands.length === 1 ? 'command' : 'commands'}`}>
-          <RankRows color="color-mix(in srgb, var(--fg) 55%, transparent)" items={[...hooks].sort((a, b) => b[1].count - a[1].count).map(([event, h]) => ({ key: event, label: event, value: h.count, text: h.ours ? `${h.count} · ${h.ours} DeviceTally` : String(h.count) }))} />
-          {plugins.length > 0 && <div class="facts" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>{plugins.map((p) => <Chip key={p.name} title={`Plugin from ${p.marketplace}`}>{p.name}</Chip>)}</div>}
+          {/* Whose they are matters, not a bar per event (each has one or two). */}
+          {others.length > 0 && <div class="rows">{others.map(([event, h]) => <div class="agent-row" key={event} style={{ gridTemplateColumns: 'minmax(0,1fr) auto' }}><span class="what"><b>{event}</b></span><span class="t num">{h.count - h.ours}</span></div>)}</div>}
+          {ours > 0 && <span class="quiet">{ours === hookCount ? 'All of them are DeviceTally’s: they note when an agent starts, asks and stops.' : `${ours} more are DeviceTally’s own.`}</span>}
         </Card>
       </div>
       {c.codex?.dir && (c.codex.memory.length > 0 || c.codex.mcp.length > 0) && (

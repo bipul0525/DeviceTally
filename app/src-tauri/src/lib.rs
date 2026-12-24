@@ -151,6 +151,8 @@ struct AppState {
     watch_tick: std::sync::atomic::AtomicU32,
     receipt_due: std::sync::atomic::AtomicBool,
     away_since: Mutex<Option<i64>>,
+    phone_held: Mutex<Vec<(i64, alerting::Event)>>, // came while you seemed to be at the computer: when, what
+    listener: Mutex<Option<std::process::Child>>,   // `devicetally listen` (replies from Telegram)
     recap: Mutex<Option<alerting::Recap>>,
     limits: Mutex<Option<alerting::Limits>>,
     // When the popover was last hidden (0 = shown): it is closed 2 minutes later.
@@ -335,28 +337,42 @@ fn deliver(app: &AppHandle, e: &alerting::Event) {
     }
     let away = state.away.load(std::sync::atomic::Ordering::Relaxed) || !state.idle_known.load(std::sync::atomic::Ordering::Relaxed);
     if r.phone && (away || !studio.phone_when_away || e.kind == "digest") {
-        let list = phone_channels();
-        if list.is_empty() {
-            return;
-        }
-        let computer = hostname();
-        // The tracker knows done, needs_you, long and limit; the others go out with their own text.
-        let event = match e.kind { "stuck" | "conflict" => "needs_you", "digest" => "done", k => k };
-        let mut args: Vec<String> = ["alert", "send", "--event", event, "--channels", &list.join(","), "--computer", &computer, "--text", &format!("{} · {}", e.title, e.body)].iter().map(|s| s.to_string()).collect();
-        for (flag, v) in [("--project", &e.project), ("--tool", &e.tool), ("--prompt", &e.prompt)] {
-            if !v.is_empty() {
-                args.extend([flag.to_string(), v.clone()]);
-            }
-        }
-        if e.secs > 0 {
-            args.extend([if e.kind == "needs_you" { "--waiting-s" } else { "--took-s" }.to_string(), e.secs.to_string()]);
-        }
-        tauri::async_runtime::spawn(async move {
-            if let Err(err) = run_tracker(args).await {
-                eprintln!("phone alert: {err}");
-            }
-        });
+        to_phone(e);
+    } else if r.phone {
+        // At the computer, as far as is known: you count as away after five minutes. If you turn
+        // out to have left already when it came, it goes to the phone then (`alert_tick`).
+        let mut held = state.phone_held.lock().unwrap();
+        held.push((now_ms(), e.clone()));
+        let over = held.len().saturating_sub(20);
+        held.drain(..over);
     }
+}
+
+/// Sends an alert to the phone channels (the tracker does the sending).
+fn to_phone(e: &alerting::Event) {
+    let list = phone_channels();
+    if list.is_empty() {
+        return;
+    }
+    let computer = hostname();
+    // The tracker knows done, needs_you, long and limit; the others go out with their own text.
+    let event = match e.kind { "stuck" | "conflict" => "needs_you", "digest" => "done", k => k };
+    let mut args: Vec<String> = ["alert", "send", "--event", event, "--channels", &list.join(","), "--computer", &computer, "--text", &format!("{} · {}", e.title, e.body)].iter().map(|s| s.to_string()).collect();
+    // The agent it is about, so that a reply to it finds its way ("open:…" is a screen, not one).
+    let session = if e.session.contains(':') { String::new() } else { e.session.clone() };
+    for (flag, v) in [("--project", &e.project), ("--tool", &e.tool), ("--prompt", &e.prompt), ("--session", &session)] {
+        if !v.is_empty() {
+            args.extend([flag.to_string(), v.clone()]);
+        }
+    }
+    if e.secs > 0 {
+        args.extend([if e.kind == "needs_you" { "--waiting-s" } else { "--took-s" }.to_string(), e.secs.to_string()]);
+    }
+    tauri::async_runtime::spawn(async move {
+        if let Err(err) = run_tracker(args).await {
+            eprintln!("phone alert: {err}");
+        }
+    });
 }
 
 /// Whether the app a session runs in (macOS bundle identifier) is given the session's folder when
@@ -489,6 +505,17 @@ fn check_followed(app: &AppHandle, bundle: &str) {
 /// session's folder; a terminal just comes forward.
 #[tauri::command]
 async fn focus_agent(app: AppHandle, id: String) -> Result<bool, String> {
+    let went = focus_session(app, id.clone()).await;
+    // Gone to a finished one: seen, so it leaves the notch's list (until it does something new).
+    if matches!(went, Ok(true)) {
+        if let Some(s) = activity::read(&agent_dir().join("activity")).into_iter().find(|s| s.id == id && s.state == "done") {
+            GLANCE_HIDDEN.lock().unwrap().insert(s.id, s.since);
+        }
+    }
+    went
+}
+
+async fn focus_session(app: AppHandle, id: String) -> Result<bool, String> {
     let s = activity::read(&agent_dir().join("activity")).into_iter().find(|s| s.id == id).ok_or("That session is gone.")?;
     #[cfg(target_os = "macos")]
     {
@@ -782,6 +809,36 @@ async fn set_phone_approve(on: bool) -> Result<(), String> {
     run_tracker(vec!["approve".into(), if on { "on" } else { "off" }.into()]).await.map(|_| ())
 }
 
+/// Replies from Telegram: while away, a reply in the Telegram chat to a stopped agent's message is
+/// its next instruction (the tracker's blocking Stop hook, `devicetally reply on|off`).
+/// The Telegram chats the bot has heard from (Alerts, "Find chat"): [{id, name}], the latest first.
+#[tauri::command]
+async fn telegram_chats() -> Result<Value, String> {
+    run_tracker(vec!["telegram-chats".into()]).await
+}
+
+/// Tells a stopped agent what to do next, from the Agents screen (`devicetally tell`): "" once it
+/// has it, a line when it gets it later; an error says why it can't.
+#[tauri::command]
+async fn tell_agent(id: String, text: String) -> Result<String, String> {
+    let said = run_tracker(vec!["tell".into(), id, text]).await?;
+    let line = said.as_str().unwrap_or_default().trim();
+    Ok(if line.starts_with('✓') { String::new() } else { line.to_string() })
+}
+
+/// How the reading of the chat goes: null while it does not run, else what stands in its way ("").
+#[tauri::command]
+fn telegram_status(state: State<'_, AppState>) -> Option<String> {
+    let runs = state.listener.lock().unwrap().as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)));
+    let v: Value = std::fs::read(agent_dir().join("telegram.json")).ok().and_then(|b| serde_json::from_slice(&b).ok())?;
+    runs.then(|| v["problem"].as_str().unwrap_or_default().to_string())
+}
+
+#[tauri::command]
+async fn set_telegram_reply(on: bool) -> Result<(), String> {
+    run_tracker(vec!["reply".into(), if on { "on" } else { "off" }.into()]).await.map(|_| ())
+}
+
 /// Plan limits through Claude Code's statusline: on or off.
 #[tauri::command]
 async fn set_limits_feed(state: State<'_, AppState>, on: bool) -> Result<(), String> {
@@ -853,6 +910,31 @@ fn hostname() -> String {
     std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).ok().filter(|s| !s.is_empty()).or_else(|| std::fs::read_to_string("/etc/hostname").ok().map(|s| s.trim().to_string())).unwrap_or_else(|| "this computer".into())
 }
 
+/// Keeps the tracker reading the Telegram chat while replies are on (`devicetally listen`). It ends
+/// by itself when they are turned off, when the chat changes (it is started again here), and when
+/// this app does: its input is this process's.
+fn listen_to_telegram(state: &AppState) {
+    let mut child = state.listener.lock().unwrap();
+    if child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None))) {
+        return;
+    }
+    *child = None;
+    let c = get_channels();
+    let set = |f: &str| c["telegram"][f].as_str().is_some_and(|s| !s.trim().is_empty());
+    if c["reply"] != true || !set("token") || !set("chat") {
+        return;
+    }
+    let Ok(bin) = std::env::current_exe().map(|e| e.with_file_name(if cfg!(windows) { "devicetally.exe" } else { "devicetally" })) else { return };
+    let mut cmd = std::process::Command::new(bin);
+    cmd.arg("listen").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    *child = cmd.spawn().ok();
+}
+
 /// Every 10 s: whether you're away (keeps the `away` marker the phone approvals read), the plan
 /// limits, and the timed alerts (repeats, long tasks, limits).
 fn alert_tick(app: &AppHandle, sessions: &[activity::Session]) {
@@ -862,11 +944,16 @@ fn alert_tick(app: &AppHandle, sessions: &[activity::Session]) {
         // Unknown idle time (some Linux desktops): treated as away, so phone alerts still go out.
         let idle = alerting::idle_secs();
         state.idle_known.store(idle.is_some(), std::sync::atomic::Ordering::Relaxed);
-        let away = idle.is_some_and(|s| s >= alerting::AWAY_SECS);
+        // A locked screen counts at once: you got up.
+        let away = idle.is_some_and(|s| s >= alerting::AWAY_SECS) || alerting::screen_locked();
         let was = state.away.swap(away, std::sync::atomic::Ordering::Relaxed);
         // Gone and back: note when you left, and on return gather what happened meanwhile.
         if away && !was {
-            *state.away_since.lock().unwrap() = Some(now_ms() - idle.unwrap_or(0) as i64 * 1000);
+            let left = now_ms() - idle.unwrap_or(0) as i64 * 1000;
+            *state.away_since.lock().unwrap() = Some(left);
+            for e in alerting::missed(&mut state.phone_held.lock().unwrap(), left, sessions) {
+                to_phone(&e);
+            }
         } else if !away && was {
             if let Some(from) = state.away_since.lock().unwrap().take() {
                 let log = state.agent_log.lock().unwrap().clone();
@@ -888,6 +975,7 @@ fn alert_tick(app: &AppHandle, sessions: &[activity::Session]) {
         // minute (DeviceTally quit while you were away).
         let _ = if away { std::fs::write(agent_dir().join("away"), b"") } else { std::fs::remove_file(agent_dir().join("away")) };
     }
+    listen_to_telegram(&state);
     let limits = alerting::limits(&agent_dir());
     let mut events = {
         let mut said = state.said.lock().unwrap();
@@ -1674,17 +1762,52 @@ fn add_glass(w: &tauri::WebviewWindow) {
 /// JSON for the page. With several projects open, each is named and reached by its own row.
 #[cfg(target_os = "macos")]
 fn glance(now: i64) -> (String, String, usize) {
-    glance_of(activity::read(&agent_dir().join("activity")), now)
+    glance_of(activity::read(&agent_dir().join("activity")), now, &GLANCE_HIDDEN.lock().unwrap())
 }
 
+/// Rows taken off the notch's list (its ×, its Clear, or a Go on a finished one): the session and
+/// the moment its state began. A row comes back when that changes (it needs you, it finishes, a new
+/// task), so hiding one never hides what it does next.
+static GLANCE_HIDDEN: Mutex<std::collections::BTreeMap<String, i64>> = Mutex::new(std::collections::BTreeMap::new());
+
+/// The list's ×, and its Clear (`id` ""): every finished one). The list shows again without it, or
+/// closes when nothing is left.
+#[tauri::command]
+fn glance_hide(app: AppHandle, id: String) {
+    let all = activity::read(&agent_dir().join("activity"));
+    {
+        let mut hidden = GLANCE_HIDDEN.lock().unwrap();
+        let alive: std::collections::BTreeSet<&str> = all.iter().map(|s| s.id.as_str()).collect();
+        hidden.retain(|k, _| alive.contains(k.as_str()));
+        for s in all.iter().filter(|s| if id.is_empty() { s.state == "done" } else { s.id == id }) {
+            hidden.insert(s.id.clone(), s.since);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if CARD_KIND.lock().unwrap().starts_with("glance") && app.get_webview_window("card").is_some_and(|w| w.is_visible().unwrap_or(false)) {
+        let (title, rows, n) = glance(now_ms());
+        if n == 0 {
+            card_action(app, false);
+        } else {
+            show_card_as(&app, &title, &rows, &format!("glance:{n}"), 5);
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+}
+
+/// The notch's list: the agents that need you, then the ones working, then the finished ones (for
+/// an hour; DeviceTally's window keeps them all). Four rows at most, so it never covers the screen:
+/// with more, the finished ones become one row ("3 done", with Clear), and past that a last row
+/// says how many more there are.
 #[cfg(any(target_os = "macos", test))]
-fn glance_of(mut all: Vec<activity::Session>, now: i64) -> (String, String, usize) {
+fn glance_of(mut all: Vec<activity::Session>, now: i64, hidden: &std::collections::BTreeMap<String, i64>) -> (String, String, usize) {
     let age = |s: &activity::Session| match s.state.as_str() {
         "working" => 3 * 3600_000,
         "waiting" => 86_400_000,
-        _ => 12 * 3600_000,
+        _ => 3600_000,
     };
-    all.retain(|s| now - s.since < age(s));
+    all.retain(|s| now - s.since < age(s) && hidden.get(&s.id) != Some(&s.since));
     let live = |state: &str| all.iter().filter(|s| s.state == state).count();
     let (working, waiting, done) = (live("working"), live("waiting"), live("done"));
     let title = match (working, waiting) {
@@ -1695,10 +1818,20 @@ fn glance_of(mut all: Vec<activity::Session>, now: i64) -> (String, String, usiz
         (w, n) => format!("{w} working · {n} waiting for you"),
     };
     all.sort_by_key(|s| (s.state != "waiting", s.state != "working", -s.since));
-    // Four rows; with more agents than that, a last row says how many are not listed.
-    let rest = all.len().saturating_sub(4);
-    all.truncate(4);
-    let mut rows: Vec<Value> = all.iter().map(|s| serde_json::json!({ "id": s.id, "state": s.state, "project": s.project, "prompt": s.prompt })).collect();
+    let row = |s: &activity::Session| serde_json::json!({ "id": s.id, "state": s.state, "project": s.project, "prompt": s.prompt });
+    let active = all.len() - done;
+    let mut rows: Vec<Value> = if all.len() <= 4 {
+        all.iter().map(row).collect()
+    } else if active <= 3 {
+        // The finished ones as one row, with Clear.
+        let mut r: Vec<Value> = all[..active].iter().map(row).collect();
+        r.push(serde_json::json!({ "id": "", "state": "done_all", "project": format!("{done} done"), "prompt": "" }));
+        r
+    } else {
+        all[..4].iter().map(row).collect()
+    };
+    // Past four that need you or work: a last row says how many more there are (finished ones too).
+    let rest = if all.len() > 4 && active > 3 { all.len() - 4 } else { 0 };
     if rest > 0 {
         rows.push(serde_json::json!({ "id": "", "state": "more", "project": format!("{rest} more"), "prompt": "" }));
     }
@@ -3095,6 +3228,10 @@ fn now_ms() -> i64 {
 #[tauri::command]
 async fn activity() -> Result<Vec<activity::Session>, String> {
     let mut s = activity::read(&agent_dir().join("activity"));
+    let hidden = GLANCE_HIDDEN.lock().unwrap().clone();
+    for x in s.iter_mut() {
+        x.seen = hidden.get(&x.id) == Some(&x.since);
+    }
     s.sort_by(|a, b| b.since.cmp(&a.since));
     Ok(s)
 }
@@ -4282,7 +4419,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
-        .invoke_handler(tauri::generate_handler![status, get_shell_hook, set_shell_hook, sign_in, sign_out, summary, add_this_device, connect_with_code, setup_local, api, save_export, create_admin, create_server, update_server, delete_server, bundled_server_version, disconnect_this_computer, servers, switch_server, get_menubar, set_menubar, set_dock, get_dock, set_menubar_live, menubar_preview, menubar_dark, local_build, system_stats, stats_history, current_panel, top_processes, net_details, reset_net_totals, net_processes, public_ip, open_tab, activity, agent_history, test_alert, open_notification_settings, card_action, show_notice, debug_note, card_update, get_auto_update, set_auto_update, update_available, get_modules, set_modules, get_alerts, set_alerts, get_channels, set_channels, test_channel, set_phone_approve, set_approve_here, get_notice_place, set_notice_place, get_notch_hover, set_notch_hover, approve::card_answer, set_limits_feed, limits_feed, plan_limits, recent_projects, agent_timeline, my_audit, request_action, agent_detail, agent_context, self_usage, tracking_status, away_recap, dismiss_recap, focus_agent, access::access_status, access::access_follow_spaces, access::access_open, permission_stats, permission_rule, quality_drift, preview_sound, list_sounds, storage_scan, storage_history, open_full_disk_access, reveal_path, trash_path, lock_status, lock_computer, unlock_computer, open_dashboard, open_settings, quit])
+        .invoke_handler(tauri::generate_handler![status, get_shell_hook, set_shell_hook, sign_in, sign_out, summary, add_this_device, connect_with_code, setup_local, api, save_export, create_admin, create_server, update_server, delete_server, bundled_server_version, disconnect_this_computer, servers, switch_server, get_menubar, set_menubar, set_dock, get_dock, set_menubar_live, menubar_preview, menubar_dark, local_build, system_stats, stats_history, current_panel, top_processes, net_details, reset_net_totals, net_processes, public_ip, open_tab, activity, agent_history, test_alert, open_notification_settings, card_action, show_notice, debug_note, card_update, get_auto_update, set_auto_update, update_available, get_modules, set_modules, get_alerts, set_alerts, get_channels, set_channels, test_channel, set_phone_approve, set_telegram_reply, tell_agent, telegram_chats, telegram_status, set_approve_here, get_notice_place, set_notice_place, get_notch_hover, set_notch_hover, glance_hide, approve::card_answer, set_limits_feed, limits_feed, plan_limits, recent_projects, agent_timeline, my_audit, request_action, agent_detail, agent_context, self_usage, tracking_status, away_recap, dismiss_recap, focus_agent, access::access_status, access::access_follow_spaces, access::access_open, permission_stats, permission_rule, quality_drift, preview_sound, list_sounds, storage_scan, storage_history, open_full_disk_access, reveal_path, trash_path, lock_status, lock_computer, unlock_computer, open_dashboard, open_settings, quit])
         .setup(|app| {
             let handle = app.handle().clone();
             let cfg = load_config(&handle);
@@ -4325,6 +4462,8 @@ pub fn run() {
                 watch_tick: Default::default(),
                 receipt_due: Default::default(),
                 away_since: Mutex::new(None),
+                phone_held: Mutex::new(vec![]),
+                listener: Mutex::new(None),
                 recap: Mutex::new(None),
                 limits: Mutex::new(None),
                 popover_hidden: Mutex::new(0),
@@ -4697,17 +4836,31 @@ mod jump_tests {
     fn the_notch_lists_every_agent_with_the_ones_that_need_you_first() {
         let s = |id: &str, state: &str, project: &str, since: i64| crate::activity::Session { id: id.into(), state: state.into(), project: project.into(), since, ..Default::default() };
         let now = 100 * 3600_000;
-        let (title, rows, n) = super::glance_of(vec![s("a", "done", "blog", now - 60_000), s("b", "working", "shop", now - 120_000), s("c", "waiting", "api", now - 600_000), s("old", "done", "gone", now - 13 * 3600_000)], now);
+        let none = std::collections::BTreeMap::new();
+        let (title, rows, n) = super::glance_of(vec![s("a", "done", "blog", now - 60_000), s("b", "working", "shop", now - 120_000), s("c", "waiting", "api", now - 600_000), s("old", "done", "gone", now - 2 * 3600_000)], now, &none);
         let rows: serde_json::Value = serde_json::from_str(&rows).unwrap();
         assert_eq!((title.as_str(), n), ("1 working · 1 waiting for you", 3));
         assert_eq!(rows.as_array().unwrap().iter().map(|r| (r["id"].as_str().unwrap(), r["project"].as_str().unwrap())).collect::<Vec<_>>(), vec![("c", "api"), ("b", "shop"), ("a", "blog")]);
-        assert_eq!(super::glance_of(vec![], now), ("No agents running".to_string(), "[]".to_string(), 0));
+        assert_eq!(super::glance_of(vec![], now, &none), ("No agents running".to_string(), "[]".to_string(), 0));
         // More agents than the four rows: a last row says how many are not listed.
         let many = (0..6).map(|i| s(&format!("s{i}"), "working", "p", now - i * 1000)).collect();
-        let (_, rows, n) = super::glance_of(many, now);
+        let (_, rows, n) = super::glance_of(many, now, &none);
         let rows: serde_json::Value = serde_json::from_str(&rows).unwrap();
         assert_eq!(n, 5);
         assert_eq!((rows[4]["state"].as_str().unwrap(), rows[4]["project"].as_str().unwrap()), ("more", "2 more"));
+        // Three working and three finished: the finished ones are one row, with Clear.
+        let mixed = || vec![s("w1", "working", "a", now - 1000), s("w2", "working", "b", now - 2000), s("w3", "waiting", "c", now - 3000), s("d1", "done", "d", now - 4000), s("d2", "done", "e", now - 5000), s("d3", "done", "f", now - 6000)];
+        let (_, rows, n) = super::glance_of(mixed(), now, &none);
+        let rows: serde_json::Value = serde_json::from_str(&rows).unwrap();
+        assert_eq!(n, 4);
+        assert_eq!(rows.as_array().unwrap().iter().map(|r| r["state"].as_str().unwrap()).collect::<Vec<_>>(), ["waiting", "working", "working", "done_all"]);
+        assert_eq!(rows[3]["project"], "3 done");
+        // Hidden rows stay off while their state is the same; one that changed comes back.
+        let hidden: std::collections::BTreeMap<String, i64> = [("d1".to_string(), now - 4000), ("d2".to_string(), now - 5000), ("d3".to_string(), now - 6000), ("w1".to_string(), now - 99)].into();
+        let (_, rows, n) = super::glance_of(mixed(), now, &hidden);
+        let rows: serde_json::Value = serde_json::from_str(&rows).unwrap();
+        assert_eq!(n, 3);
+        assert_eq!(rows.as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect::<Vec<_>>(), ["w3", "w1", "w2"]);
     }
 
     #[test]

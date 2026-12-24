@@ -125,9 +125,9 @@ pub fn show(app: &AppHandle) {
         asks.first().map(|a| (a.id, a.title.clone(), a.body.clone(), a.session.clone(), asks.len() - 1))
     };
     match first {
-        // Stays while the hook waits (it holds a request about 30 min, and takes the card away
+        // Stays while the hook waits (it holds a request for half a day, and takes the card away
         // itself when it is answered elsewhere, time is up, or you left and the phone took over).
-        Some((id, title, body, session, others)) => show_card_with(app, &title, &body, &format!("approve:{id}"), Extra { what: String::new(), more: others + crate::held(), session }, 1900),
+        Some((id, title, body, session, others)) => show_card_with(app, &title, &body, &format!("approve:{id}"), Extra { what: String::new(), more: others + crate::held(), session }, 43_300),
         None => {
             if !crate::show_held(app) {
                 crate::close_card(app);

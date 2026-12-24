@@ -103,7 +103,7 @@ func TestRepliesReachTheAgentTheMessageWasAbout(t *testing.T) {
 	for _, in := range got {
 		by[in.ID] = in
 	}
-	if by[4] != (Incoming{4, "s1", "now add tests", "Riya"}) || by[5] != (Incoming{5, "s2", "stop that", "Riya"}) || by[6] != (Incoming{6, "s1", "Carry on", "Riya"}) {
+	if by[4] != (Incoming{4, "s1", "now add tests", "Riya", false}) || by[5] != (Incoming{5, "s2", "stop that", "Riya", false}) || by[6] != (Incoming{6, "s1", "Carry on", "Riya", false}) {
 		t.Fatalf("%+v", got)
 	}
 	if !strings.Contains(strings.Join(reactions, ""), `"message_id":104`) {
@@ -176,5 +176,14 @@ func TestListenReportsWhatStandsInTheWay(t *testing.T) {
 	err := telegram(context.Background(), "SECRET", "getMe", nil, nil)
 	if err == nil || strings.Contains(err.Error(), "SECRET") {
 		t.Fatalf("the token in an error: %v", err)
+	}
+}
+
+func TestChatsNamesWhereTheBotIs(t *testing.T) {
+	c := newChat(t)
+	c.updates = []string{`{"update_id":1,"my_chat_member":{"chat":{"id":-42,"title":"Agents"}}}`, `{"update_id":2,"message":{"chat":{"id":7,"first_name":"Riya"}}}`, `{"update_id":3,"message":{"chat":{"id":-42,"title":"Agents"}}}`}
+	got, err := Chats(context.Background(), "T")
+	if err != nil || len(got) != 2 || got[0] != (Chat{"-42", "Agents"}) || got[1] != (Chat{"7", "Riya"}) || strings.Contains(c.offset, "offset") {
+		t.Fatal(got, err, c.offset)
 	}
 }

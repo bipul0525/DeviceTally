@@ -305,12 +305,13 @@ pub fn units(cfg: &MenuBar, v: &Values) -> Vec<Unit> {
             "agent" => {
                 let (a, n) = v.agent;
                 let unit = |icon, value: String| Unit { kind: "agent", label: String::new(), icon: Some(icon), value, template: String::new(), scale, color: vc, label_color: lc, layout: "row".into() };
-                // "text" (or the older "icon"): the ring and a short word; otherwise the ring alone.
+                // "text" (or the older "icon"): the ring and a short word; otherwise the ring, with how
+                // many agents it stands for when that is more than one ("none": never a number).
                 let word = matches!(st.label.as_str(), "text" | "icon");
                 // State colours are optional; by default the ring uses the menu bar's own colour and
                 // the shapes alone tell the states apart (turning ring, !, ✓).
                 let own = cfg.ring_color.then(|| a.rgb());
-                let mut u = unit(Icon::AgentRing(a, v.tick % RING_STEPS, own, AgentLook::of(cfg)), if word { if n > 1 { format!("{} {n}", a.word()) } else { a.word().into() } } else { String::new() });
+                let mut u = unit(Icon::AgentRing(a, v.tick % RING_STEPS, own, AgentLook::of(cfg)), if word { if n > 1 { format!("{} {n}", a.word()) } else { a.word().into() } } else if n > 1 && st.label != "none" { n.to_string() } else { String::new() });
                 if u.color.is_none() {
                     u.color = own;
                 }
@@ -1187,6 +1188,29 @@ mod tests {
     }
 
     #[test]
+    fn the_mark_says_how_many_agents_when_there_are_several() {
+        let mut cfg = MenuBar { items: vec!["agent".into()], ..Default::default() };
+        let mut v = values();
+        let mut said = |cfg: &MenuBar, a: Agent, n: u8| { v.agent = (a, n); units(cfg, &v).iter().find(|u| u.kind == "agent").unwrap().value.clone() };
+        assert_eq!((said(&cfg, Agent::Working, 1).as_str(), said(&cfg, Agent::Working, 3).as_str(), said(&cfg, Agent::Waiting, 2).as_str(), said(&cfg, Agent::Idle, 0).as_str()), ("", "3", "2", ""));
+        cfg.styles.insert("agent".into(), ItemStyle { label: "none".into(), ..Default::default() });
+        assert_eq!(said(&cfg, Agent::Working, 3), "", "the mark only");
+        cfg.styles.insert("agent".into(), ItemStyle { label: "text".into(), ..Default::default() });
+        assert_eq!(said(&cfg, Agent::Working, 3), format!("{} 3", Agent::Working.word()));
+        #[cfg(target_os = "macos")]
+        {
+            // The turning mark is a layer over the image: the number stays in the image.
+            cfg.styles.clear();
+            v.agent = (Agent::Working, 1);
+            let one = agent_frames(&cfg, &v, [0, 0, 0]);
+            v.agent = (Agent::Working, 3);
+            let three = agent_frames(&cfg, &v, [0, 0, 0]);
+            assert_eq!((one[0].1, one[0].2), (three[0].1, three[0].2), "the same mark");
+            assert_eq!(one[3].0, three[3].0, "with no number drawn in it");
+        }
+    }
+
+    #[test]
     fn first_launch_is_three_plain_items() {
         let d = MenuBar::default();
         assert_eq!(d.items, ["agent", "net", "temp"]);
@@ -1522,8 +1546,8 @@ mod look_preview {
         for (motion, done) in [("ring", "check"), ("pulse", "badge"), ("dots", "ring")] {
             let cfg = MenuBar { items: vec!["agent".into()], agent_motion: motion.into(), agent_done: done.into(), scale: 1.2, ..Default::default() };
             let mut frames = vec![];
-            for (a, t) in [(Agent::Working, 0), (Agent::Working, 4), (Agent::Working, 8), (Agent::Working, 12), (Agent::Working, 16), (Agent::Waiting, 0), (Agent::Done, 0), (Agent::Idle, 0)] {
-                v.agent = (a, 1);
+            for (a, t, n) in [(Agent::Working, 0, 1), (Agent::Working, 4, 1), (Agent::Working, 8, 1), (Agent::Working, 12, 1), (Agent::Working, 16, 3), (Agent::Waiting, 0, 1), (Agent::Waiting, 0, 2), (Agent::Done, 0, 1), (Agent::Done, 0, 4), (Agent::Idle, 0, 1)] {
+                v.agent = (a, n);
                 v.tick = t;
                 frames.push(render(&cfg, &units(&cfg, &v), [255, 255, 255]).unwrap());
             }

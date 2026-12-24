@@ -64,6 +64,7 @@ const SHOTS = {
   context: ['view=main&tab=context', 1280, 1500, {}],
   quality: ['view=main&tab=quality', 1280, 1300, {}],
   alerts: ['view=main&tab=alerts', 1280, 1500, {}],
+  'alerts-silent': ['view=main&tab=alerts', 1280, 1500, { mock: 'solo' }],
   system: ['view=main&tab=system', 1280, 1300, {}],
   storage: ['view=main&tab=storage', 1280, 1500, {}],
   'storage-scan': ['view=main&tab=storage', 1280, 2300, { press: press('Scan this computer'), after: Number(process.env.AFTER) || 1500 }],
@@ -88,6 +89,8 @@ const SHOTS = {
   'notice-ask-max': [card('infra wants to use Bash', 'kubectl --context production-eu-west-1 apply -f deployments/payments-service/overlays/production/kustomization.yaml --server-side --force-conflicts --field-manager=release-bot --prune --selector app.kubernetes.io/part-of=payments,environment=production --dry-run=server -o yaml | tee /tmp/plan.yaml', 'approve:7', { session: 's1' }), 560, 240, { island: true }],
   'notice-list': [card('1 working · 1 waiting for you', rows([['s3', 'waiting', 'portfolio', 'Rebuild the hero section with the new photos'], ['s1', 'working', 'api', 'Fix the flaky login test'], ['s2', 'done', 'web-app', 'Add rate limits']]), 'glance:3'), 560, 210, { island: true }],
   'notice-list-more': [card('3 working · 1 waiting for you', rows([['s3', 'waiting', 'portfolio', 'Rebuild the hero section'], ['s1', 'working', 'api', 'Fix the flaky login test'], ['s4', 'working', 'docs', 'Install guide'], ['s5', 'working', 'infra', 'Terraform plan'], ['', 'more', '2 more', '']]), 'glance:5'), 560, 280, { island: true }],
+  'notice-list-done': [card('2 working · 1 waiting for you', rows([['s3', 'waiting', 'portfolio', 'Rebuild the hero section'], ['s1', 'working', 'api', 'Fix the flaky login test'], ['s4', 'working', 'docs', 'Install guide'], ['', 'done_all', '3 done', '']]), 'glance:4'), 560, 250, { island: true }],
+  'notice-one': [card('1 done', rows([['s2', 'done', 'web-app', 'Add rate limits']]), 'glance:1'), 560, 150, { island: true }],
   'notice-side': [card('Claude Code finished · api', 'Done: “Fix the flaky login test” · took 7 min · tests passed', 'agent:s1', { what: 'done', place: '' }), 364, 84, {}],
 }
 

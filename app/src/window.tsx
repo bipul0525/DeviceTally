@@ -1781,7 +1781,7 @@ function ItemPane({ k, cfg, save, live }: { k: string; cfg: MenuBarCfg; save: (c
   const insideBattery = k === 'battery' && st.label === 'inside'
   const [lab, val] = SAMPLE[k] ?? ['', '']
   const labelTiles: [ItemStyle['label'], ComponentChildren, string][] = k === 'agent'
-    ? [['', DONE_MARK.check, 'Mark'], ['text', <>{DONE_MARK.check}<span>Done</span></>, 'Mark and word']]
+    ? [['', <>{DONE_MARK.check}<span>3</span></>, 'Mark, and how many'], ['none', DONE_MARK.check, 'Mark only'], ['text', <>{DONE_MARK.check}<span>Done</span></>, 'Mark and word']]
     : k === 'clock'
       ? [['', <span>{val}</span>, 'Digital'], ['icon', <SampleIcon k="clock" />, 'Analog']]
       : k === 'net'
@@ -2222,6 +2222,8 @@ export function MainWindow() {
     const id = setInterval(() => document.visibilityState === 'visible' && load(), 5000)
     return () => clearInterval(id)
   }, [])
+  // What a screen has to say before you open it: a dot beside its name (red: act now; amber: look).
+  const notes = useSideNotes(mods, st?.signed_in ?? false)
   const [weekCost, setWeekCost] = useState<number | null>(null)
   useEffect(() => { if (st && !st.signed_in && mods?.usage) api<Overview>('/overview?days=7').then((o) => setWeekCost(o.totals.cost), () => {}) }, [st?.signed_in, mods?.usage])
   if (!st || !mods) return <div class="main" />
@@ -2229,23 +2231,27 @@ export function MainWindow() {
   const connected = admin || st.this_device_connected || !!st.local
   // Set up: straight to the agents, whichever tab the window was opened on.
   if (!connected) return <div class="main"><div class="top-drag" data-tauri-drag-region /><Onboarding done={() => { setTab('agents'); refresh() }} /></div>
-  const tabs: [string, string][] = [
-    ['agents', 'Agents'], ['week', 'Your week'],
-    ...(mods.usage ? [['overview', 'Usage'] as [string, string]] : []),
-    ...(mods.usage && !st.local ? [['sessions', 'Sessions'] as [string, string]] : []),
-    ['context', 'Context'], ['quality', 'Quality'], ['alerts', 'Alerts'],
-    ...(mods.system ? [['system', 'System'] as [string, string]] : []),
-    ...(mods.storage ? [['storage', 'Storage'] as [string, string]] : []),
-    ...(admin ? [['devices', 'Devices'] as [string, string]] : []),
-  ]
-  const foot: [string, string][] = [['menubar', IS_MAC ? 'Menu bar' : 'Tray'], ['about', 'About me'], ['settings', 'Settings']]
+  // Grouped as a macOS sidebar is: what your agents do and did, what is behind it, the computers;
+  // the screens you set things up in at the foot.
+  const groups: [string, [string, string][]][] = ([
+    ['', [['agents', 'Agents'], ['week', 'Your week']]],
+    ['Insights', [...(mods.usage ? [['overview', 'Usage']] : []), ...(mods.usage && !st.local ? [['sessions', 'Sessions']] : []), ['quality', 'Quality'], ['context', 'Context']]],
+    [admin ? 'Computers' : 'This computer', [...(mods.system ? [['system', 'System']] : []), ...(mods.storage ? [['storage', 'Storage']] : []), ...(admin ? [['devices', 'Devices']] : [])]],
+  ] as [string, [string, string][]][]).filter(([, t]) => t.length > 0)
+  const tabs = groups.flatMap(([, t]) => t)
+  const foot: [string, string][] = [['alerts', 'Alerts'], ['menubar', IS_MAC ? 'Menu bar' : 'Tray'], ['about', 'About me'], ['settings', 'Settings']]
   const current = [...tabs, ...foot].some(([k]) => k === tab) ? tab : 'agents'
   return (
     <div class="shell">
       <nav class="side" role="tablist" aria-orientation="vertical">
         {IS_MAC && <div class="side-drag" data-tauri-drag-region />}
         <SideBrand />
-        {tabs.map(([k, l]) => <SideTab key={k} k={k} l={l} current={current} set={setTab} badge={k === 'agents' ? waiting : 0} />)}
+        {groups.map(([name, list]) => (
+          <div class="side-group" key={name}>
+            {name && <span class="side-head">{name}</span>}
+            {list.map(([k, l]) => <SideTab key={k} k={k} l={l} current={current} set={setTab} badge={k === 'agents' ? waiting : 0} note={notes[k]} />)}
+          </div>
+        ))}
         <div class="side-foot">
           {!admin && !st.local && <button onClick={() => { setSignIn(true); setTab('settings') }}><SideIcon k="admin" />Sign in as admin</button>}
           {foot.map(([k, l]) => <SideTab key={k} k={k} l={l} current={current} set={setTab} />)}
@@ -2289,6 +2295,45 @@ const SIDE_ICON: Record<string, ComponentChildren> = {
   admin: <><rect x="3.5" y="7" width="9" height="6.5" rx="1.5" /><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" /></>,
 }
 const SideIcon = ({ k }: { k: string }) => <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{SIDE_ICON[k]}</svg>
-function SideTab({ k, l, current, set, badge }: { k: string; l: string; current: string; set: (k: string) => void; badge?: number }) {
-  return <button role="tab" aria-selected={current === k} onClick={() => set(k)}><SideIcon k={k} />{l}{!!badge && <span class="badge num" aria-label={`${badge} need you`}>{badge}</span>}</button>
+type SideNote = { tone: 'bad' | 'warn'; text: string }
+function SideTab({ k, l, current, set, badge, note }: { k: string; l: string; current: string; set: (k: string) => void; badge?: number; note?: SideNote }) {
+  return (
+    <button role="tab" aria-selected={current === k} onClick={() => set(k)} title={note?.text}>
+      <SideIcon k={k} />{l}
+      {badge ? <span class="badge num" aria-label={`${badge} need you`}>{badge}</span> : note && <i class={`side-note ${note.tone}`} role="img" aria-label={note.text} />}
+    </button>
+  )
+}
+
+/** Notes for the sidebar, read in the background: a disk almost full (Storage), a plan limit that
+ *  runs out before it resets (Usage), computers on an older version or silent (Devices). */
+function useSideNotes(mods: Modules | null, admin: boolean): Record<string, SideNote | undefined> {
+  const [n, setN] = useState<Record<string, SideNote | undefined>>({})
+  const limits = useLimits()
+  useEffect(() => {
+    if (!mods) return
+    let live = true
+    const load = async () => {
+      if (document.visibilityState !== 'visible') return
+      const out: Record<string, SideNote | undefined> = {}
+      if (mods.storage || mods.system) {
+        const s = await invoke<{ disk_free: number; disk_total: number }>('system_stats').catch(() => null)
+        const used = s && s.disk_total ? 1 - s.disk_free / s.disk_total : 0
+        const note: SideNote | undefined = used >= 0.95 ? { tone: 'bad', text: `Disk ${Math.round(used * 100)}% full` } : used >= 0.9 ? { tone: 'warn', text: `Disk ${Math.round(used * 100)}% full` } : undefined
+        out[mods.storage ? 'storage' : 'system'] = note
+      }
+      if (admin) {
+        const [devs, mine] = await Promise.all([api<Device[]>('/devices').catch(() => [] as Device[]), import('@tauri-apps/api/app').then((m) => m.getVersion()).catch(() => '')])
+        const recent = devs.filter((d) => !d.revoked_at && d.last_seen && Date.now() - d.last_seen < 30 * 86400_000)
+        const behind = recent.filter((d) => d.health?.app && mine && newer(mine, d.health.app)).length
+        if (behind) out.devices = { tone: 'warn', text: `${behind} ${behind === 1 ? 'computer is' : 'computers are'} on an older version` }
+      }
+      if (live) setN((was) => ({ ...was, ...out }))
+    }
+    load()
+    const t = setInterval(load, 60_000)
+    return () => { live = false; clearInterval(t) }
+  }, [mods?.storage, mods?.system, admin])
+  const v = limits ? verdict(limits) : null
+  return { ...n, overview: v?.tone ? { tone: v.tone === 'bad' ? 'bad' : 'warn', text: v.text } : undefined }
 }

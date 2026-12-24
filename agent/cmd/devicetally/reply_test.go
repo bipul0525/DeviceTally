@@ -116,6 +116,21 @@ func TestAReplyWakesTheStoppedSession(t *testing.T) {
 		t.Fatalf("both, in the order they came: %q", out.String())
 	}
 
+	// From a terminal or the app, by the project's name: the session that stopped, not the one at work.
+	record(dir, "s1", "Stop", "")
+	record(dir, "s2", "UserPromptSubmit", "something else")
+	out.Reset()
+	go func() { woke <- replyHook(strings.NewReader(stop), &out) }()
+	if said, err := capture(t, func() error { return tellCmd([]string{"API", "release", "it"}) }); err != nil || said != "✓ api has it\n" {
+		t.Fatal(said, err)
+	}
+	if !<-woke || !strings.HasPrefix(out.String(), "Your user typed this for you in DeviceTally") || !strings.HasSuffix(out.String(), "\n\nrelease it\n") {
+		t.Fatalf("%q", out.String())
+	}
+	if err := tellCmd([]string{"nowhere", "x"}); err == nil || !strings.Contains(err.Error(), "no open agent") {
+		t.Fatal(err)
+	}
+
 	capture(t, func() error { return replyCmd([]string{"off"}) })
 	if b, _ := os.ReadFile(settings); strings.Contains(string(b), "reply-hook") || strings.Contains(string(b), "approve-hook") || !hooks.UserHasOurs(settings) {
 		t.Fatalf("off takes both out and leaves the rest:\n%s", b)

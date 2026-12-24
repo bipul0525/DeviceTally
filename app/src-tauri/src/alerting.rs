@@ -101,6 +101,24 @@ impl Studio {
     }
 }
 
+/// Of the alerts that came while you seemed to be at the computer, the ones that came after you last
+/// touched it (`left`): you were gone already, and nobody saw them. Only what still holds is told:
+/// an agent that went on since (you were there after all, or it was answered) is left out.
+pub fn missed(held: &mut Vec<(i64, Event)>, left: i64, sessions: &[Session]) -> Vec<Event> {
+    held.drain(..)
+        .filter(|(at, e)| {
+            let still = |state: &str| sessions.iter().any(|s| s.id == e.session && s.state == state && s.since <= *at + 5000);
+            *at >= left
+                && match e.kind {
+                    "done" => still("done"),
+                    "needs_you" => still("waiting"),
+                    _ => true,
+                }
+        })
+        .map(|(_, e)| e)
+        .collect()
+}
+
 /// What has been said already, so repeats and long-task alerts come once each.
 #[derive(Default)]
 pub struct Said {
@@ -315,7 +333,26 @@ pub fn idle_secs() -> Option<u64> {
     }
 }
 
-/// Away: no input for 5 minutes (a locked screen gets none either).
+/// Whether the screen is locked (macOS; false elsewhere, where only the idle time tells).
+pub fn screen_locked() -> bool {
+    #[cfg(target_os = "macos")]
+    // SAFETY: a new dictionary this takes ownership of (Copy rule; null without a login session),
+    // read through Foundation's own accessors.
+    unsafe {
+        use objc2::{msg_send, rc::Retained, runtime::AnyObject};
+        #[link(name = "CoreGraphics", kind = "framework")]
+        extern "C" {
+            fn CGSessionCopyCurrentDictionary() -> *mut AnyObject;
+        }
+        let Some(d) = Retained::from_raw(CGSessionCopyCurrentDictionary()) else { return false };
+        let v: Option<Retained<AnyObject>> = msg_send![&*d, objectForKey: &*objc2_foundation::NSString::from_str("CGSSessionScreenIsLocked")];
+        return v.is_some_and(|v| msg_send![&*v, boolValue]);
+    }
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
+/// Away: no input for 5 minutes, or a locked screen.
 pub const AWAY_SECS: u64 = 300;
 
 #[cfg(test)]
@@ -323,7 +360,18 @@ mod tests {
     use super::*;
 
     fn sess(id: &str, state: &str, since: i64, started: i64) -> Session {
-        Session { state: state.into(), since, project: "web".into(), tool: String::new(), started, id: id.into(), prompt: "fix it".into(), transcript: String::new(), cwd: String::new(), root: String::new(), app: String::new() }
+        Session { state: state.into(), since, project: "web".into(), tool: String::new(), started, id: id.into(), prompt: "fix it".into(), ..Default::default() }
+    }
+
+    #[test]
+    fn what_came_after_you_left_goes_to_the_phone_once_that_is_known() {
+        let e = |kind: &'static str, session: &str| Event { kind, project: "web".into(), tool: String::new(), prompt: String::new(), secs: 0, title: String::new(), body: String::new(), session: session.into() };
+        // You last touched the computer at 100 s; five minutes later you count as away.
+        let mut held = vec![(90_000, e("done", "seen")), (160_000, e("done", "a")), (170_000, e("needs_you", "b")), (180_000, e("done", "c")), (190_000, e("needs_you", "d")), (200_000, e("limit", "open:overview"))];
+        let now = [sess("seen", "done", 90_000, 1), sess("a", "done", 158_000, 1), sess("b", "waiting", 169_000, 1), sess("c", "working", 260_000, 1), sess("d", "waiting", 250_000, 1)];
+        let sent: Vec<String> = missed(&mut held, 100_000, &now).into_iter().map(|e| e.session).collect();
+        assert_eq!(sent, ["a", "b", "open:overview"], "not what you saw, nor what went on since");
+        assert!(held.is_empty(), "once");
     }
 
     #[test]

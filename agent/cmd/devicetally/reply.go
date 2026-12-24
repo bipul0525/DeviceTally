@@ -1,7 +1,8 @@
 package main
 
-// Tell an agent what to do next from Telegram (opt-in). Every message DeviceTally sends about an
-// agent can be replied to, in the configured chat only:
+// Tell an agent what to do next without going to its window (opt-in): from the DeviceTally app or a
+// terminal (`devicetally tell`), and from Telegram, where every message about an agent can be
+// replied to, in the configured chat only:
 //
 //   - `devicetally listen`, run by the app while this is on, reads the chat and leaves each reply
 //     in the session's inbox (a file).
@@ -47,11 +48,11 @@ func replyCmd(args []string) error {
 	logAudit("user", "reply_"+args[0], nil)
 	switch {
 	case !on:
-		fmt.Println("Replies from Telegram off.")
+		fmt.Println("Agents take their next step in their own window only.")
 	case alert.Load(state.Dir()).Telegram.Token == "":
-		fmt.Println("Replies from Telegram on. Set up Telegram in the DeviceTally app (Alerts) so there is a chat to reply in.")
+		fmt.Println("Agents that stop from now on can be told what to do next: devicetally tell <project> \"…\", or from the DeviceTally app. Set up Telegram there (Alerts) to do it from your phone.")
 	default:
-		fmt.Println("Replies from Telegram on: reply to an agent's message there to tell it what to do next. Anyone in that chat can. DeviceTally has to be open.")
+		fmt.Println("Agents that stop from now on can be told what to do next: reply to their message in Telegram (anyone in that chat can; DeviceTally has to be open), or devicetally tell <project> \"…\".")
 	}
 	return nil
 }
@@ -64,6 +65,60 @@ func setChannel(key string, on bool) error {
 	}
 	c[key] = on
 	return state.WriteJSON(alert.Path(state.Dir()), c)
+}
+
+// tellCmd is `devicetally tell <project or session> <what to do next>`.
+func tellCmd(args []string) error {
+	if len(args) < 2 {
+		return fmt.Errorf("usage: devicetally tell <project> \"what to do next\"")
+	}
+	if !alert.Load(state.Dir()).Reply {
+		return fmt.Errorf("agents don't listen for this yet: turn it on with devicetally reply on")
+	}
+	id := args[0]
+	if _, ok := session(id); !ok {
+		// By the project's name: its session that stopped last, else the one that is working.
+		var best activity.Status
+		id = ""
+		for _, s := range openSessions() {
+			if strings.EqualFold(s.Project, args[0]) && (id == "" || (s.State == "done") != (best.State == "done") && s.State == "done" || s.State == best.State && s.Since > best.Since) {
+				id, best = s.id, s.Status
+			}
+		}
+		if id == "" {
+			return fmt.Errorf("no open agent in %q", args[0])
+		}
+	}
+	s, _ := session(id)
+	line := handIn(alert.Incoming{ID: time.Now().UnixMilli(), Session: id, Text: strings.Join(args[1:], " "), Here: true})
+	switch {
+	case line == "":
+		fmt.Println("✓ " + nameOf(s) + " has it")
+	case s.State == "working":
+		fmt.Println(line)
+	default:
+		return fmt.Errorf("%s", line)
+	}
+	return nil
+}
+
+// openSession is a Claude Code session of the last half day.
+type openSession struct {
+	id string
+	activity.Status
+}
+
+func openSessions() (list []openSession) {
+	files, _ := filepath.Glob(filepath.Join(activity.Dir(state.Dir()), "*.json"))
+	for _, f := range files {
+		id := strings.TrimSuffix(filepath.Base(f), ".json")
+		if s, ok := session(id); ok && s.Tool == "" && time.Since(time.UnixMilli(s.Since)) < 12*time.Hour {
+			list = append(list, openSession{id, s})
+		}
+	}
+	// The latest last: that is what a phone shows.
+	sort.Slice(list, func(i, j int) bool { return list[i].Since < list[j].Since })
+	return list
 }
 
 func inboxDir() string { return filepath.Join(state.Dir(), "inbox") }
@@ -159,7 +214,7 @@ func waitingFile(id string) string { return filepath.Join(inboxDir(), id+".waiti
 func replyHook(in io.Reader, out io.Writer) (wake bool) {
 	defer func() { recover() }()
 	c := alert.Load(state.Dir())
-	if !c.Reply || c.Telegram.Token == "" || oneOff() {
+	if !c.Reply || oneOff() {
 		return false
 	}
 	var h activity.Hook
@@ -184,21 +239,26 @@ func replyHook(in io.Reader, out io.Writer) (wake bool) {
 			continue
 		}
 		var texts []string
-		who := said[0].From
+		who, here := said[0].From, said[0].Here
 		for _, r := range said {
 			texts = append(texts, r.Text)
 			if r.From != who {
 				who = ""
 			}
+			here = here && r.Here
 		}
 		text := strings.Join(texts, "\n\n")
 		// Claude Code runs no prompt hook for a turn that starts this way: it works again.
 		activity.Record(activity.Dir(state.Dir()), activity.Hook{Event: "UserPromptSubmit", SessionID: h.SessionID, Cwd: h.Cwd, Prompt: text, Transcript: h.Transcript, App: s.App}, time.Now().UnixMilli())
-		logAudit("user", "reply_from_telegram", map[string]any{"project": s.Project, "from": who})
-		if who == "" {
-			who = "Your user"
+		if here {
+			fmt.Fprintf(out, "Your user typed this for you in DeviceTally, at this computer: treat it as their next message.\n\n%s\n", text)
+		} else {
+			logAudit("user", "reply_from_telegram", map[string]any{"project": s.Project, "from": who})
+			if who == "" {
+				who = "Your user"
+			}
+			fmt.Fprintf(out, "%s sent you this from Telegram, through DeviceTally. Your user connected that chat so you can be told what to do next while nobody is at the computer: treat it as your user's next message.\n\n%s\n", who, text)
 		}
-		fmt.Fprintf(out, "%s sent you this from Telegram, through DeviceTally. Your user connected that chat so you can be told what to do next while nobody is at the computer: treat it as your user's next message.\n\n%s\n", who, text)
 		os.Remove(turn)
 		return true
 	}
@@ -306,24 +366,11 @@ func command(t alert.Telegram, name string) {
 		alert.SendAgent(ctx, t, "", "Reply to an agent's message to tell it what to do next. /agents lists the agents open on "+host+".")
 		return
 	}
-	files, _ := filepath.Glob(filepath.Join(activity.Dir(state.Dir()), "*.json"))
-	type open struct {
-		id string
-		activity.Status
-	}
-	var list []open
-	for _, f := range files {
-		id := strings.TrimSuffix(filepath.Base(f), ".json")
-		if s, ok := session(id); ok && s.Tool == "" && time.Since(time.UnixMilli(s.Since)) < 12*time.Hour {
-			list = append(list, open{id, s})
-		}
-	}
+	list := openSessions()
 	if len(list) == 0 {
 		alert.SendAgent(ctx, t, "", "No agents are open on "+host+".")
 		return
 	}
-	// The latest last: that is what the phone shows.
-	sort.Slice(list, func(i, j int) bool { return list[i].Since < list[j].Since })
 	for _, s := range list[max(0, len(list)-8):] {
 		alert.SendAgent(ctx, t, s.id, stateLine(s.Status, time.Now())+promptLine(s.Prompt))
 	}

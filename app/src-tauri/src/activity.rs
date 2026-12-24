@@ -26,6 +26,8 @@ pub struct Session {
     pub root: String, // the folder of its project: the repository `cwd` is in ("" = from an older tracker)
     #[serde(default)]
     pub app: String, // the app it runs in (macOS bundle identifier, else TERM_PROGRAM; "" = unknown)
+    #[serde(default)]
+    pub seen: bool, // taken off the lists (×, or gone to when finished) until it does something new
 }
 
 impl Session {

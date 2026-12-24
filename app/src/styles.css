@@ -621,6 +621,13 @@ html[data-os='mac'] .side { background: transparent; padding-top: 50px; }
 .side button[aria-selected='true'] svg { color: var(--fg); }
 .side .badge { margin-left: auto; min-width: 18px; text-align: center; background: color-mix(in srgb, var(--c-wait) 22%, transparent); color: var(--fg); border-radius: 9px; font-size: 11px; padding: 0 5px; font-weight: 600; }
 .side-foot { margin-top: auto; display: grid; gap: 1px; padding-top: 12px; }
+/* Groups of the sidebar, headed as macOS sidebars are. */
+.side-group { display: grid; gap: 1px; }
+.side-group + .side-group { margin-top: 10px; }
+.side-head { font-size: 11px; font-weight: 600; color: var(--faint); padding: 0 9px 3px; }
+/* A screen that has something to say: a dot at the end of its row (red: act now, amber: look). */
+.side-note { margin-left: auto; width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.side-note.bad { background: var(--c-bad); } .side-note.warn { background: var(--c-wait); }
 .side-sep { height: 1px; background: var(--hair); margin: 8px 8px; }
 .shell > main { background: var(--win); overflow-y: auto; height: 100vh; min-width: 0; }
 .main { background: var(--win); min-height: 100vh; display: flex; flex-direction: column; }
@@ -719,6 +726,14 @@ details > summary::-webkit-details-marker { display: none; }
 
 /* Rows */
 .agent-row { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 9px; align-items: center; padding: 5px 0; }
+/* A stopped agent: its last word, and the line that tells it what to do next. */
+.agent-row.ready { grid-template-columns: 14px minmax(0, 1fr) minmax(200px, 42%) 128px; }
+.agent-row.ready.plain { grid-template-columns: 14px minmax(0, 1fr) auto; }
+.agent-row.ready .in { width: 100%; height: 28px; }
+.agent-row.ready .t { display: inline-flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.agent-row.ready .link-btn { font-size: 14px; line-height: 1; padding: 2px 4px; }
+.row-acts { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; }
+.btn.small { height: 20px; padding: 0 8px; font-size: 11px; border-radius: 6px; color: var(--fg); }
 .agent-row .what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-row .what small { color: var(--muted); margin-left: 7px; font-size: 12px; }
 .agent-row .t { color: var(--muted); font-size: 12px; }

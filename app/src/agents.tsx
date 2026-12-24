@@ -3,15 +3,15 @@
 // doing (its tool, files, skills) is read here and shown here only; it is never uploaded.
 import { invoke } from '@tauri-apps/api/core'
 import { useEffect, useState } from 'preact/hooks'
-import { Card, Chip, Empty, Lanes, merge, Meter, inkRamp, INK_BAR, PAUSE, Share, Stat, StateMark, short, span, STATE_COLOR, type Lane, type Seg } from './ui'
+import { Card, Chip, Empty, dayStart, Lanes, late, merge, Meter, inkRamp, INK_BAR, PAUSE, Share, Stat, StateMark, short, span, STATE_COLOR, type Lane, type Seg } from './ui'
 import { RankRows, WeekRibbons } from './charts'
 import { Interruptions } from './permissions'
 import { modelName } from './brands'
 
-export type Live = { id: string; state: 'working' | 'waiting' | 'done'; since: number; started: number; project: string; tool: string; prompt: string; app?: string; cwd?: string }
+export type Live = { id: string; state: 'working' | 'waiting' | 'done'; since: number; started: number; project: string; tool: string; prompt: string; app?: string; cwd?: string; seen?: boolean }
 type Change = { at: number; id: string; project: string; tool: string; state: string }
 type Receipt = { tool_calls: number; files: number; lines_added: number; lines_removed: number; cost_usd: number; uncommitted: number | null; tests?: string; edits_after?: number; said?: string }
-export type Finished = { at: number; took: number; project: string; tool: string; prompt: string; receipt?: Receipt | null }
+export type Finished = { id?: string; at: number; took: number; project: string; tool: string; prompt: string; receipt?: Receipt | null }
 export type Detail = {
   model?: string; title?: string; context_tokens?: number; tool_calls?: number; compactions?: number
   tools?: { name: string; count: number }[]; files?: { path: string; edits: number }[]; skills?: string[]
@@ -25,7 +25,6 @@ export type Detail = {
 }
 
 const DAY = 86_400_000
-const startOfDay = (t: number) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime() }
 const toolName = (t: string) => (t === 'codex' ? 'Codex' : 'Claude Code')
 const place = (project: string, tool: string) => project || toolName(tool)
 const median = (v: number[]) => { if (!v.length) return 0; const s = [...v].sort((a, b) => a - b); return s[Math.floor(s.length / 2)] }
@@ -63,7 +62,7 @@ function useAgents(days: number) {
       const t = Date.now()
       setNow(t)
       invoke<Live[]>('activity').then(setLive, () => {})
-      invoke<Change[]>('agent_timeline', { since: startOfDay(t) - days * DAY }).then(setChanges, () => {}) // a day more: stretches still open at the start
+      invoke<Change[]>('agent_timeline', { since: dayStart(t) - days * DAY }).then(setChanges, () => {}) // a day more: stretches still open at the start
       invoke<Finished[]>('agent_history').then(setDone, () => {})
     }
     load()
@@ -102,18 +101,32 @@ export const proofText = (r?: Receipt | null) => !r ? '' : r.tests === 'passed' 
  *  with no receipt (Codex, or a transcript that was never read) is not known either way. */
 const changed = (f: Finished) => (f.receipt?.files ?? 0) > 0
 const unread = (f: Finished) => !f.receipt
-/** One whose tests failed, or ran before later edits: worth a look before trusting "done". */
-export const toCheck = (f: Finished) => changed(f) && (f.receipt?.tests === 'failed' || f.receipt?.tests === 'stale')
+/** One whose tests failed, or ran before later edits: worth a look before trusting "done". Until you
+ *  have looked (`checked`), or a later task in the same project had its tests pass. */
+export const toCheck = (f: Finished, all: Finished[], checked: string[]) => changed(f) && (f.receipt?.tests === 'failed' || f.receipt?.tests === 'stale')
+  && !checked.includes(keyOf(f)) && !all.some((g) => g.at > f.at && g.project === f.project && g.receipt?.tests === 'passed')
+const keyOf = (f: Finished) => `${f.id ?? ''}-${f.at}`
+/** The finished tasks you have looked at, kept on this computer; the window and the panel share them. */
+export function useChecked(): [string[], (f: Finished) => void] {
+  const read = () => { try { const v = JSON.parse(localStorage.getItem('dt-checked') ?? '[]'); return Array.isArray(v) ? v as string[] : [] } catch { return [] } }
+  const [list, set] = useState(read)
+  useEffect(() => {
+    const on = (e: StorageEvent) => e.key === 'dt-checked' && set(read())
+    window.addEventListener('storage', on)
+    return () => window.removeEventListener('storage', on)
+  }, [])
+  return [list, (f) => { const n = [...read(), keyOf(f)].slice(-300); set(n); try { localStorage.setItem('dt-checked', JSON.stringify(n)) } catch { /* until the window closes */ } }]
+}
 /** The tests' word on a finished task, as a badge. */
-const Proof = ({ r }: { r?: Receipt | null }) => (
+const Proof = ({ r, settled }: { r?: Receipt | null; settled?: boolean }) => (
   r?.tests === 'passed' ? <Chip color="var(--c-done)">Tests passed</Chip>
-    : r?.tests === 'failed' ? <Chip color="var(--c-bad)">Tests failed</Chip>
-      : r?.tests === 'stale' ? <Chip color="var(--c-wait)" title="The tests ran, and files were edited after that">Tests ran before {Math.max(1, r.edits_after ?? 1)} more {r.edits_after === 1 ? 'edit' : 'edits'}</Chip>
+    : r?.tests === 'failed' ? <Chip color={settled ? undefined : 'var(--c-bad)'} title={settled ? 'Looked at, or later tests in this project passed' : undefined}>Tests failed</Chip>
+      : r?.tests === 'stale' ? <Chip color={settled ? undefined : 'var(--c-wait)'} title={settled ? 'Looked at, or later tests in this project passed' : 'The tests ran, and files were edited after that'}>Tests ran before {Math.max(1, r.edits_after ?? 1)} more {r.edits_after === 1 ? 'edit' : 'edits'}</Chip>
         : <Chip title="No test command ran in this task">No tests run</Chip>
 )
 /** What the finished tasks come to, in one line: how many changed files, and how far the tests vouch for them. */
-export const doneLine = (list: Finished[]) => {
-  const work = list.filter(changed), check = work.filter(toCheck).length, passed = work.filter((f) => f.receipt?.tests === 'passed').length
+export const doneLine = (list: Finished[], check: number) => {
+  const work = list.filter(changed), passed = work.filter((f) => f.receipt?.tests === 'passed').length
   // Without a receipt nothing is known about a task: it is counted apart, never as "no files changed".
   const blind = list.filter(unread).length
   if (!work.length) return !list.length ? '' : blind === list.length ? `${list.length} finished` : `${list.length} finished, no files changed${blind ? ` in ${list.length - blind}` : ''}`
@@ -122,25 +135,29 @@ export const doneLine = (list: Finished[]) => {
 
 /** What got done, with its proof: the tasks that changed files first (the ones to check on top),
  *  each with what the tests say; the ones that only answered are folded under them. */
-function DoneList({ list, label, day }: { list: Finished[]; label: string; day?: boolean }) {
+function DoneList({ list, live, label, day }: { list: Finished[]; live: Live[]; label: string; day?: boolean }) {
   const [all, setAll] = useState(false)
+  const [checked, check] = useChecked()
   if (!list.length) return null
+  const look = (f: Finished) => toCheck(f, list, checked)
   // Shown as work: the ones that changed files, and the ones nothing is known about (Codex).
-  const work = list.filter((f) => changed(f) || unread(f)).sort((a, b) => Number(toCheck(b)) - Number(toCheck(a)) || b.at - a.at)
+  const work = list.filter((f) => changed(f) || unread(f)).sort((a, b) => Number(look(b)) - Number(look(a)) || b.at - a.at)
   const talk = list.filter((f) => !changed(f) && !unread(f))
   const at = (f: Finished) => (day ? `${new Date(f.at).toLocaleDateString([], { weekday: 'short' })} ${clock(f.at)}` : clock(f.at))
   const some = all ? work : work.slice(0, 6)
   return (
-    <Card label={label} take={doneLine(list)}>
+    <Card label={label} take={doneLine(list, list.filter(look).length)}>
       {work.length > 0 && (
         <div class="rows done-rows">
           {some.map((f, i) => (
             <div class="agent-row" key={i} title={f.receipt?.said || undefined}>
-              <StateMark state={toCheck(f) ? 'waiting' : 'done'} />
+              <StateMark state={look(f) ? 'waiting' : 'done'} />
               <span class="what"><b>{place(f.project, f.tool)}</b>{f.prompt && <small>{f.prompt}</small>}</span>
               <span class="t num">{f.receipt
-                ? <><Proof r={f.receipt} />{f.receipt.files} {f.receipt.files === 1 ? 'file' : 'files'}{(f.receipt.lines_added || f.receipt.lines_removed) ? ` · +${f.receipt.lines_added} −${f.receipt.lines_removed}` : ''}{f.receipt.uncommitted ? ` · ${f.receipt.uncommitted} not committed` : ''} · </>
-                : <Chip title="What it changed was not read: a Codex task, or its transcript was gone before DeviceTally looked">No receipt</Chip>}{f.took > 0 && `${span(f.took)} · `}{at(f)}</span>
+                ? <><Proof r={f.receipt} settled={!look(f)} />{f.receipt.files} {f.receipt.files === 1 ? 'file' : 'files'}{(f.receipt.lines_added || f.receipt.lines_removed) ? ` · +${f.receipt.lines_added} −${f.receipt.lines_removed}` : ''}{f.receipt.uncommitted ? ` · ${f.receipt.uncommitted} not committed` : ''} · </>
+                : <Chip title="What it changed was not read: a Codex task, or its transcript was gone before DeviceTally looked">No receipt</Chip>}{f.took > 0 && `${span(f.took)} · `}{at(f)}
+                {look(f) && <span class="row-acts">{live.some((l) => l.id === f.id) && <Jump l={live.find((l) => l.id === f.id)!} then={() => check(f)} />}
+                  <button class="btn small" title="You have looked at it: off the ones to check" onClick={() => check(f)}>Checked</button></span>}</span>
             </div>
           ))}
           {work.length > some.length && <button class="link-btn" onClick={() => setAll(true)}>{work.length - some.length} more</button>}
@@ -164,11 +181,11 @@ function DoneList({ list, label, day }: { list: Finished[]; label: string; day?:
 const STUCK = (st: NonNullable<Detail['stuck']>) => st.reason === 'same_failure' ? `${st.what} failed ${st.count} times in a row` : st.reason === 'loop' ? `${st.what} repeated ${st.count} times without a change` : 'No activity for a while'
 
 /** Brings the session's own window to the front (its editor or terminal). */
-function Jump({ l }: { l: Live }) {
+function Jump({ l, then }: { l: Live; then?: () => void }) {
   const [err, setErr] = useState('')
   if (!navigator.userAgent.includes('Mac')) return null
   return (
-    <button class="link-btn jump" title={err || 'Show the window this session runs in'} aria-label="Show the window this session runs in" onClick={() => invoke('focus_agent', { id: l.id }).then(() => setErr(''), (e) => setErr(String(e)))}>
+    <button class="link-btn jump" title={err || 'Show the window this session runs in'} aria-label="Show the window this session runs in" onClick={() => invoke('focus_agent', { id: l.id }).then(() => { setErr(''); then?.() }, (e) => setErr(String(e)))}>
       <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3H3.5A1.5 1.5 0 0 0 2 4.5v8A1.5 1.5 0 0 0 3.5 14h8a1.5 1.5 0 0 0 1.5-1.5V10M9 2h5v5M14 2L7.5 8.5" /></svg>
     </button>
   )
@@ -240,9 +257,52 @@ export function AwayRecap() {
   )
 }
 
+/** What an agent said, without its Markdown marks. */
+const words = (s?: string) => (s ?? '').replace(/\*\*|__|`|(^|\s)(#{1,6}|>)(?=\s)/g, ' ').replace(/\s+/g, ' ').trim()
+
+/** The agents that have stopped: what each said last, and a line to tell it what to do next without
+ *  going to its window. × (or Go) takes one off until it does something new, here and on the notch. */
+function Ready({ list, done, now }: { list: Live[]; done: Finished[]; now: number }) {
+  const [on, setOn] = useState<boolean | null>(null)
+  const [text, setText] = useState<Record<string, string>>({})
+  const [said, setSaid] = useState<Record<string, string>>({}) // what came of it, per agent
+  const [gone, setGone] = useState<string[]>([])
+  useEffect(() => { invoke<{ reply?: boolean }>('get_channels').then((c) => setOn(!!c.reply), () => setOn(false)) }, [])
+  const shown = list.filter((l) => !gone.includes(l.id + l.since))
+  if (!shown.length || on === null) return null
+  const off = (l: Live) => setGone([...gone, l.id + l.since])
+  const tell = (l: Live) => (e: Event) => {
+    e.preventDefault()
+    const t = (text[l.id] ?? '').trim()
+    if (!t) return
+    setSaid({ ...said, [l.id]: 'Handing it over…' })
+    invoke<string>('tell_agent', { id: l.id, text: t }).then((line) => { setText((v) => ({ ...v, [l.id]: '' })); setSaid((v) => ({ ...v, [l.id]: line || 'It has it.' })) }, (err) => setSaid((v) => ({ ...v, [l.id]: String(err) })))
+  }
+  return (
+    <Card label="Ready for what's next" take={`${shown.length} ${shown.length === 1 ? 'agent has' : 'agents have'} stopped`}
+      right={!on ? <button class="btn" title="Lets agents take their next step from here, and from Telegram once that is set up (Alerts)" onClick={() => invoke('set_telegram_reply', { on: true }).then(() => setOn(true), (e) => setSaid({ '': String(e) }))}>Answer them from here</button> : undefined}>
+      {said[''] && <div class="notice bad" role="alert"><span>{said['']}</span></div>}
+      <div class="rows">
+        {shown.map((l) => {
+          const last = done.find((f) => f.id === l.id)
+          return (
+            <div class={`agent-row ready${on ? '' : ' plain'}`} key={l.id}>
+              <StateMark state="done" />
+              <span class="what" title={last?.receipt?.said || l.prompt}><b>{place(l.project, l.tool)}</b><small>{said[l.id] || words(last?.receipt?.said) || l.prompt}</small></span>
+              {on && !l.tool && <form onSubmit={tell(l)}><input class="in" aria-label={`Tell ${place(l.project, l.tool)} what to do next`} placeholder="What should it do next?" value={text[l.id] ?? ''} onInput={(e) => setText({ ...text, [l.id]: e.currentTarget.value })} /></form>}
+              <span class="t num">{span(now - l.since)}<Jump l={l} then={() => off(l)} />
+                <button class="link-btn" title="Off this list until it does something new" aria-label={`Take ${place(l.project, l.tool)} off this list`} onClick={() => { off(l); invoke('glance_hide', { id: l.id }) }}>×</button></span>
+            </div>
+          )
+        })}
+      </div>
+    </Card>
+  )
+}
+
 export function AgentsTab() {
   const { live, changes, done, now } = useAgents(1)
-  const today = startOfDay(now)
+  const today = dayStart(now), night = late(now)
   const segs = stretches(changes, live, today, now)
   const first = Math.min(...segs.map((s) => s.from), now - 3600_000)
   const from = Math.max(today, first - 15 * 60_000)
@@ -263,17 +323,18 @@ export function AgentsTab() {
         <div class="strip-stats">
           <Stat value={working.length} label="Working" tone={STATE_COLOR.working} />
           <Stat value={waiting.length} label="Need you" tone={STATE_COLOR.waiting} />
-          <Stat value={finished.length} label="Done today" tone={STATE_COLOR.done} />
+          <Stat value={finished.length} label={night ? 'Done since yesterday morning' : 'Done today'} tone={STATE_COLOR.done} />
           <Stat value={sum('waiting') ? span(sum('waiting')) : '0'} label="You kept them waiting" title="Time agents spent waiting for your answer today" />
         </div>
       </Card>
       {(waiting.length > 0 || working.length > 0) && <div class="grid2 agent-grid">{[...waiting, ...working].map((l) => <AgentCard key={l.id} l={l} d={detail[l.id]} now={now} />)}</div>}
-      <Card label="Today, by project" take={lanes.length ? `${span(sum('working'))} of agent work in ${lanes.length} ${lanes.length === 1 ? 'project' : 'projects'}${lanes.length > 1 ? `, most in ${busiest}` : ''}` : undefined}
+      <Ready list={live.filter((l) => l.state === 'done' && !l.seen && now - l.since < DAY / 2)} done={done} now={now} />
+      <Card label={night ? 'Since yesterday morning, by project' : 'Today, by project'} take={lanes.length ? `${span(sum('working'))} of agent work in ${lanes.length} ${lanes.length === 1 ? 'project' : 'projects'}${lanes.length > 1 ? `, most in ${busiest}` : ''}` : undefined}
         right={<span class="legend"><span><i class="dot" style={{ background: STATE_COLOR.working }} />Working</span><span><i class="dot" style={{ background: STATE_COLOR.waiting }} />Waiting for you</span><span><StateMark state="done" size={10} />&nbsp;Done</span></span>}>
         {lanes.length ? <Lanes lanes={lanes} from={from} to={now} /> : <Empty><StateMark state="idle" size={24} />No agent has run today.</Empty>}
         {longest && longest.took > 0 && <span class="stat-label">Longest task: {place(longest.project, longest.tool)}, {span(longest.took)}</span>}
       </Card>
-      <DoneList list={finished} label="Done today" />
+      <DoneList list={finished} live={live} label={night ? 'Done since yesterday morning' : 'Done today'} />
     </div>
   )
 }
@@ -339,7 +400,7 @@ export function WeekTab({ cost }: { cost: number | null }) {
           <RankRows items={projects.map((x) => ({ key: x.p, label: x.p, value: x.w, text: x.q ? `${span(x.w)} · waited ${span(x.q)}` : span(x.w), title: `${x.p}: worked ${span(x.w)}${x.q ? `, waited for you ${span(x.q)}` : ''}` }))} />
         </Card>
       </div>
-      <DoneList list={finished} label="What got done" day />
+      <DoneList list={finished} live={live} label="What got done" day />
       <Interruptions />
     </div>
   )

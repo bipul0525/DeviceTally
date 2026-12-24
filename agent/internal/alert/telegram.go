@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -113,6 +114,7 @@ type Incoming struct {
 	Session string
 	Text    string
 	From    string
+	Here    bool // typed at this computer (`devicetally tell`), not in the chat
 }
 
 var (
@@ -225,7 +227,7 @@ func take(t Telegram, dir string, u update) bool {
 			}
 			toast("“" + text + "” sent")
 			say(t, "editMessageReplyMarkup", map[string]any{"chat_id": t.Chat, "message_id": cb.Message.ID}) // one press is enough
-			go reply(t, cb.Message.ID, Incoming{u.ID, session, text, cb.From.name()})
+			go reply(t, cb.Message.ID, Incoming{ID: u.ID, Session: session, Text: text, From: cb.From.name()})
 			return true
 		}
 		// A button that answers a request: Allow, Deny or an option's number.
@@ -269,7 +271,7 @@ func take(t Telegram, dir string, u update) bool {
 	}
 	if OnReply != nil {
 		session, _ := strings.CutPrefix(what, "session:")
-		go reply(t, m.ID, Incoming{u.ID, session, text, m.From.name()})
+		go reply(t, m.ID, Incoming{ID: u.ID, Session: session, Text: text, From: m.From.name()})
 	}
 	return true
 }
@@ -376,4 +378,44 @@ func Problem(err error) string {
 		return "The bot can't write in this chat. Add it to the group, or send it a message first."
 	}
 	return "Telegram can't be reached right now."
+}
+
+// Chat is a Telegram chat the bot has heard from.
+type Chat struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// Chats lists the chats the bot was added to or written to lately, the latest first, for setting
+// one up without looking its number up by hand. Nothing is marked as read.
+func Chats(ctx context.Context, token string) ([]Chat, error) {
+	type chat struct {
+		ID    int64  `json:"id"`
+		Title string `json:"title"`
+		First string `json:"first_name"`
+	}
+	type in struct {
+		Chat chat `json:"chat"`
+	}
+	var updates []struct {
+		Message *in `json:"message"`
+		Added   *in `json:"my_chat_member"`
+	}
+	if err := telegram(ctx, token, "getUpdates", map[string]any{"timeout": 0, "allowed_updates": []string{"message", "my_chat_member", "callback_query"}}, &updates); err != nil {
+		return nil, errors.New(Problem(err))
+	}
+	list, had := []Chat{}, map[int64]bool{}
+	for i := len(updates) - 1; i >= 0; i-- {
+		for _, m := range []*in{updates[i].Message, updates[i].Added} {
+			if m != nil && !had[m.Chat.ID] {
+				had[m.Chat.ID] = true
+				name := m.Chat.Title
+				if name == "" {
+					name = m.Chat.First
+				}
+				list = append(list, Chat{strconv.FormatInt(m.Chat.ID, 10), name})
+			}
+		}
+	}
+	return list, nil
 }

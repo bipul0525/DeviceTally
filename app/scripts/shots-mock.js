@@ -53,7 +53,8 @@
   const live = shot.mock === 'empty' ? [] : [
     { id: 's1', state: 'working', since: now - 6 * 60_000, started: now - 6 * 60_000, project: 'api', tool: '', prompt: 'Fix the flaky login test', cwd: '/work/api', app: 'com.microsoft.VSCode' },
     { id: 's3', state: 'waiting', since: now - 3 * 60_000, started: now - 14 * 60_000, project: 'mobile', tool: '', prompt: 'Camera upload for the profile screen', cwd: '/work/mobile', app: 'com.mitchellh.ghostty' },
-    { id: 's2', state: 'done', since: now - 40 * 60_000, started: now - 52 * 60_000, project: 'web-app', tool: '', prompt: 'Add rate limits', cwd: '/work/web-app', app: 'com.microsoft.VSCode' },
+    { id: 'f1', state: 'done', since: now - 60 * 60_000, started: now - 72 * 60_000, project: 'web-app', tool: '', prompt: 'Add rate limits', cwd: '/work/web-app', app: 'com.microsoft.VSCode' },
+    { id: 'f5', state: 'done', since: now - 40 * 60_000, started: now - 52 * 60_000, project: 'docs', tool: '', prompt: 'Install guide', cwd: '/work/docs', app: 'com.microsoft.VSCode' },
   ]
   const stats = { cpu: 31.5, mem_used: 11.2e9, mem_total: 16e9, disk_free: 212e9, disk_total: 494e9, net_down: 5.2e5, net_up: 7.1e4, net_total_down: 9.8e9, net_total_up: 1.2e9, battery: 78, charging: false, cpu_temp: 58, uptime: 3 * 86400 + 5 * 3600, net_iface: 'en0', local_ip: '192.168.1.24', battery_health: 91, battery_cycles: 212, battery_watts: 14.2, battery_minutes: 265 }
   // Three computers: this one, one that is on and a version behind, one switched off since yesterday.
@@ -102,7 +103,7 @@
     quality_drift: ({ days }) => drift(days || 30),
     recent_projects: () => ['web-app', 'api', 'design-sys', 'mobile'],
     tracking_status: () => ({}), local_build: () => '', update_available: () => null, away_recap: () => null, get_auto_update: () => true, get_dock: () => false,
-    get_notice_place: () => '', get_notch_hover: () => 'normal', get_shell_hook: () => ({ on: true, over: 30 }), get_menubar: () => ({ alerts: { done_banner: true, done_sound_on: true, wait_banner: true, wait_sound_on: true, done_sound: 'Glass', wait_sound: 'Ping', min_seconds: 20 } }), get_channels: () => ({}), get_alerts: () => ({ rules: {}, quiet_on: false, quiet_from: '22:00', quiet_to: '08:00', phone_when_away: true, repeat_min: 0, long_min: 0, limit_pct: 80, digest_at: '' }),
+    get_notice_place: () => '', get_notch_hover: () => 'normal', get_shell_hook: () => ({ on: true, over: 30 }), get_menubar: () => ({ alerts: { done_banner: true, done_sound_on: true, wait_banner: true, wait_sound_on: true, done_sound: 'Glass', wait_sound: 'Ping', min_seconds: 20 } }), get_channels: () => (shot.mock === 'solo' ? { telegram: { token: 'x', chat: '-1' } } : { telegram: { token: 'x', chat: '-1' }, approve: true, reply: true }), telegram_status: () => '', get_alerts: () => ({ rules: shot.mock === 'solo' ? {} : { '': { done: { banner: true, sound: true, phone: true }, waiting: { banner: true, sound: true, phone: true }, long: { banner: false, sound: false, phone: false }, limit: { banner: true, sound: false, phone: false } } }, quiet_on: false, quiet_from: '22:00', quiet_to: '08:00', phone_when_away: true, repeat_min: 0, long_min: 0, limit_pct: 80, digest_at: '' }),
     access_status: () => ({ mac: true, folders: [{ name: 'Desktop', state: 'allowed' }], follows_spaces: true }),
     self_usage: () => [41e6, 0.6], limits_feed: () => true, list_sounds: () => ['Glass', 'Ping'], servers: () => [],
     // This computer: the System screen and the menu-bar panels.
@@ -111,7 +112,7 @@
     stats_history: () => Array.from({ length: 150 }, (_, i) => ({ t: now - (149 - i) * 2000, cpu: 14 + 22 * Math.abs(Math.sin(i / 9)) + rnd() * 8, down: 4e5 * (1 + Math.sin(i / 7)) + rnd() * 2e5, up: 6e4 + rnd() * 5e4, mem: 61 + 4 * Math.sin(i / 30), temp: 52 + 9 * Math.abs(Math.sin(i / 9)) })),
     top_processes: ({ by }) => [['node', 38.2, 1.9e9], ['Code Helper', 21.4, 2.6e9], ['Google Chrome', 9.8, 3.1e9], ['WindowServer', 6.1, 0.5e9], ['rust-analyzer', 4.4, 1.4e9]].map(([name, cpu, mem]) => ({ name, cpu, mem })).sort((a, b) => (by === 'mem' ? b.mem - a.mem : b.cpu - a.cpu)),
     net_details: () => ({ checks: [18, 22, 19, null, 21, 20, 24, 19], latency: 20.4, jitter: 2.1, dns: ['1.1.1.1', '192.168.1.1'], mac: 'a4:83:e7:00:00:00', total_down: 3.4e9, total_up: 0.41e9, reset: false }),
-    bundled_server_version: () => '1.1.1', permission_stats: () => ({ days: 7, asked: 0, per_day: [], rules: [], would_save: 0 }), my_audit: () => ({ entries: [] }),
+    tell_agent: () => '', glance_hide: () => null, bundled_server_version: () => '1.1.1', permission_stats: () => ({ days: 7, asked: 0, per_day: [], rules: [], would_save: 0 }), my_audit: () => ({ entries: [] }),
     storage_scan: () => scan, storage_history: () => ({ days: scan.days }),
     net_processes: () => [], public_ip: () => '203.0.113.7', lock_status: () => ({ locked: false, outdated: false, supported: true }), menubar_dark: () => true,
     'plugin:app|version': () => '2.6.0', 'plugin:autostart|is_enabled': () => true, 'plugin:event|listen': () => 1, 'plugin:event|unlisten': () => null,

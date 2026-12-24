@@ -196,6 +196,11 @@ export function Strip({ cells }: { cells: boolean[] }) {
 /** An empty screen: one shape and one line. */
 export const Empty = ({ children }: { children: ComponentChildren }) => <div class="empty">{children}</div>
 
+/** When "today" began for someone at work now: at midnight, or, before five in the morning, at five
+ *  the day before (a late evening isn't over at midnight). */
+export const late = (now: number) => new Date(now).getHours() < 5
+export const dayStart = (now: number) => { const d = new Date(now); if (late(now)) { d.setDate(d.getDate() - 1); d.setHours(5, 0, 0, 0) } else d.setHours(0, 0, 0, 0); return d.getTime() }
+
 export const median = (v: number[]) => { const s = [...v].sort((a, b) => a - b), n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : 0 }
 /** What a day usually comes to: the middle one of the days with any usage in the last 30 (`daily`,
  *  oldest first, ending today), today left out (it isn't over). Nothing is said on fewer than three

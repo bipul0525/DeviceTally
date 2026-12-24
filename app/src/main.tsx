@@ -339,6 +339,11 @@ function NoticeCard() {
     let agents: AgentRow[] | null = null
     if (n.kind?.startsWith('glance')) { try { agents = JSON.parse(n.body) as AgentRow[] } catch { agents = [] } }
     const LABEL: Record<string, string> = { waiting: 'Needs you', working: 'Working', done: 'Done' }
+    // Off this list: until it needs you, finishes or starts something new (DeviceTally keeps it).
+    const hideRow = (a: AgentRow) => (
+      <button class="isl-x" aria-label={`Take ${a.project || 'this agent'} off this list`} title={a.state === 'done' ? 'Take it off this list' : 'Take it off this list until it finishes or needs you'}
+        onClick={stop(() => invoke('glance_hide', { id: a.id }))}><Icon k="close" size={9} /></button>
+    )
     // Others wait behind this one (a permission prompt keeps the island until it is answered).
     const more = n.more ? <i class="isl-more" title={`${n.more} more ${n.more === 1 ? 'notice waits' : 'notices wait'} behind this one`}>+{n.more}</i> : null
     const controls = (
@@ -364,12 +369,20 @@ function NoticeCard() {
                   <span class="isl-row-text"><span>{a.project} in DeviceTally</span></span>
                   <button class="note-go" onClick={stop(() => invoke('card_action', { open: true }))}>Open<Icon k="jump" size={11} /></button>
                 </div>
+              ) : a.state === 'done_all' ? (
+                // The finished ones, as one row when there are many agents: clear them all at once.
+                <div class="isl-row" key="done_all">
+                  <StateBadge state="done" solo />
+                  <span class="isl-row-text"><b>{a.project}</b><span>Finished; listed in DeviceTally</span></span>
+                  <button class="note-go" title="Take the finished ones off this list" onClick={stop(() => invoke('glance_hide', { id: '' }))}>Clear</button>
+                </div>
               ) : (
                 <div class={mac ? 'isl-row go' : 'isl-row'} key={a.id} onClick={mac ? goNow(a.id) : undefined}>
                   <StateBadge state={a.state} solo />
                   <span class="isl-row-text"><b>{a.project || 'An agent'}</b>{a.prompt && <span>{a.prompt}</span>}</span>
                   <i class="isl-row-state">{LABEL[a.state]}</i>
                   {mac && goTo(a.id, a.project || 'this agent')}
+                  {hideRow(a)}
                 </div>
               ))}
             </div>
@@ -377,7 +390,7 @@ function NoticeCard() {
             <div class={agents[0] && mac ? 'isl-body go' : 'isl-body'} onClick={agents[0] && mac ? goNow(agents[0].id) : undefined}>
               {agents[0] && <StateBadge state={agents[0].state} solo />}
               <div class="pp-note-text"><b>{agents[0] ? agents[0].project || 'An agent' : n.title}</b><span>{agents[0] ? agents[0].prompt || LABEL[agents[0].state] : ''}</span></div>
-              {agents[0] && mac && <span class="isl-btns">{goTo(agents[0].id, agents[0].project || 'this agent')}</span>}
+              {agents[0] && <span class="isl-btns">{mac && goTo(agents[0].id, agents[0].project || 'this agent')}{hideRow(agents[0])}</span>}
             </div>
           )}
         </div></div>

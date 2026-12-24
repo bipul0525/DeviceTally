@@ -5,7 +5,9 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"devicetally/agent/internal/activity"
+	"devicetally/agent/internal/alert"
 	"devicetally/agent/internal/health"
 	"devicetally/agent/internal/netx"
 	"encoding/json"
@@ -69,7 +71,9 @@ Plan limits, alerts and the audit log
   devicetally alert send --event done|needs_you|long|limit|test [--channels telegram,ntfy,...]
                                       Send an alert to your own channels (set up in the app)
   devicetally approve on | off        Answer Claude Code's permission requests from your phone while away
-  devicetally reply on | off          Reply to an agent's message in your Telegram chat to tell it what to do next
+  devicetally reply on | off          Let agents that stop be told what to do next: by a reply to their message
+                                      in your Telegram chat, from the app, or with
+  devicetally tell <project> "…"      ... from any terminal, without going to the agent's window
   devicetally approve here on | off   ... or from a card on this computer, without going to the terminal
   devicetally audit [--verify]        What was paused, removed or changed here, with its chain check
   devicetally audit add --actor user|admin|app|tracker --action WORD [--detail JSON]
@@ -109,6 +113,15 @@ func main() {
 		return
 	case "listen":
 		err = listenCmd()
+	case "telegram-chats": // for the app's "Find chat"
+		var chats []alert.Chat
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if chats, err = alert.Chats(ctx, alert.Load(state.Dir()).Telegram.Token); err == nil {
+			json.NewEncoder(os.Stdout).Encode(chats)
+		}
+	case "tell":
+		err = tellCmd(os.Args[2:])
 	case "reply":
 		err = replyCmd(os.Args[2:])
 	case "statusline":

@@ -334,6 +334,11 @@ html[data-place='notch'] .pp-note:not(.hover):not(:hover) .pp-note-x:not(:focus-
 .isl-btns button.primary { background: #fff; color: #111; }
 .isl-btns button.primary:hover { background: rgb(255 255 255 / 0.86); }
 /* How many notices wait behind the one showing. */
+/* The notch list's ×: quiet until the row is under the pointer. */
+.isl-x { flex: none; display: grid; place-items: center; width: 20px; height: 20px; margin-left: 2px; border: 0; border-radius: 50%; background: none; color: rgb(255 255 255 / 0.38); padding: 0; }
+.isl-row:hover .isl-x, .isl-body:hover .isl-x { color: rgb(255 255 255 / 0.75); }
+.isl-x:hover { background: rgb(255 255 255 / 0.16); color: #fff; }
+.isl-btns .isl-x, .isl-btns .isl-x:hover { width: 20px; height: 20px; padding: 0; min-width: 0; border-radius: 50%; } .isl-btns .isl-x { background: none; }
 .isl-more { position: absolute; left: 0; font-style: normal; font-variant-numeric: tabular-nums; font-size: 10.5px; font-weight: 600; line-height: 16px; padding: 0 6px; border-radius: 999px; color: #fff; background: rgb(255 255 255 / 0.18); }
 /* A permission prompt with a long command: who asks and the buttons on the first row, the whole
    command below (up to four lines; the app sizes the island for them: `ask_lines`). */

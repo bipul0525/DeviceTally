@@ -11,7 +11,7 @@ type Route = { banner: boolean; sound: boolean; phone: boolean }
 type Rule = { done: Route; waiting: Route; long: Route; limit: Route }
 export type Studio = { rules: Record<string, Rule>; quiet_on: boolean; quiet_from: string; quiet_to: string; phone_when_away: boolean; repeat_min: number; long_min: number; limit_pct: number; digest_at: string }
 type Legacy = { done_banner: boolean; done_sound: string; done_sound_on: boolean; wait_banner: boolean; wait_sound: string; wait_sound_on: boolean; min_seconds: number; disk_alert: boolean }
-type Channels = { [k: string]: Record<string, string> | boolean | undefined; approve?: boolean; approve_here?: boolean }
+type Channels = { [k: string]: Record<string, string> | boolean | undefined; approve?: boolean; approve_here?: boolean; reply?: boolean }
 
 const OFF: Route = { banner: false, sound: false, phone: false }
 const EVENTS: [keyof Rule, string, string][] = [['done', 'Done', 'An agent finished'], ['waiting', 'Needs you', 'A permission or a question'], ['long', 'Long task', 'Still working after a while'], ['limit', 'Plan limit', 'Your plan limit is nearly used']]
@@ -105,19 +105,16 @@ export function AlertsTab() {
           </tbody>
         </table>
       </Card>
+      <Phone studio={st} base={base} save={save} />
       <div class="grid">
-        <Card span={6} label="Timing">
+        <Card span={6} label="On this computer">
           <div class="rows">
-            <Pick label="Say &quot;needs you&quot; again" value={st.repeat_min} options={[[0, 'Only once'], [2, 'Every 2 min'], [5, 'Every 5 min'], [10, 'Every 10 min']]} set={(v) => save({ ...st, repeat_min: v })} />
-            <Pick label="Long task after" value={st.long_min} options={[[0, 'Never'], [10, '10 min'], [20, '20 min'], [30, '30 min'], [60, '1 h']]} set={(v) => save({ ...st, long_min: v })} />
-            <Pick label="Plan limit at" value={st.limit_pct} options={[[0, 'Never'], [75, '75%'], [80, '80%'], [90, '90%'], [95, '95%']]} set={(v) => save({ ...st, limit_pct: v })} />
-            <div class="field"><span title="A summary of the day as a banner and on your phone: tasks done, agents' hours, time they waited for you">Daily summary</span>
-              <select value={st.digest_at} onChange={(e) => save({ ...st, digest_at: e.currentTarget.value })}>{[['', 'Off'], ['12:00', 'At 12:00'], ['17:00', 'At 17:00'], ['18:00', 'At 18:00'], ['19:00', 'At 19:00'], ['21:00', 'At 21:00']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></div>
             <div class="field"><span title="DeviceTally's own notifications: done, needs you, permission prompts. The small button on each notification changes this too.">Where notifications show</span>
               <select value={place} onChange={(e) => { const p = e.currentTarget.value; setPlace(p); invoke('set_notice_place', { place: p }) }}><option value="">{navigator.userAgent.includes('Mac') ? 'Under the notch (top centre)' : 'At the top centre'}</option><option value="side">At the top right</option></select></div>
             {navigator.userAgent.includes('Mac') && place !== 'side' && <div class="field"><label for="dt-notch-hover">List agents when the pointer rests on the notch<div class="hint" style={{ margin: 0 }}>Each running agent in a row; a press on a row goes to its window. A longer rest keeps it shut while you reach for the menu bar. Off: the notch only opens for a notice.</div></label>
               <select id="dt-notch-hover" value={hover} onChange={(e) => { const mode = e.currentTarget.value; setHover(mode); invoke('set_notch_hover', { mode }) }}>
                 <option value="quick">After a short rest</option><option value="normal">After a rest</option><option value="slow">After a long rest</option><option value="off">Off</option></select></div>}
+            <Sounds legacy={legacy} set={saveLegacy} />
             <div class="field"><span title="Shows a sample of DeviceTally's own notification where you chose above. Nothing is sent to your phone, and the permission sample answers nothing. Go takes you to your most recent agent's window.">Try a notification</span>
               <span class="btn-row">
                 <button class="btn" onClick={() => invoke('show_notice', { title: 'devicetally finished', body: 'A sample task · took 3 min · tests passed (test)', kind: 'agent' })}>Done</button>
@@ -125,13 +122,21 @@ export function AlertsTab() {
                 <button class="btn" onClick={() => invoke('show_notice', { title: 'devicetally needs you', body: 'A question from the agent (test)', kind: 'agent' })}>Needs you</button>
                 <button class="btn" onClick={() => invoke('show_notice', { title: 'devicetally wants to run Bash', body: 'npm test (a sample: Allow and Deny answer nothing)', kind: 'approve:0' })}>Permission</button>
               </span></div>
-            <Pick label="&quot;Done&quot; only for tasks over" value={legacy.min_seconds} options={[[0, 'Any length'], [20, '20 s'], [60, '1 min'], [300, '5 min']]} set={(v) => saveLegacy({ ...legacy, min_seconds: v })} />
           </div>
         </Card>
-        <Sounds legacy={legacy} set={saveLegacy} />
+        <Card span={6} label="Timing">
+          <div class="rows">
+            <Pick label="&quot;Done&quot; only for tasks over" value={legacy.min_seconds} options={[[0, 'Any length'], [20, '20 s'], [60, '1 min'], [300, '5 min']]} set={(v) => saveLegacy({ ...legacy, min_seconds: v })} />
+            <Pick label="Say &quot;needs you&quot; again" value={st.repeat_min} options={[[0, 'Only once'], [2, 'Every 2 min'], [5, 'Every 5 min'], [10, 'Every 10 min']]} set={(v) => save({ ...st, repeat_min: v })} />
+            <Pick label="Long task after" value={st.long_min} options={[[0, 'Never'], [10, '10 min'], [20, '20 min'], [30, '30 min'], [60, '1 h']]} set={(v) => save({ ...st, long_min: v })} />
+            <Pick label="Plan limit at" value={st.limit_pct} options={[[0, 'Never'], [75, '75%'], [80, '80%'], [90, '90%'], [95, '95%']]} set={(v) => save({ ...st, limit_pct: v })} />
+            <LimitsFeed />
+            <div class="field"><span title="A summary of the day as a banner and on your phone: tasks done, agents' hours, time they waited for you">Daily summary</span>
+              <select value={st.digest_at} onChange={(e) => save({ ...st, digest_at: e.currentTarget.value })}>{[['', 'Off'], ['12:00', 'At 12:00'], ['17:00', 'At 17:00'], ['18:00', 'At 18:00'], ['19:00', 'At 19:00'], ['21:00', 'At 21:00']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></div>
+          </div>
+        </Card>
       </div>
       {!navigator.userAgent.includes('Windows') && <Commands />}
-      <Phone studio={st} save={save} />
     </div>
   )
 }
@@ -163,8 +168,20 @@ function Commands() {
   )
 }
 
+/** Where the plan limits come from: Claude Code's status line. */
+function LimitsFeed() {
+  const [on, setOn] = useState(false)
+  useEffect(() => { invoke<boolean>('limits_feed').then(setOn, () => {}) }, [])
+  return (
+    <div class="field"><label for="dt-limits">Read plan limits<div class="hint" style={{ margin: 0 }}>From Claude Code's status line. Yours keeps showing.</div></label>
+      <input id="dt-limits" type="checkbox" checked={on} onChange={(e) => { const v = e.currentTarget.checked; setOn(v); invoke('set_limits_feed', { on: v }).catch(() => setOn(!v)) }} /></div>
+  )
+}
+
 function Pick({ label, value, options, set }: { label: string; value: number; options: [number, string][]; set: (v: number) => void }) {
-  return <div class="field"><span>{label}</span><select value={value} onChange={(e) => set(Number(e.currentTarget.value))}>{options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></div>
+  // A value from before these choices (15 s) is one of them, not an empty menu.
+  const all = options.some(([v]) => v === value) ? options : [...options, [value, `${value} s`] as [number, string]].sort((a, b) => a[0] - b[0])
+  return <div class="field"><span>{label}</span><select value={value} onChange={(e) => set(Number(e.currentTarget.value))}>{all.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></div>
 }
 
 function Sounds({ legacy, set }: { legacy: Legacy; set: (l: Legacy) => void }) {
@@ -177,33 +194,50 @@ function Sounds({ legacy, set }: { legacy: Legacy; set: (l: Legacy) => void }) {
         <button class="btn" title="Send a test alert" onClick={() => invoke('test_alert', { waiting })}>Test</button>
       </span></div>
   )
-  return <Card span={6} label="Sounds"><div class="rows">{one('Done', 'done_sound', false)}{one('Needs you, long task, limit', 'wait_sound', true)}</div></Card>
+  return <>{one('Sound of Done', 'done_sound', false)}{one('Sound of the others', 'wait_sound', true)}</>
 }
 
-/** Away from the desk: channels the computer sends to itself (no DeviceTally server involved). */
-function Phone({ studio, save }: { studio: Studio; save: (s: Studio) => void }) {
+/** Away from the desk: channels the computer sends to itself (no DeviceTally server involved), and
+ *  what you can answer from them. */
+function Phone({ studio, base, save }: { studio: Studio; base: Rule; save: (s: Studio) => void }) {
   const [ch, setCh] = useState<Channels | null>(null)
   const [test, setTest] = useState<Record<string, string>>({})
   const [open, setOpen] = useState('')
-  const [limits, setLimits] = useState<boolean | null>(null)
+  const [chats, setChats] = useState<{ id: string; name: string }[] | null>(null)
+  // Reading the chat: null = not running (yet), '' = fine, else what stands in its way.
+  const [reads, setReads] = useState<string | null>(null)
   useEffect(() => {
     invoke<Channels>('get_channels').then(setCh, () => setCh({}))
-    invoke<boolean>('limits_feed').then(setLimits, () => setLimits(false))
+    const look = () => invoke<string | null>('telegram_status').then(setReads, () => {})
+    look()
+    const t = setInterval(() => document.visibilityState === 'visible' && look(), 3000)
+    return () => clearInterval(t)
   }, [])
   if (!ch) return null
-  const put = (n: Channels) => { setCh(n); invoke('set_channels', { channels: n }) }
-  const field = (k: string, f: string) => (ch[k] as Record<string, string> | undefined)?.[f] ?? ''
-  const ready = (c: (typeof CHANNELS)[number]) => !!field(c.k, c.fields[0][0]).trim()
-  const count = CHANNELS.filter(ready).length
+  const field = (k: string, f: string, c = ch) => ((c[k] as Record<string, string> | undefined)?.[f] ?? '').trim()
+  const ready = (c: (typeof CHANNELS)[number], from = ch) => !!field(c.k, c.fields[0][0], from) && (c.k !== 'telegram' || !!field('telegram', 'chat', from))
+  const set = CHANNELS.filter((c) => ready(c))
+  // What reaches the phone at all, in any project.
+  const sent = EVENTS.filter(([ev]) => [base, ...Object.values(studio.rules)].some((r) => r[ev].phone))
+  const send = () => save({ ...studio, rules: { ...studio.rules, '': { ...base, done: { ...base.done, phone: true }, waiting: { ...base.waiting, phone: true } } } })
+  // The first channel set up gets something to say: Done and Needs you.
+  const put = (n: Channels) => { setCh(n); invoke('set_channels', { channels: n }); if (!sent.length && CHANNELS.some((c) => ready(c, n))) send() }
   const run = (k: string) => {
     setTest({ ...test, [k]: '…' })
     invoke('test_channel', { name: k }).then(() => setTest((t) => ({ ...t, [k]: 'Sent' })), (e) => setTest((t) => ({ ...t, [k]: String(e) })))
   }
+  const flip = (command: string, key: 'approve' | 'approve_here' | 'reply') => (e: { currentTarget: HTMLInputElement }) => {
+    const on = e.currentTarget.checked
+    invoke(command, { on }).then(() => { setCh({ ...ch, [key]: on }); if (on && key !== 'approve_here' && !sent.length) send() }, () => setCh({ ...ch }))
+  }
+  const names = set.map((c) => c.name).join(', ')
+  const telegram = !!field('telegram', 'token') && !!field('telegram', 'chat')
   return (
     <div class="grid">
-      <Card span={7} label="Away from the desk" take={count ? `${count} ${count === 1 ? 'channel' : 'channels'} set up` : 'Get alerts on your phone'}
-        right={<span class="head-controls"><label class="stat-label" for="dt-away" title="Phone alerts only while you're away: no keyboard or mouse for 5 minutes, or the screen locked">Only when I'm away</label>
+      <Card span={7} label="Away from the desk" take={!set.length ? 'Get alerts on your phone' : sent.length ? `${names} ${set.length === 1 ? 'gets' : 'get'} ${sent.map(([, l]) => l).join(', ')}` : `${names} ${set.length === 1 ? 'is' : 'are'} connected, but no alert goes there`}
+        right={<span class="head-controls"><label class="stat-label" for="dt-away" title="Phone alerts only while you're away: no keyboard or mouse for 5 minutes, or the screen locked. What came just after you left is sent then.">Only when I'm away</label>
           <input id="dt-away" class="sw" type="checkbox" checked={studio.phone_when_away} onChange={(e) => save({ ...studio, phone_when_away: e.currentTarget.checked })} /></span>}>
+        {set.length > 0 && !sent.length && <div class="notice"><span>Choose what to send in the table above, or start with the usual two.</span><button class="btn primary" onClick={send}>Send Done and Needs you</button></div>}
         <div class="rows">
           {CHANNELS.map((c) => (
             <div class="chan" key={c.k}>
@@ -213,10 +247,17 @@ function Phone({ studio, save }: { studio: Studio; save: (s: Studio) => void }) 
                 {ready(c) && <button class="btn" onClick={() => run(c.k)}>Test</button>}
                 <button class="btn" aria-expanded={open === c.k} onClick={() => setOpen(open === c.k ? '' : c.k)}>{open === c.k ? 'Done' : ready(c) ? 'Edit' : 'Set up'}</button>
               </span>
+              {open === c.k && c.k === 'telegram' && field('telegram', 'token') && !field('telegram', 'chat') && (
+                <div class="chan-fields" style={{ gridTemplateColumns: '1fr auto' }}>
+                  <span class="hint" style={{ margin: 0, alignSelf: 'center' }}>{chats === null ? 'Add the bot to your group, or write to it. Then:' : chats.length ? 'Which one?' : 'Nothing yet. Add the bot to the group (or send it a message), then try again.'}</span>
+                  <span class="btn-row">{(chats ?? []).slice(0, 4).map((x) => <button class="btn" key={x.id} onClick={() => { setChats(null); put({ ...ch, telegram: { ...(ch.telegram as Record<string, string>), chat: x.id } }) }}>{x.name || x.id}</button>)}
+                    <button class="btn" onClick={() => invoke<{ id: string; name: string }[]>('telegram_chats').then(setChats, (e) => setTest((t) => ({ ...t, telegram: String(e) })))}>Find chat</button></span>
+                </div>
+              )}
               {open === c.k && (
                 <div class="chan-fields" style={c.fields.length === 1 ? { gridTemplateColumns: '1fr' } : undefined}>
                   {c.fields.map(([f, ph, type]) => (
-                    <input key={f} class="in" {...({ type: type ?? 'text' } as object)} aria-label={`${c.name}: ${ph}`} placeholder={ph} value={field(c.k, f)}
+                    <input key={f} class="in" {...({ type: type ?? 'text' } as object)} aria-label={`${c.name}: ${ph}`} placeholder={ph} value={(ch[c.k] as Record<string, string> | undefined)?.[f] ?? ''}
                       onInput={(e) => setCh({ ...ch, [c.k]: { ...(ch[c.k] as Record<string, string> ?? {}), [f]: e.currentTarget.value } })}
                       onBlur={() => put(ch)} />
                   ))}
@@ -226,16 +267,15 @@ function Phone({ studio, save }: { studio: Studio; save: (s: Studio) => void }) 
           ))}
         </div>
       </Card>
-      <Card span={5} label="From Claude Code">
+      <Card span={5} label="Answer your agents">
         <div class="rows">
-          <div class="field"><label for="dt-limits">Plan limits<div class="hint" style={{ margin: 0 }}>Your 5-hour and weekly limits, from Claude Code's statusline. Yours keeps working.</div></label>
-            <input id="dt-limits" type="checkbox" checked={!!limits} onChange={(e) => { const on = e.currentTarget.checked; setLimits(on); invoke('set_limits_feed', { on }).catch(() => setLimits(!on)) }} /></div>
-          <div class="field"><label for="dt-approve-here">Approve here<div class="hint" style={{ margin: 0 }}>A permission prompt shows as a card with Allow and Deny, over whatever you're in. You can still answer in the terminal or the editor. With the phone switch on, it moves to your phone when you leave.</div></label>
-            <input id="dt-approve-here" type="checkbox" checked={!!ch.approve_here}
-              onChange={(e) => { const on = e.currentTarget.checked; invoke('set_approve_here', { on }).then(() => setCh({ ...ch, approve_here: on })) }} /></div>
-          <div class="field"><label for="dt-approve">Approve from the phone<div class="hint" style={{ margin: 0 }}>While you're away (5 minutes without touching this computer), a permission prompt goes to Telegram or ntfy and the agent waits for your answer, up to 30 minutes. Back at the computer, it asks you there.</div></label>
-            <input id="dt-approve" type="checkbox" disabled={!field('telegram', 'token') && !field('ntfy', 'topic')} checked={!!ch.approve}
-              onChange={(e) => { const on = e.currentTarget.checked; invoke('set_phone_approve', { on }).then(() => setCh({ ...ch, approve: on })) }} /></div>
+          <div class="field"><label for="dt-approve-here">Permissions, on this computer<div class="hint" style={{ margin: 0 }}>A card with Allow and Deny, over whatever you're in. The agent's own window asks too.</div></label>
+            <input id="dt-approve-here" type="checkbox" checked={!!ch.approve_here} onChange={flip('set_approve_here', 'approve_here')} /></div>
+          <div class="field"><label for="dt-approve">Permissions, from the phone<div class="hint" style={{ margin: 0 }}>While you're away, Allow and Deny go to {telegram ? 'Telegram' : 'Telegram or ntfy'}.{telegram && ' Type instead, and it is denied and told that.'}</div></label>
+            <input id="dt-approve" type="checkbox" disabled={!telegram && !field('ntfy', 'topic')} checked={!!ch.approve} onChange={flip('set_phone_approve', 'approve')} /></div>
+          <div class="field"><label for="dt-reply">What to do next, from Telegram<div class="hint" style={{ margin: 0 }}>Reply to a message about an agent and it goes on with that. Its questions come with their options; <span class="mono">/agents</span> lists what is open. {telegram ? <>Anyone in that chat can do this.</> : <>Set up Telegram first.</>}</div>
+            {ch.reply && telegram && <Chip color={reads ? 'var(--c-wait)' : reads === '' ? 'var(--c-done)' : undefined}>{reads || (reads === '' ? 'Reading the chat' : 'Starting…')}</Chip>}</label>
+            <input id="dt-reply" type="checkbox" disabled={!telegram} checked={!!ch.reply} onChange={flip('set_telegram_reply', 'reply')} /></div>
         </div>
       </Card>
     </div>

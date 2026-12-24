@@ -6,9 +6,9 @@ import { invoke } from '@tauri-apps/api/core'
 import { getVersion } from '@tauri-apps/api/app'
 import type { ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { AwayRecap, proofText, stretches, toCheck, type Detail, type Finished, type Live } from './agents'
+import { AwayRecap, proofText, stretches, toCheck, useChecked, type Detail, type Finished, type Live } from './agents'
 import { BatteryGlyph, DotStrip, Mirror, RankRows, Rings, Tile, Trend } from './charts'
-import { Chip, INK_BAR, Logo, merge, Meter, PAUSE, StateMark, short, span } from './ui'
+import { Chip, dayStart, INK_BAR, late, Logo, merge, Meter, PAUSE, StateMark, short, span } from './ui'
 import { freeable } from './storage'
 
 export type Stats = {
@@ -200,6 +200,7 @@ function AgentTile({ l, d, segs, now }: { l: Live; d?: Detail; segs: Stretch[]; 
 function AgentPanel() {
   const [live, setLive] = useState<Live[] | null>(null)
   const [log, setLog] = useState<Finished[]>([])
+  const [checked] = useChecked()
   const [changes, setChanges] = useState<Changes>([])
   const [detail, setDetail] = useState<Record<string, Detail>>({})
   const [now, setNow] = useState(Date.now())
@@ -214,11 +215,11 @@ function AgentPanel() {
   const active = waiting.length + working.length > 0
   // The day's changes and what each agent is doing: slower, and the transcripts only while any runs.
   usePoll(() => {
-    invoke<Changes>('agent_timeline', { since: startOfDay(Date.now()) - DAY }).then((r) => setChanges(r ?? []), () => {})
+    invoke<Changes>('agent_timeline', { since: dayStart(Date.now()) - DAY }).then((r) => setChanges(r ?? []), () => {})
     if (active) invoke<Record<string, Detail>>('agent_detail').then((r) => setDetail(r ?? {}), () => {})
   }, 6000, [active])
 
-  const today = startOfDay(now)
+  const today = dayStart(now)
   const segs = stretches(changes, list, today, now)
   const hour = stretches(changes, list, now - HOUR, now)
   // As on the Agents screen: work with pauses under 10 minutes joined, waits of a minute or more.
@@ -227,7 +228,7 @@ function AgentPanel() {
   const worked = joined(segs, 'working').reduce((n, s) => n + s.to - s.from, 0), waited = joined(segs, 'waiting').reduce((n, s) => n + s.to - s.from, 0)
   const done = log.filter((f) => f.at >= today).length
   const shown = Math.max(2, 5 - Math.max(0, waiting.length + working.length - 2) * 2) // fewer finished rows when many agents are live
-  const counts: [string, number, string][] = [['working', working.length, 'working'], ['waiting', waiting.length, waiting.length === 1 ? 'needs you' : 'need you'], ['done', done, 'done today']]
+  const counts: [string, number, string][] = [['working', working.length, 'working'], ['waiting', waiting.length, waiting.length === 1 ? 'needs you' : 'need you'], ['done', done, late(now) ? 'done lately' : 'done today']]
 
   if (!live) return <Shell title="Agents"><Skel h={104} /><Skel h={62} /><Skel h={62} /></Shell>
   const nothing = !active && !log.length && !segs.length
@@ -257,7 +258,7 @@ function AgentPanel() {
             {log.slice(0, shown).map((f, i) => (
               <div class="pp-row" key={`${f.at}-${i}`} title={[toolName(f.tool), f.prompt, proofText(f.receipt)].filter(Boolean).join(' · ')}>
                 {/* Tests that failed, or ran before later edits: not a plain green check. */}
-                <StateMark state={toCheck(f) ? 'waiting' : 'done'} size={12} />
+                <StateMark state={toCheck(f, log, checked) ? 'waiting' : 'done'} size={12} />
                 <span class="clip"><b>{place(f.project, f.tool)}</b>{f.prompt && <small>{f.prompt}</small>}</span>
                 <span class="pp-row-v num">{when(f.at, now)}{f.took > 0 && ` · ${span(f.took)}`}</span>
               </div>
