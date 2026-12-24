@@ -58,6 +58,10 @@
 .pp-tile-ring { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); }
 .pop button.tile.pp-link { display: flex; flex-direction: row; align-items: center; justify-content: space-between; height: 40px; padding: 0 12px; font-weight: 500; }
 .pop button.tile.pp-link:hover { background: color-mix(in srgb, var(--card) 94%, transparent); }
+/* With an answer on it (what the last scan could free): two lines. */
+.pop button.tile.pp-link:has(.pp-sub) { height: 52px; }
+.pp-link > span { display: grid; gap: 1px; text-align: left; }
+.pp-sub { color: var(--muted); font-weight: 400; font-size: 11.5px; }
 .pp-link svg, .pp-more svg { color: var(--faint); }
 .pop .skel { animation: none; }
 .pp-skel { border-radius: 12px; background: var(--pop-tile); border: 1px solid var(--hair); }

@@ -22,14 +22,23 @@ export function SystemTab({ storage }: { storage: boolean }) {
   if (!s) return <div class="page"><div class="page-head" data-tauri-drag-region><h1>System</h1></div><div class="skel" style={{ height: 120, borderRadius: 12 }} /></div>
   const memPct = s.mem_total ? s.mem_used / s.mem_total : 0
   const diskUsed = s.disk_total ? (s.disk_total - s.disk_free) / s.disk_total : 0
+  // The answer first: what, if anything, is straining this computer right now (the worst first).
+  const strain = [
+    diskUsed >= 0.9 && `Disk almost full: ${gb(s.disk_free)} free`,
+    memPct >= 0.9 && `Memory is nearly full${mem[0] ? `: ${mem[0].name} holds ${gb(mem[0].mem)}` : ''}`,
+    s.cpu_temp !== null && s.cpu_temp > 85 && `Running hot: ${Math.round(s.cpu_temp)}°`,
+    s.cpu >= 85 && `CPU is busy${p[0] ? `: ${p[0].name} at ${Math.round(p[0].cpu)}%` : ''}`,
+    s.battery !== null && s.battery < 20 && !s.charging && `Battery at ${Math.round(s.battery)}%`,
+  ].filter(Boolean) as string[]
+  const full = (v: number) => (v >= 0.9 ? 'var(--c-bad)' : INK_BAR)
   return (
     <div class="page">
       <div class="page-head" data-tauri-drag-region><h1>System</h1><span class="stat-label">Up for {uptime(s.uptime)}</span></div>
-      <Card>
+      <Card label="Right now" take={strain.length ? strain.join(' · ') : 'Nothing is straining this computer'}>
         <div style={{ display: 'flex', gap: 28, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-around' }}>
-          <Ring value={s.cpu / 100} size={84} label="CPU" />
-          <Ring value={memPct} size={84} label="Memory" />
-          <Ring value={diskUsed} size={84} label="Disk used" />
+          <Ring value={s.cpu / 100} size={84} label="CPU" tone={s.cpu >= 85 ? 'var(--c-bad)' : INK_BAR} />
+          <Ring value={memPct} size={84} label="Memory" tone={full(memPct)} />
+          <Ring value={diskUsed} size={84} label="Disk used" tone={full(diskUsed)} />
           {s.battery !== null && <Ring value={s.battery / 100} size={84} label={s.charging ? 'Battery, charging' : 'Battery'} tone={s.battery < 20 ? 'var(--c-bad)' : INK_BAR} />}
           {s.cpu_temp !== null && <Ring value={Math.min(1, s.cpu_temp / 100)} size={84} label="CPU temperature" text={`${Math.round(s.cpu_temp)}°`} tone={s.cpu_temp > 85 ? 'var(--c-bad)' : INK_BAR} />}
         </div>

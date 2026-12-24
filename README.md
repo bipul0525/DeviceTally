@@ -162,12 +162,13 @@ You see it on the notification, on the agent's card (with how many files are **n
 - **Stuck agents:** a card and an alert when an agent keeps failing the same command, reads the same file in a loop or goes silent.
 - **Two agents, one file:** a warning when two sessions are editing the same file.
 - **Agents:** a card for each running agent shows the tool it is using right now and on what, the files it changed, how full its context window is, and the subagents and skills it used. Below, today is drawn as one lane per project: working, waiting for you, done.
+- **What got done today:** "4 tasks changed files · 2 to check". The tasks that changed files are listed with what the tests say, the files and lines, what is not committed and how long each took, the ones to check first. Tasks that only answered are folded under them.
 - **Context:** what your agents load before you type, per project: CLAUDE.md and rules by size, skills, subagents, commands, MCP servers and hooks, with an estimate of the tokens this adds to every session.
-- **Your week:** the hours your agents worked against the time they waited for you, per day and per project.
+- **Your week:** the hours your agents worked against the time they waited for you, per day and per project, and the same list of what got done for seven days.
 
 <table><tr>
-<td><img src="docs/assets/agents-dark.png" alt="Agents screen: a card per running Claude Code agent with its current tool, tool mix, files changed, context-window use and test results; today as lanes per project"></td>
-<td><img src="docs/assets/week-dark.png" alt="Your week: hours your AI agents worked and time they waited for you, per day and per project"></td>
+<td><img src="docs/assets/agents-dark.png" alt="Agents screen: a card per running Claude Code agent with its current tool, tool mix, files changed, context-window use and test results; today as lanes per project; the tasks done today that changed files, each with what the tests say"></td>
+<td><img src="docs/assets/week-dark.png" alt="Your week: hours your AI agents worked and time they waited for you, per day and per project, and the tasks that changed files with their test results"></td>
 </tr><tr>
 <td><img src="docs/assets/context-dark.png" alt="Context: tokens loaded into every Claude Code session by CLAUDE.md, skills, subagents, MCP servers and hooks"></td>
 <td><img src="docs/assets/alerts-dark.png" alt="Alerts: Claude Code notifications to Telegram, ntfy, Slack, Discord and webhooks, per project, with quiet hours"></td>
@@ -178,9 +179,9 @@ In a terminal: `devicetally agents --detail`. Full status is for Claude Code; Co
 
 ## Is Claude Code getting worse? Quality signals from your own sessions
 
-"Is it me, or did the model get worse?" The **Quality** screen answers this from your own transcripts, counted on your computer. It tracks six signals a day: tool errors, reads per edit, interrupts, tool calls per prompt, output per reply and compactions. The days Claude Code changed version are marked, and the headline names the signal that moved most this week compared with the two weeks before. These are signals, not proof, and nothing on this screen is uploaded. In a terminal: `devicetally drift`.
+"Is it me, or did the model get worse?" The **Quality** screen answers this from your own transcripts, counted on your computer. It tracks six signals a day: tool errors, reads per edit, interrupts, tool calls per prompt, output per reply and compactions. The days Claude Code changed version are marked. The headline says how many signals read better or worse this week than in the two weeks before ("3 better, 1 worse"), with the worst one in numbers, and each signal that has a worse direction (more errors, more stops, less reading before an edit) says so beside its change. These are signals, not proof, and nothing on this screen is uploaded. In a terminal: `devicetally drift`.
 
-<p align="center"><img src="docs/assets/quality-dark.png" alt="Quality screen: six small trend charts of Claude Code signals from your own sessions, with version changes marked and the week's biggest change as the headline" width="100%"></p>
+<p align="center"><img src="docs/assets/quality-dark.png" alt="Quality screen: six small trend charts of Claude Code signals from your own sessions, with version changes marked, each change read as better or worse, and the week's verdict as the headline" width="100%"></p>
 
 ## Answer without switching windows
 
@@ -201,8 +202,8 @@ The menu-bar icon (the tray icon on Windows and Linux) turns while an agent work
 ## Usage and plan limits
 
 - **Today, against your usual day:** the Usage screen opens on today's tokens beside what a day usually comes to (the middle one of the days you used it in the last 30), and on one line about your plan limits. Below: the period you choose, with the usual day drawn across the trend, the busiest day and the days you used it; then where it went, by project (with what your agents finished there, for today and 7 days), model, tool and computer.
-- **Tokens** by tool, model and project for Claude Code (input, output, cache, thinking), with the API-equivalent cost per model once connected to a server (it matches [ccusage](https://github.com/ryoppippi/ccusage)), plus token totals for Codex, OpenCode and Kimi (via [tokscale](https://github.com/junhoyeo/tokscale)). It reads the transcripts Claude Code already wrote, so your history is there on day one. In a terminal: `devicetally usage`.
-- **Plan limits with a forecast:** DeviceTally takes the **5-hour and weekly limits** straight from Claude Code's statusline. Each limit is drawn as a bar with a marker for an even pace, and says when you'll run out at the pace so far, or that you're on pace to last until it resets. An alert can warn you before you hit the limit. It works with Claude Pro and Max plans. In the terminal, run `devicetally statusline on`; your own statusline keeps showing.
+- **Tokens** by tool, model and project for Claude Code (input, output, cache, thinking), with the API-equivalent cost per model once connected to a server (it matches [ccusage](https://github.com/ryoppippi/ccusage); a model newer than the server's price list is priced as the nearest known version of it, and a cost that leaves a model out says "≥"), plus token totals for Codex, OpenCode and Kimi (via [tokscale](https://github.com/junhoyeo/tokscale)). It reads the transcripts Claude Code already wrote, so your history is there on day one. In a terminal: `devicetally usage`.
+- **Plan limits with a forecast:** DeviceTally takes the **5-hour and weekly limits** straight from Claude Code's statusline. Each limit is drawn as a bar with a marker for an even pace, and says when you'll run out at the pace so far, or that you're on pace to last until it resets. An alert can warn you before you hit the limit. It works with Claude Pro and Max plans. Turn it on from the Usage screen ("Read plan limits"), in Alerts, or with `devicetally statusline on`; your own statusline keeps showing.
 
 <p align="center"><img src="docs/assets/overview-dark.png" alt="Claude Code usage: today's tokens against a usual day, 5-hour and weekly plan limits with when they run out, the last 30 days as a trend with the usual day drawn across, when you code as an hour grid, and where it went by project, model and tool" width="100%"><br>
 <sub>The Usage screen, with sample data.</sub></p>
@@ -221,11 +222,13 @@ Open DeviceTally (Settings, if you started with "Just this computer") and choose
 - **Join with a code**, on each other computer. On your first computer, go to **Devices → Add device** and copy the message it shows (server address plus a 6-letter code, valid 15 minutes). Enter both on the new computer. The same screen also shows a one-line terminal command, for computers without the app.
 - **Sign in as admin**, to manage DeviceTally from another computer too.
 
-<p align="center"><img src="docs/assets/devices-dark.png" alt="Devices: the status of every computer, tracking warnings, disk forecast and allowed projects" width="100%"></p>
+<p align="center"><img src="docs/assets/devices-dark.png" alt="Devices: how many computers are on the newest version and why the others are not yet, then the status of every computer, its disk, usage and check-ins" width="100%"></p>
 
 Running your own server without Cloudflare? See [Can I run the server without Cloudflare?](#faq) and the [self-hosting guide](docs/self-hosting.md). Managing other people's computers (allowed projects, the audit log, prompt collection, locking)? See the [admin guide](docs/admin.md).
 
 **Updates:** a new version shows a card with **Update now** / **Later**, or installs itself when DeviceTally isn't in use if **Update automatically** is on (Settings).
+
+**One version on every computer:** the admin's app keeps the computers of its server level. One that reports an older version is asked to update at its next check-in (within 5 minutes when it is on, when it is next on otherwise), unless you set it to "ask the user". **Devices** opens on how many are on the newest version and, for each one that is not, why.
 
 ## Extras
 
@@ -233,10 +236,11 @@ Off the main path, and each can be turned off in Settings. What DeviceTally cost
 
 <p align="center"><img src="docs/assets/panels.png" alt="DeviceTally menu-bar panels: Agents with what each one is doing, everything at once with plan limits, Network with connection checks, CPU with top processes, Battery with health" width="100%"></p>
 
-- **System monitor:** CPU, temperature, memory, network, disk and battery, each as its own menu-bar item with its own panel, like [Stats](https://github.com/exelban/stats), or combined into one item.
+- **System monitor:** CPU, temperature, memory, network, disk and battery, each as its own menu-bar item with its own panel, like [Stats](https://github.com/exelban/stats), or combined into one item. The System screen starts with what is straining the computer right now, if anything.
 - **A menu bar you design:** every item's label, layout, size, colour and spacing, 12 fonts, a battery with the percentage inside, a digital or analog clock.
 - **Network:** upload and download as a mirrored chart, connection checks with latency and jitter, public IP, and the apps using the network right now.
-- **Storage:** how much can be freed safely, with one **Free** button that shows the list before moving anything to the Bin; what Ollama models, Hugging Face, Xcode, npm, Cargo and other caches use. In a terminal: `devicetally storage`.
+- **Storage:** how much can be freed safely, with one **Free** button that shows the list before moving anything to the Bin; what Ollama models, Hugging Face, Xcode, npm, Cargo and other caches use. It scans by itself when you open it (again when the last scan is a day old), and the Disk panel in the menu bar says what the last scan could free. In a terminal: `devicetally storage`.
+- **Sessions:** where the active time went by project, a usual session, the longest and the one that took the most tokens; sorted by newest, longest or most tokens.
 
 <table><tr>
 <td><img src="docs/assets/storage-dark.png" alt="Storage: disk ring, how much can be freed safely, AI models and developer caches with sizes and actions"></td>
@@ -425,7 +429,7 @@ cd app && npm ci && npm run app        # app (Tauri: Rust + Preact); tests: carg
 
 **Try the app locally before releasing (macOS):** `./try` builds what is in your working folder, quits the installed DeviceTally and opens your build with your own data. It says **Local build** with the commit and time in the sidebar, and it does not update itself. `./try back` returns to the installed app. For quick UI work with live reload, on any system: quit DeviceTally, then `cd app && npm run try` (changes in `app/src` show up as you save; Ctrl+C stops it).
 
-**Look at a screen while changing it:** `cd app && npm run build && node scripts/shots.mjs shots usage notice-ask-long` takes pictures of the built pages with sample data, in headless Chrome, without running the app (the names are in `app/scripts/shots.mjs`; `SERVE=1 node scripts/shots.mjs` only serves them for a real browser). The Usage picture in this README is made that way.
+**Look at a screen while changing it:** `cd app && npm run build && node scripts/shots.mjs shots usage notice-ask-long` takes pictures of the built pages with sample data, in headless Chrome, without running the app (the names are in `app/scripts/shots.mjs`: every tab, every menu-bar panel and the notices; `H=700` takes only the top of a screen, and it prints what a page asked for that has no sample; `SERVE=1 node scripts/shots.mjs` only serves them for a real browser). The Usage picture in this README is made that way.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and [CHANGELOG.md](CHANGELOG.md). Design notes are in [docs/dev](docs/dev).
 

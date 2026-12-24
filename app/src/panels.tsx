@@ -6,9 +6,10 @@ import { invoke } from '@tauri-apps/api/core'
 import { getVersion } from '@tauri-apps/api/app'
 import type { ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { AwayRecap, stretches, type Detail, type Live } from './agents'
+import { AwayRecap, proofText, stretches, toCheck, type Detail, type Finished, type Live } from './agents'
 import { BatteryGlyph, DotStrip, Mirror, RankRows, Rings, Tile, Trend } from './charts'
 import { Chip, INK_BAR, Logo, Meter, StateMark, short, span } from './ui'
+import { freeable } from './storage'
 
 export type Stats = {
   cpu: number; mem_used: number; mem_total: number; disk_free: number; disk_total: number; net_down: number; net_up: number; net_total_down: number; net_total_up: number
@@ -17,7 +18,6 @@ export type Stats = {
 }
 export type Point = { t: number; cpu: number; down: number; up: number; mem: number; temp: number | null }
 export type Proc = { name: string; cpu: number; mem: number }
-type Finished = { at: number; took: number; project: string; tool: string; prompt: string }
 type Changes = Parameters<typeof stretches>[0]
 type Stretch = { from: number; to: number; state: 'working' | 'waiting' }
 
@@ -253,8 +253,9 @@ function AgentPanel() {
           <Label>Finished</Label>
           <div class="pp-rows">
             {log.slice(0, shown).map((f, i) => (
-              <div class="pp-row" key={`${f.at}-${i}`} title={`${toolName(f.tool)}${f.prompt ? ` · ${f.prompt}` : ''}`}>
-                <StateMark state="done" size={12} />
+              <div class="pp-row" key={`${f.at}-${i}`} title={[toolName(f.tool), f.prompt, proofText(f.receipt)].filter(Boolean).join(' · ')}>
+                {/* Tests that failed, or ran before later edits: not a plain green check. */}
+                <StateMark state={toCheck(f) ? 'waiting' : 'done'} size={12} />
                 <span class="clip"><b>{place(f.project, f.tool)}</b>{f.prompt && <small>{f.prompt}</small>}</span>
                 <span class="pp-row-v num">{when(f.at, now)}{f.took > 0 && ` · ${span(f.took)}`}</span>
               </div>
@@ -457,6 +458,8 @@ function DiskPanel() {
   // Drawn from just under its lowest day, so a few GB of change shows on a disk of hundreds.
   const floor = free.length ? Math.max(0, Math.min(...free) - (Math.max(...free) - Math.min(...free)) * 0.35) : 0
   const change = days.length > 1 ? days[days.length - 1].free - days[0].free : 0
+  // From the last scan on the Storage screen (which is done again when it is a day old).
+  const can = freeable()
   return (
     <Shell title="Disk" right={used >= 0.9 ? <Chip color="var(--c-bad)">Almost full</Chip> : used >= 0.8 ? <Chip color="var(--c-wait)">Getting full</Chip> : undefined}>
       <div class="tile wide">
@@ -474,7 +477,7 @@ function DiskPanel() {
           <Trend values={free.map((v) => v - floor)} height={56} color={INK} label="Free space over the last days" format={(_, i) => `${dayText(days[i].day)} · ${gb(days[i].free)}`} />
         </div>
       )}
-      <button class="tile wide pp-link" onClick={() => openTab('storage')}>What's using space<Icon k="go" size={13} /></button>
+      <button class="tile wide pp-link" onClick={() => openTab('storage')}>{can && can.bytes >= 1e8 ? <span>{gb(can.bytes)} can be freed safely<small class="pp-sub">in {can.count} {can.count === 1 ? 'cache' : 'caches'}, when last scanned</small></span> : "What's using space"}<Icon k="go" size={13} /></button>
     </Shell>
   )
 }

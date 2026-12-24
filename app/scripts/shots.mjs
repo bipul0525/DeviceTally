@@ -5,6 +5,7 @@
 //
 //   npm run build && node scripts/shots.mjs [out-dir] [name ...]
 //   SERVE=1 node scripts/shots.mjs        only serve, to poke at a page in a real browser
+//   H=700 node scripts/shots.mjs out devices   only the top 700 points of a screen
 //
 // Names are the keys of SHOTS below; none = all. Node 22+, macOS with Google Chrome (or CHROME=/path).
 import { spawn } from 'node:child_process'
@@ -43,7 +44,7 @@ const card = (t, b, k, { what = '', more = 0, session = '', place = 'island&n=32
 }
 const press = (label) => `[...document.querySelectorAll('button')].find((b) => b.textContent === ${JSON.stringify(label)})?.click()`
 const rows = (list) => JSON.stringify(list.map(([id, state, project, prompt]) => ({ id, state, project, prompt })))
-// name: [query, width, height, { dark?, mock? (see shots-mock.js), settle ms?, press? (an expression run in the page first) }]
+// name: [query, width, height, { dark?, mock? (see shots-mock.js), settle ms?, press? (an expression run in the page first), after ms? (the wait after it) }]
 const SHOTS = {
   usage: ['view=main&tab=overview', 1280, 1500, {}],
   'usage-light': ['view=main&tab=overview', 1280, 1500, { dark: false }],
@@ -55,9 +56,25 @@ const SHOTS = {
   'usage-narrow': ['view=main&tab=overview', 900, 1900, {}],
   // docs/assets/overview-dark.png (the README and the site): the window down to "where it went".
   'usage-readme': ['view=main&tab=overview', 1200, 938, { mock: 'solo' }],
+  // docs/assets/{agents,week,devices,storage,quality}-dark.png: 1200 × 769 (then sips --resampleWidth 1800).
+  ...Object.fromEntries(['agents', 'week', 'devices', 'storage', 'quality'].map((t) => [`${t}-readme`, [`view=main&tab=${t}`, 1200, 769, {}]])),
   agents: ['view=main&tab=agents', 1280, 1100, {}],
+  week: ['view=main&tab=week', 1280, 1300, {}],
+  sessions: ['view=main&tab=sessions', 1280, 1100, {}],
+  context: ['view=main&tab=context', 1280, 1500, {}],
+  quality: ['view=main&tab=quality', 1280, 1300, {}],
   alerts: ['view=main&tab=alerts', 1280, 1500, {}],
+  system: ['view=main&tab=system', 1280, 1300, {}],
+  storage: ['view=main&tab=storage', 1280, 1500, {}],
+  'storage-scan': ['view=main&tab=storage', 1280, 2300, { press: press('Scan this computer'), after: Number(process.env.AFTER) || 1500 }],
+  devices: ['view=main&tab=devices', 1280, 1700, {}],
+  menubar: ['view=main&tab=menubar', 1280, 1500, {}],
+  about: ['view=main&tab=about', 1280, 1300, {}],
   settings: ['view=main&tab=settings', 1280, 1700, {}],
+  // The menu-bar panels (the page asks the app which one: `panel`).
+  ...Object.fromEntries(['all', 'tokens', 'agent', 'cpu', 'temp', 'mem', 'net', 'battery', 'disk', 'clock'].map((p) => [`panel-${p}`, [`panel=${p}`, 380, 640, {}]])),
+  // The Disk panel once the Storage screen has scanned (the kept scan says what could be freed).
+  'panel-disk-free': ['panel=disk', 380, 640, { press: `localStorage.setItem('dt-storage-scan', JSON.stringify({ at: Date.now() - 2 * 3600_000, items: [{ trash: true, risk: 'safe', bytes: 3.1e9 }, { trash: true, risk: 'safe', bytes: 2.2e9 }, { trash: true, risk: 'caution', bytes: 9e9 }] }))`, after: 4500 }],
   'notice-done': [card('Claude Code finished · api', 'Done: “Fix the flaky login test” · took 7 min · tests passed', 'agent:s1', { what: 'done' }), 560, 150, { island: true }],
   'notice-stale': [card('Claude Code finished · web-app', 'Done: “Add rate limits” · took 12 min · tests ran before 3 more edits', 'agent:s2', { what: 'done' }), 560, 150, { island: true }],
   'notice-stuck': [card('web-app looks stuck', 'npm run lint failed 4 times in a row', 'agent:s2', { what: 'stuck' }), 560, 150, { island: true }],
@@ -111,14 +128,15 @@ ws.onmessage = (m) => { const d = JSON.parse(m.data); waiting.get(d.id)?.(d.resu
 const send = (method, params = {}) => new Promise((r) => { waiting.set(++id, r); ws.send(JSON.stringify({ id, method, params })) })
 for (const [name, [query, w, h, o]] of Object.entries(SHOTS)) {
   if (only.length && !only.includes(name)) continue
-  await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 2, mobile: false })
+  await send('Emulation.setDeviceMetricsOverride', { width: w, height: Number(process.env.H) || h, deviceScaleFactor: 2, mobile: false })
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: o.dark === false ? 'light' : 'dark' }] })
   await send('Page.navigate', { url: `http://127.0.0.1:${port}/?${query}&mock=${o.mock ?? ''}&dark=${o.dark === false ? 0 : 1}${o.island ? '&island=1' : ''}` })
   await sleep(o.settle ?? 1800)
   // `press`: an expression run in the page before the picture (say, a click on a switch).
-  if (o.press) { await send('Runtime.evaluate', { expression: o.press, awaitPromise: true }); await sleep(1200) }
+  if (o.press) { await send('Runtime.evaluate', { expression: o.press, awaitPromise: true }); await sleep(o.after ?? 1200) }
   writeFileSync(join(out, name + '.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'))
-  console.log(`${name} → ${join(out, name + '.png')}`)
+  const missing = JSON.parse((await send('Runtime.evaluate', { expression: 'JSON.stringify([...new Set(window.__missing || [])])' })).result.value)
+  console.log(`${name} → ${join(out, name + '.png')}${missing.length ? `\n  no sample for: ${missing.join(', ')}` : ''}`)
 }
 ws.close()
 server.close()

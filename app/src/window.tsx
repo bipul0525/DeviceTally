@@ -14,7 +14,7 @@ import { AgentsTab, WeekTab, type Live } from './agents'
 import { AlertsTab } from './alerts'
 import { AccessGroup } from './access'
 import { AboutMe, AuditLog, Requests, TrustSettings } from './trust'
-import { Card, Chip as StatusChip, Empty, Heat, inkRamp, Logo, Meter, ramp, Ring as LimitRing, Share, short, span, Stat, StateMark, Strip } from './ui'
+import { againstUsual, Card, changeFrom, Chip as StatusChip, Empty, Heat, inkRamp, Logo, median, Meter, ramp, Ring as LimitRing, Share, short, span, Stat, StateMark, Strip, usualOf } from './ui'
 import { DayGrid, DayStrip, PaceBar, RankRows, Trend } from './charts'
 import './screens.css'
 import { ContextTab } from './context'
@@ -174,6 +174,7 @@ function Seg<T extends string>({ value, options, onChange, label }: { value: T; 
 type Totals = { tokens: number; cost: number; turns: number; sessions: number; active_seconds: number; prompts: number }
 type Overview = {
   totals: Totals; previous: Totals
+  unpriced?: string[] // models used that have no price here: the cost is short by them
   daily: ({ day: string } & Totals)[]
   by: Record<'device' | 'model' | 'tool' | 'project', ({ key: string } & Totals)[]>
   heat?: number[][]
@@ -200,7 +201,7 @@ function DevicesAtGlance({ selected, select }: { selected: string; select: (id: 
   const q = useLoad<DeviceUsage[]>('/device-usage')
   const devs = useLoad<Device[]>('/devices')
   // Tracking problems reported by a computer's app (details under Devices).
-  const problems = (devs.data ?? []).filter((d) => !d.revoked_at && d.health).flatMap((d) => {
+  const problems = (devs.data ?? []).filter((d) => !d.revoked_at && d.health && !(d.last_seen && Date.now() - d.last_seen > 30 * 86400_000)).flatMap((d) => {
     const h = d.health!
     const out: string[] = []
     if (h.hooks === 'missing') out.push(`${d.name}: Claude Code tracking hooks are missing`)
@@ -216,10 +217,14 @@ function DevicesAtGlance({ selected, select }: { selected: string; select: (id: 
     if (d.disk_full_in_days != null && d.disk_full_in_days < 14) out.push(`${d.name}: disk full in about ${d.disk_full_in_days} days`)
     return out
   })
+  // A computer not heard from for a month is left to Devices: here it would only be a row of zeros.
+  const gone = (d: DeviceUsage) => { const t = d.last_seen ?? d.last_active; return !!t && Date.now() - t > 30 * 86400_000 }
+  const inUse = q.data?.filter((d) => !gone(d))
+  const away = (q.data?.length ?? 0) - (inUse?.length ?? 0)
   return (
-    <Card label="Computers" take={q.data ? `${q.data.filter((d) => health(d.last_seen ?? d.last_active).state === 'online').length} of ${q.data.length} online` : undefined}>
+    <Card label="Computers" take={inUse ? `${inUse.filter((d) => health(d.last_seen ?? d.last_active).state === 'online').length} of ${inUse.length} online${away ? ` · ${away} not seen for a month or more` : ''}` : undefined}>
       <Load q={q}>
-        {(rows) => (<>
+        {(all) => { const rows = all.filter((d) => !gone(d)); return (<>
           {(problems.length > 0 || rows.some(quiet) || rows.some((d) => health(d.last_seen ?? d.last_active).state === 'offline')) && (
             <div class="notes" role="status">
               {rows.filter((d) => health(d.last_seen ?? d.last_active).state === 'offline').map((d) => {
@@ -265,7 +270,7 @@ function DevicesAtGlance({ selected, select }: { selected: string; select: (id: 
               ))}
             </tbody>
           </table></>
-        )}
+        ) }}
       </Load>
       {selected && <p class="hint" style={{ margin: 0 }}>Showing one device below. <button class="link-btn" onClick={() => select('')}>Show all</button></p>}
     </Card>
@@ -283,10 +288,10 @@ function busiest(heat: number[][]) {
 // whether the plan limits will last; then the chosen period; then where it went.
 type Finished = { at: number; project: string; receipt?: { tests?: string } | null }
 
-const median = (v: number[]) => { const s = [...v].sort((a, b) => a - b), n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : 0 }
-/** What a day usually comes to: the middle one of the days with any usage in the last 30, today left
- *  out (it isn't over). Nothing is said on fewer than three such days. The same number on every card. */
-const usualDay = (base: Overview) => { const on = base.daily.slice(0, -1).map((d) => d.tokens).filter((t) => t > 0); return on.length >= 3 ? median(on) : 0 }
+const usualDay = (base: Overview) => usualOf(base.daily)
+/** A cost that leaves out a model with no price is a floor, and says so. */
+const atLeast = (o: Overview) => (o.unpriced?.length ? '≥ ' : '')
+const priced = (o: Overview, text: string) => (o.unpriced?.length ? `${text} Not counted: ${o.unpriced.join(', ')} (no price known; updating the server brings new prices).` : text)
 /** Whole weeks ending today, oldest first: a year reads better by week than by day. */
 const byWeek = (days: { day: string; tokens: number }[]) => {
   const out: { day: string; tokens: number }[] = []
@@ -295,10 +300,6 @@ const byWeek = (days: { day: string; tokens: number }[]) => {
 }
 /** A share as a whole percentage; something that is there but rounds to nothing reads "<1%", not "0%". */
 const pct = (v: number, of: number) => (of > 0 ? (v > 0 && v / of < 0.005 ? '<1%' : `${Math.round((v / of) * 100)}%`) : '')
-/** The change against the period before, when that says something: with next to nothing before
- *  (the first weeks of use) it came out as "↑ 33221%". Null then. */
-const changeFrom = (now: number, before: number) => (before > 0 && now / before <= 10 ? Math.round(((now - before) / before) * 100) : null)
-
 type Fact = [value: string, label: string, title?: string]
 /** What the weekday-by-hour grid adds up to. */
 const hours = (heat: number[][]): Fact[] => {
@@ -318,9 +319,8 @@ function TodayCard({ base, span }: { base: Overview; span: number }) {
   const today = base.daily[base.daily.length - 1]
   if (!today) return null
   const usual = usualDay(base)
-  const ratio = usual ? today.tokens / usual : 0
   const scale = Math.max(today.tokens, usual) * 1.15 || 1
-  const say = ratio >= 1.15 ? `${ratio >= 9.5 ? Math.round(ratio) : ratio.toFixed(1).replace(/\.0$/, '')}× a usual day` : ratio >= 0.85 ? 'About a usual day' : `${Math.round(ratio * 100)}% of a usual day so far`
+  const say = againstUsual(today.tokens, usual)
   const week = base.daily.slice(-7).reduce((n, d) => n + d.tokens, 0)
   return (
     <Card span={span} label="Today" take={<span class="focal-num">{fmt(today.tokens)}<small>tokens</small></span>}>
@@ -331,7 +331,7 @@ function TodayCard({ base, span }: { base: Overview; span: number }) {
         </div>
       )}
       <Facts items={[
-        today.cost > 0 && [usd(today.cost), 'At API prices', 'What today would cost at API prices. Subscriptions are a flat fee.'],
+        today.cost > 0 && [atLeast(base) + usd(today.cost), 'At API prices', priced(base, 'What today would cost at API prices. Subscriptions are a flat fee.')],
         today.sessions > 0 && [fmt(today.sessions), 'Sessions'],
         today.active_seconds > 0 && [dur(today.active_seconds), 'Active'],
         week > today.tokens && [fmt(week), 'Last 7 days'],
@@ -347,6 +347,20 @@ function LimitsCard({ w, span }: { w: Windows; span: number }) {
     <Card span={span} label={<span title="Claude Code's own numbers, read from its status line">Plan limits</span>}
       take={<>{v.tone && <i class="dot" style={{ background: v.tone === 'bad' ? 'var(--c-bad)' : 'var(--c-wait)' }} />}{v.text}</>}>
       <LimitRows w={w} said={v.of} />
+    </Card>
+  )
+}
+
+/** No plan limits to show yet: the one answer this screen can't give until Claude Code's status
+ *  line is read. Says so, with the switch (the same one as in Alerts). */
+function LimitsOff({ on, set, span }: { on: boolean; set: (on: boolean) => void; span: number }) {
+  const [err, setErr] = useState('')
+  return (
+    <Card span={span} label="Plan limits" take={on ? 'Waiting for Claude Code\u2019s next reply' : 'Will your plan limit last?'}>
+      <span class="quiet">{on ? 'How much of the 5-hour and weekly limits is used arrives with the next reply in Claude Code.'
+        : 'Claude Code tells its status line how much of your 5-hour and weekly limits is used. DeviceTally can read that and say whether they will last. Your own status line keeps showing.'}</span>
+      {!on && <span class="btn-row"><button class="btn primary" onClick={() => { setErr(''); invoke('set_limits_feed', { on: true }).then(() => set(true), (e) => setErr(String(e))) }}>Read plan limits</button></span>}
+      {err && <div class="notice bad" role="alert"><span>{err}</span></div>}
     </Card>
   )
 }
@@ -370,7 +384,7 @@ function PeriodCard({ d, name, usual, span }: { d: Overview; name: string; usual
         <div class="daystrip-x"><span>{short(series[0].day)}</span>{series.length > 20 && <span>{short(series[Math.floor(series.length / 2)].day)}</span>}<span>{weekly ? 'This week' : 'Today'}</span></div>
       </div>}
       <Facts items={[
-        t.cost > 0 && [usd(t.cost), 'At API prices', 'What this usage would cost at API prices. Subscriptions are a flat fee.'],
+        t.cost > 0 && [atLeast(d) + usd(t.cost), 'At API prices', priced(d, 'What this usage would cost at API prices. Subscriptions are a flat fee.')],
         t.sessions > 0 && [fmt(t.sessions), 'Sessions'],
         t.active_seconds > 0 && [dur(t.active_seconds), 'Active'],
         top && top.tokens > 0 && [fmt(top.tokens), `Busiest · ${dayName(top.day)}`],
@@ -438,6 +452,9 @@ function OverviewTab({ admin }: { admin: boolean }) {
   if (fresh) kept.current = fresh
   const base = kept.current && kept.current.totals.tokens > 0 ? kept.current : undefined
   const limits = useLimits()
+  // Whether Claude Code's status line is being read for them (null: not known, nothing is offered).
+  const [feed, setFeed] = useState<boolean | null>(null)
+  useEffect(() => { invoke<boolean>('limits_feed').then(setFeed, () => {}) }, [])
   const [history, setHistory] = useState<Finished[]>([])
   useEffect(() => { invoke<Finished[]>('agent_history').then(setHistory, () => {}) }, [])
   const rangeName = RANGES.find((r) => r[0] === range)![1].toLowerCase()
@@ -461,8 +478,8 @@ function OverviewTab({ admin }: { admin: boolean }) {
       <AccountNotice admin={admin} />
       {(base || limits) && (
         <div class="grid">
-          {base && <TodayCard base={base} span={limits ? 7 : 12} />}
-          {limits && <LimitsCard w={limits} span={base ? 5 : 12} />}
+          {base && <TodayCard base={base} span={limits || feed !== null ? 7 : 12} />}
+          {limits ? <LimitsCard w={limits} span={base ? 5 : 12} /> : feed !== null && <LimitsOff on={feed} set={setFeed} span={base ? 5 : 12} />}
         </div>
       )}
       <Load q={q}>
@@ -518,6 +535,7 @@ type Detail = {
 function SessionsTab({ admin }: { admin: boolean }) {
   const [range, setRange] = useState<(typeof RANGES)[number][0]>('30')
   const [open, setOpen] = useState<string | null>(null)
+  const [by, setBy] = useState<'new' | 'long' | 'big'>('new')
   const q = useLoad<SessionRow[]>(`/sessions?days=${range}`)
   const meta = useLoad<Overview>(`/overview?days=365`)
   const project = (k: string) => meta.data?.labels.projects.find((p) => p.key === k)?.display_name ?? k.replace(/^local\//, '')
@@ -538,15 +556,32 @@ function SessionsTab({ admin }: { admin: boolean }) {
           for (let t = new Date(Math.min(...rows.map((r) => r.started_at))).setHours(0, 0, 0, 0); t <= Date.now(); t += 86_400_000) perDay.push([iso(t), counts.get(iso(t)) ?? 0])
           const top = Math.max(1, ...rows.map((r) => r.tokens))
           const active = rows.reduce((n, r) => n + r.active_seconds, 0)
+          // Which ones stand out: the usual length, the longest, the one that took the most, the fullest day.
+          const longest = rows.reduce((m, r) => (r.active_seconds > m.active_seconds ? r : m))
+          const biggest = rows.reduce((m, r) => (r.tokens > m.tokens ? r : m))
+          const fullest = perDay.reduce((m, d) => (d[1] > m[1] ? d : m))
+          // Where the active time went: the five projects with the most, the rest as one.
+          const per = new Map<string, number>()
+          for (const r of rows) per.set(r.project_key, (per.get(r.project_key) ?? 0) + r.active_seconds)
+          const ranked = [...per].sort((a, b) => b[1] - a[1])
+          const time = [...ranked.slice(0, 5).map(([k, v], i) => ({ label: project(k), value: v, color: ramp(i) })), ...(ranked.length > 5 ? [{ label: `${ranked.length - 5} more`, value: ranked.slice(5).reduce((n, [, v]) => n + v, 0), color: 'var(--c-other)' }] : [])]
+          const sorted = by === 'new' ? rows : [...rows].sort((a, b) => (by === 'long' ? b.active_seconds - a.active_seconds : b.tokens - a.tokens))
           return (<>
             <Card class={perDay.length <= 20 * 7 ? 'beside' : undefined} label={rows.length === 1 ? 'The latest session' : `The latest ${rows.length} sessions`} take={`${dur(active)} of active time, ${fmt(rows.reduce((n, r) => n + r.tokens, 0))} tokens`}>
               <DayGrid days={perDay.map(([day, n]) => ({ day, value: n }))} format={(v) => `${v} ${v === 1 ? 'session' : 'sessions'}`} />
+              {time.length > 1 && <div class="sess-share"><span class="stat-label">Active time by project</span><Share parts={time} value={dur} /></div>}
+              {rows.length > 2 && <Facts items={[
+                [dur(median(rows.map((r) => r.active_seconds))), 'A usual session', 'The middle one by active time'],
+                [dur(longest.active_seconds), `Longest · ${project(longest.project_key)}`, `Started ${when(longest.started_at)}`],
+                [fmt(biggest.tokens), `Most tokens · ${project(biggest.project_key)}`, `Started ${when(biggest.started_at)}`],
+                fullest[1] > 1 && [dayName(fullest[0]), `Fullest day · ${fullest[1]} sessions`],
+              ]} />}
             </Card>
-            <Card>
+            <Card right={rows.length > 2 ? <Seg label="Order" value={by} options={[['new', 'Newest'], ['long', 'Longest'], ['big', 'Most tokens']] as const} onChange={setBy} /> : undefined}>
               <table class="list">
                 <thead><tr><th>Started</th><th>Project</th>{admin && devices.length > 1 && <th>Device</th>}<th class="r">Active</th><th style={{ width: '22%' }}>Tokens</th></tr></thead>
                 <tbody>
-                  {rows.map((s) => (
+                  {sorted.map((s) => (
                     <tr key={s.id} tabIndex={0} onClick={() => setOpen(s.id)} onKeyDown={(e) => e.key === 'Enter' && setOpen(s.id)}>
                       <td class="num">{when(s.started_at)}</td>
                       {/* Titles are written from prompt text, so only the admin sees them. */}
@@ -757,7 +792,7 @@ function DeviceDetails({ d, settings, saved }: { d: Device; settings: SettingRow
         <div class="dd-chips">
           <Flag kind={h?.app ? (behind ? 'warn' : 'ok') : ''} title={`App ${h?.app ?? 'unknown'} · tracker ${h?.agent ?? d.agent_version ?? 'unknown'}`}>{h?.app ? `Version ${h.app}${behind ? `, ${mine} is out` : ', up to date'}` : 'Version unknown'}</Flag>
           {h?.update_error && <Flag kind="bad" title={h.update_error}>Couldn't update{/permission|denied|not permitted|read-only/i.test(h.update_error) ? ': needs admin rights there' : ''}</Flag>}
-          {behind && <button class="btn" disabled={!!asked} title="It updates at its next check-in (within about 5 minutes), when DeviceTally isn't in use there" onClick={() => setDevice({ update_now: Date.now() })}>{asked ? 'Update requested' : 'Update now'}</button>}
+          {behind && <button class="btn" disabled={!!asked} title="It updates at its next check-in (within about 5 minutes) and restarts there by itself" onClick={() => setDevice({ update_now: Date.now() })}>{asked ? 'Update requested' : 'Update now'}</button>}
         </div>
       </section>
       {(!!h?.disk_total || !!d.health_at) && (
@@ -774,6 +809,42 @@ function DeviceDetails({ d, settings, saved }: { d: Device; settings: SettingRow
   )
 }
 const OS: Record<string, string> = { darwin: 'macOS', linux: 'Linux', windows: 'Windows' }
+
+/** Devices, first: is every computer on the same version, and if not, which one is behind and
+ *  why. The admin's app asks the ones behind to update (`level_versions` in the app); a computer
+ *  that is off can only update when it is next on, and this says so. */
+function VersionsCard({ list, settings }: { list: Device[]; settings: SettingRow[] }) {
+  const [mine, setMine] = useState('')
+  useEffect(() => { import('@tauri-apps/api/app').then((m) => m.getVersion()).then(setMine, () => {}) }, [])
+  if (!mine || list.length < 2) return null
+  const row = (scope: string, id: string) => JSON.parse(settings.find((r) => r.scope === scope && r.scope_id === id)?.json ?? '{}') as { app_updates?: string }
+  const asks = (d: Device) => (row('device', d.id).app_updates ?? row('global', '').app_updates) === 'ask'
+  const on = (d: Device) => health(d.last_seen).state === 'online'
+  const same = list.filter((d) => d.health?.app === mine)
+  const others = list.filter((d) => d.health?.app !== mine).sort((a, b) => (b.last_seen ?? 0) - (a.last_seen ?? 0))
+  const why = (d: Device) => {
+    const h = d.health
+    if (!h?.app) return 'has not said its version yet'
+    if (newer(h.app, mine)) return `${h.app} · newer than this computer, which updates next`
+    const next = h.update_error ? `couldn't update${/permission|denied|not permitted|read-only/i.test(h.update_error) ? ': needs admin rights there' : ''}`
+      : asks(d) ? 'its user is asked to update'
+        : !on(d) ? 'updates when it is next on'
+          : h.app_running === false ? 'DeviceTally is not open there' : 'updates at its next check-in, within 5 minutes'
+    return `${h.app} · ${on(d) ? 'on now' : d.last_seen ? `off since ${Date.now() - d.last_seen < 86400_000 ? time(d.last_seen) : new Date(d.last_seen).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` : 'never seen'} · ${next}`
+  }
+  return (
+    <Card label="Versions" take={others.length ? `${same.length} of ${list.length} computers ${same.length === 1 ? 'is' : 'are'} on ${mine}` : `Every computer is on ${mine}`}>
+      <div class="ver-row" role="img" aria-label={`${same.length} of ${list.length} on ${mine}`}>
+        {[...same, ...others].map((d) => <i key={d.id} class={d.health?.app === mine ? 'same' : on(d) ? 'soon' : ''} title={`${d.name}: ${d.health?.app ?? 'unknown'}`} />)}
+      </div>
+      {others.length > 0 && (
+        <div class="notes" role="status">
+          {others.map((d) => <div key={d.id} class="note"><span class={`note-ic ${on(d) ? 'warn' : 'quiet'}`} aria-hidden="true" /><span><b>{d.name}</b> · {why(d)}</span></div>)}
+        </div>
+      )}
+    </Card>
+  )
+}
 
 function DevicesTab({ server }: { server: string }) {
   const q = useLoad<Device[]>('/devices')
@@ -812,7 +883,7 @@ function DevicesTab({ server }: { server: string }) {
    Code: ${code} (valid 15 minutes)` : ''
   return (
     <div class="page">
-      <div class="page-head" data-tauri-drag-region><h1>Devices</h1><span class="stat-label">{live.length} connected</span>
+      <div class="page-head" data-tauri-drag-region><h1>Devices</h1><span class="stat-label">{live.filter((d) => health(d.last_seen).state === 'online').length} of {live.length} reporting</span>
         <button class="btn primary" onClick={() => { setAdding(true); setCode(null); setName('') }}>Add a computer</button></div>
       <Requests />
       {adding && (
@@ -841,9 +912,12 @@ function DevicesTab({ server }: { server: string }) {
         {(list) => {
           const tokens = (id: string) => usage.data?.by.device.find((x) => x.key === id)?.tokens ?? 0
           const top = Math.max(1, ...list.map((d) => tokens(d.id)))
-          return (
+          // Not heard from for a month: kept, folded away, so the page is about the computers in use.
+          const gone = (d: Device) => !d.revoked_at && !!d.last_seen && Date.now() - d.last_seen > 30 * 86400_000
+          const cards = (some: Device[]) => (
             <div class="grid2">
-              {list.map((d, i) => {
+              {some.map((d) => {
+                const i = list.indexOf(d)
                 const h = d.health
                 const state = d.revoked_at ? 'off' : d.silent_since ? 'silent' : h?.server_blocked ? 'blocked' : h?.paused ? 'paused' : health(d.last_seen).state
                 const chip = { off: ['Disconnected', 'var(--c-other)'], silent: [`Silent since ${ago(d.silent_since ?? 0)}`, 'var(--c-bad)'], blocked: ['Server blocked', 'var(--c-bad)'], paused: ['Paused', 'var(--c-wait)'], online: ['Reporting', 'var(--c-done)'], idle: [`Idle · seen ${ago(d.last_seen)}`, 'var(--c-wait)'], offline: ['Offline', 'var(--c-bad)'] }[state]!
@@ -851,7 +925,7 @@ function DevicesTab({ server }: { server: string }) {
                 return (
                   <section class="card" key={d.id} style={d.revoked_at ? { opacity: 0.55 } : undefined}>
                     <div class="card-head">
-                      <div><span class="card-take"><Chip i={i} /> {d.name}</span><span class="card-label">{d.os ? `${OS[d.os] ?? d.os} · tracker ${d.agent_version ?? '?'}` : 'Waiting for its first sync'}{h?.locked ? ' · locked' : ''}</span></div>
+                      <div><span class="card-take"><Chip i={i} /> {d.name}</span><span class="card-label">{d.os ? `${OS[d.os] ?? d.os} · ${h?.app ?? `tracker ${d.agent_version ?? '?'}`}` : 'Waiting for its first sync'}{h?.locked ? ' · locked' : ''}</span></div>
                       <StatusChip color={chip[1]}>{chip[0]}</StatusChip>
                     </div>
                     {!d.revoked_at && <>
@@ -886,6 +960,12 @@ function DevicesTab({ server }: { server: string }) {
               })}
             </div>
           )
+          const old = list.filter(gone)
+          return (<>
+            <VersionsCard list={list.filter((d) => !d.revoked_at)} settings={settings.data ?? []} />
+            {cards(list.filter((d) => !gone(d)))}
+            {old.length > 0 && <details class="card"><summary>Not seen for a month or more · {old.length}</summary>{cards(old)}</details>}
+          </>)
         }}
       </Load>
       <AccountsSection />

@@ -22,7 +22,16 @@ const RISK = { safe: ['Safe', 'Rebuilds or re-downloads by itself'], caution: ['
 // separation. A name or legend always goes with them.
 const GROUP_VAR: Record<string, string> = { 'AI tools': 'var(--c-work)', 'Developer caches': 'var(--c-wait)', 'Biggest folders': 'var(--c-other)' }
 const GROUPS = ['AI tools', 'Developer caches', 'Biggest folders']
-let lastScan: (ScanResult & { at: number }) | null = null // kept while the window is open
+// The last scan is kept (a few kilobytes), so the screen opens on its answer and the menu-bar
+// Disk panel can say what could be freed; it is done again when it is a day old.
+const KEPT = 'dt-storage-scan'
+type Kept = ScanResult & { at: number }
+const keep = (v: Kept | null) => { try { if (v) localStorage.setItem(KEPT, JSON.stringify(v)); else localStorage.removeItem(KEPT) } catch { /* not kept: scanned again next time */ } }
+const kept = (): Kept | null => { try { const v = JSON.parse(localStorage.getItem(KEPT) ?? 'null'); return v && Array.isArray(v.items) && typeof v.at === 'number' ? v : null } catch { return null } }
+/** What the last scan found that is safe to free (for the Disk panel): its size, how many, and when. */
+export const freeable = () => { const v = kept(); if (!v) return null; const safe = v.items.filter((i) => i.trash && i.risk === 'safe'); return { bytes: safe.reduce((a, r) => a + r.bytes, 0), count: safe.length, at: v.at } }
+const since = (t: number) => { const m = (Date.now() - t) / 60000; return m < 2 ? 'just now' : m < 60 ? `${Math.round(m)} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago` }
+let lastScan = kept()
 
 /** How full the disk is: one ring (used of total) with the free space in its centre. */
 function DiskRing({ total, free }: { total: number; free: number }) {
@@ -117,12 +126,14 @@ export function StorageTab() {
     setBusy(true); setErr(''); setDone(null)
     try {
       const r = await invoke<ScanResult>('storage_scan')
-      lastScan = { ...r, grew: r.grew ?? [], days: r.days ?? [], at: Date.now() }; setScan(lastScan); setDays(lastScan.days)
+      lastScan = { ...r, grew: r.grew ?? [], days: r.days ?? [], at: Date.now() }; setScan(lastScan); setDays(lastScan.days); keep(lastScan)
     } catch (x) { setErr(String(x)) } finally { setBusy(false) }
   }
+  // Nothing to press first: it scans when there is no scan yet, or the last one is a day old.
+  useEffect(() => { if (!lastScan || Date.now() - lastScan.at > 86_400_000) run() }, [])
   const drop = (paths: string[]) => {
     if (!scan) return
-    lastScan = { ...scan, items: scan.items.filter((x) => !paths.includes(x.path)) }; setScan(lastScan)
+    lastScan = { ...scan, items: scan.items.filter((x) => !paths.includes(x.path)) }; setScan(lastScan); keep(lastScan)
   }
   const items = scan?.items ?? []
   const sum = (g: string) => items.filter((i) => i.group === g).reduce((a, r) => a + r.bytes, 0)
@@ -137,7 +148,7 @@ export function StorageTab() {
   return (
     <div class="page">
       <div class="page-head" data-tauri-drag-region><h1>Storage</h1>
-        {scan && <button class="btn" disabled={busy} onClick={run}>{busy ? 'Scanning…' : 'Scan again'}</button>}</div>
+        {scan && <><span class="stat-label">Scanned {since(scan.at)}</span><button class="btn" disabled={busy} onClick={run}>{busy ? 'Scanning…' : 'Scan again'}</button></>}</div>
       <Card label={disk ? `${gbText(disk.free)} free of ${gbText(disk.total)}` : 'This disk'}
         take={scan ? (safe.length ? `${gbText(safeBytes)} can be freed safely, in ${safe.length} ${safe.length === 1 ? 'cache' : 'caches'}` : 'Nothing big to free safely right now') : 'Find what AI models, developer caches and big folders take up'}
         right={scan ? (safe.length > 0 ? <button class="btn primary" disabled={busy || freeing} onClick={() => { setFreeing(true); setDone(null) }}>Free {gbText(safeBytes)}</button> : undefined)

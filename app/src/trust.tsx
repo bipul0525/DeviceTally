@@ -46,14 +46,20 @@ export function Requests() {
 /** The log as a timeline, newest first: when, what, who, and a check where the signature chain holds. */
 function LogRows({ entries, events }: { entries: Entry[]; events: Event[] }) {
   const rows = [...entries.map((e) => ({ at: e.at, ok: e.verified !== false, who: e.device_name ?? e.computer ?? '', text: what(e), by: `${e.actor}${e.user ? ` (${e.user})` : ''}` })),
-    ...events.map((e) => ({ at: e.at, ok: true, who: e.device_name ?? 'Admin', text: e.text, by: '' }))].sort((a, b) => b.at - a.at).slice(0, 60)
+    ...events.map((e) => ({ at: e.at, ok: true, who: e.device_name ?? 'Admin', text: e.text, by: '' }))].sort((a, b) => b.at - a.at)
   if (!rows.length) return <Empty>Nothing recorded yet.</Empty>
+  // The same thing several times running (ten saves of one setting) is one row with a count.
+  const runs: ((typeof rows)[number] & { n: number; first: number })[] = []
+  for (const r of rows) {
+    const last = runs[runs.length - 1]
+    if (last && last.ok && r.ok && last.text === r.text && last.by === r.by && last.who === r.who) { last.n++; last.first = r.at } else runs.push({ ...r, n: 1, first: r.at })
+  }
   return (
-    <ol class="log2">{rows.map((r, i) => (
-      <li key={i} class={r.ok ? '' : 'bad'}>
+    <ol class="log2">{runs.slice(0, 60).map((r, i) => (
+      <li key={i} class={r.ok ? '' : 'bad'} title={r.n > 1 ? `${r.n} times, from ${at(r.first)} to ${at(r.at)}` : undefined}>
         <span class="when num">{at(r.at)}</span>
         <i class="log-node" title={r.ok ? 'Signed and chained' : 'The chain is broken here'}>{r.ok ? <StateMark state="done" size={10} /> : <b>!</b>}</i>
-        <span class="clip"><b>{r.text}</b>{r.by && <span class="quiet"> · {r.by}</span>}</span>
+        <span class="clip"><b>{r.text}</b>{r.n > 1 && <span class="quiet num"> × {r.n}</span>}{r.by && <span class="quiet"> · {r.by}</span>}</span>
         {r.who ? <Chip>{r.who}</Chip> : <span />}
       </li>
     ))}</ol>

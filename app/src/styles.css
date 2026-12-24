@@ -472,6 +472,14 @@ html:has(.dt-card), html:has(.dt-card) body { background: transparent; }
 .note-ic { flex: none; width: 8px; height: 8px; border-radius: 50%; }
 .note-ic.off { background: var(--c-bad); }
 .note-ic.warn { background: var(--c-wait); font-size: 0; }
+.note-ic.quiet { background: var(--faint); }
+/* Devices → Versions: one cell per computer (on this version, updating soon, off). */
+.ver-row { display: flex; gap: 3px; height: 8px; }
+.ver-row i { flex: 1; border-radius: 3px; background: var(--track); }
+.ver-row i.same { background: var(--c-done); }
+.ver-row i.soon { background: var(--c-wait); }
+/* Closed, a folded card is one line: no row gap under its summary. */
+details.card:not([open]), details.card2:not([open]) { display: block; }
 
 .pop-brand { min-width: 0; }
 .pop-brand .app-title { min-width: 0; white-space: nowrap; }
@@ -638,6 +646,11 @@ details > summary::-webkit-details-marker { display: none; }
 /* A short chart sits beside the headline instead of under it, so the card isn't mostly empty. */
 .card.beside { grid-template-columns: minmax(0, 1fr) auto; column-gap: 32px; }
 .card.beside .daygrid-read { justify-self: end; display: flex; justify-content: flex-end; }
+/* Beside the chart, under the headline: what stands out. */
+.card.beside > .facts { grid-column: 1; grid-row: 2; align-self: end; }
+.card.beside > .daygrid { grid-row: 1 / span 3; grid-column: 2; }
+.card.beside > .sess-share { grid-column: 1; grid-row: 2; display: grid; gap: 6px; align-self: center; }
+.card.beside > .sess-share + .facts { grid-row: 3; }
 
 /* Numbers */
 .stat { display: grid; gap: 1px; min-width: 0; align-content: start; }
@@ -707,6 +720,10 @@ details > summary::-webkit-details-marker { display: none; }
 .agent-row .what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-row .what small { color: var(--muted); margin-left: 7px; font-size: 12px; }
 .agent-row .t { color: var(--muted); font-size: 12px; }
+/* What got done: the tests' badge sits before the numbers. */
+.done-rows .agent-row .t { display: inline-flex; align-items: center; gap: 8px; }
+.done-rows .link-btn { justify-self: start; }
+details.card2.plain { background: none; border: 0; padding: 0; }
 .rows > * + * { border-top: 1px solid var(--hair); }
 .rows > .field { border-bottom: 0; }
 .head-controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }

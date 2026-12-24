@@ -1,5 +1,30 @@
 # Changelog
 
+## 2.6.0
+
+Every screen was looked at with real numbers (five computers, 130 finished tasks, a disk at 99%) and changed where it showed a figure without saying what it means.
+
+One version everywhere
+- **Every computer of a server ends up on the same version, by itself.** After 2.5.1 only the admin's own Mac was on it: each computer looks for a new release at most every 3 hours, on its own clock, and one that is switched off cannot look at all. The admin's app now keeps them level: a computer that reports an older version is asked to update at its next check-in (what **Update now** in Devices does), once per version; one you set to "ask the user" is left to its user. If another computer is already on a newer version, this one looks for the release at once instead of waiting out its 3 hours.
+- **Devices opens on the answer:** "2 of 5 computers are on 2.6.0", one cell per computer, and for each one that is behind its version and why: on now and updating within 5 minutes, off since when ("updates when it is next on"), couldn't update, or its user is asked. The head counts the computers that are reporting, not all that exist ("1 of 5 reporting", was "5 connected"). Computers not seen for a month or more are folded under one line, here and on Usage.
+
+Usage and cost
+- **The cost at API prices was short by every model newer than the price list.** 460M tokens in a day read "$1.48": three of the four models in use had no price and counted as free. The price list is refreshed, a model newer than the list is priced as the nearest known version of it, and where a model still has no price the cost says "≥" and names it. This is in **server 1.1.2** (Settings → Server → Update server).
+- The usage panel in the menu bar reads like the Usage screen: three digits that matter ("460M", was "460.11M"), today against a usual day ("12× a usual day") instead of "↑463%" against yesterday, and only the computers that used anything in the period ("3 more with nothing today").
+- Usage asks the one thing it could not answer without being told: when Claude Code's plan limits are not being read, a card says so with the switch, in place of nothing.
+
+Agents
+- **What got done, with its proof, is open on the Agents screen.** It was a folded list of everything that finished. Now: "4 tasks changed files · 2 to check", the tasks that changed files first, each with what the tests say (passed, failed, ran before 86 more edits, none run), files, lines, what is not committed and how long it took. The ones to check come first. Tasks that only answered are folded under them.
+- **Your week** has the same list for seven days, counts the tasks that changed files (24, not all 129 that finished) and takes a usual task from those.
+- The Agents panel in the menu bar marks a finished task whose tests need a look.
+
+Other screens
+- **Sessions** says where the active time went by project, what a usual session is, the longest, the one that took the most tokens and the fullest day; the list sorts by newest, longest or most tokens.
+- **Storage** opens on its answer: it scans by itself (again when the last scan is a day old) and keeps the result, so "5.3 GB can be freed safely" is there without a press. The Disk panel in the menu bar says the same.
+- **System** starts with what is straining the computer right now ("Disk almost full: 3.3 GB free", or nothing), and a full disk or memory turns its ring red.
+- **Quality** says what the moves mean: "3 better, 1 worse this week", and each signal that has a worse direction says so beside its change.
+- **About me:** ten saves of the same setting are one row with a count, not ten rows.
+
 ## 2.5.1
 
 - **Usage, from a look at real numbers:** in the first weeks of use the change against the period before came out as "↑ 33221%" (there was next to nothing before); it is left out now unless the period before had at least a tenth as much. A share that is there but rounds to nothing reads "<1%" instead of "0%", and "8.0× a usual day" reads "8×".

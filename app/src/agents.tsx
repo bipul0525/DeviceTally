@@ -11,7 +11,7 @@ import { modelName } from './brands'
 export type Live = { id: string; state: 'working' | 'waiting' | 'done'; since: number; started: number; project: string; tool: string; prompt: string; app?: string; cwd?: string }
 type Change = { at: number; id: string; project: string; tool: string; state: string }
 type Receipt = { tool_calls: number; files: number; lines_added: number; lines_removed: number; cost_usd: number; uncommitted: number | null; tests?: string; edits_after?: number; said?: string }
-type Finished = { at: number; took: number; project: string; tool: string; prompt: string; receipt?: Receipt | null }
+export type Finished = { at: number; took: number; project: string; tool: string; prompt: string; receipt?: Receipt | null }
 export type Detail = {
   model?: string; title?: string; context_tokens?: number; tool_calls?: number; compactions?: number
   tools?: { name: string; count: number }[]; files?: { path: string; edits: number }[]; skills?: string[]
@@ -97,6 +97,62 @@ export const receiptText = (r?: Receipt | null) => !r ? '' : [
 
 /** What the tests say about a "done": passed, failed, or run before later edits. */
 export const proofText = (r?: Receipt | null) => !r ? '' : r.tests === 'passed' ? 'tests passed' : r.tests === 'failed' ? 'tests failed' : r.tests === 'stale' ? `tests ran before ${Math.max(1, r.edits_after ?? 1)} more ${r.edits_after === 1 ? 'edit' : 'edits'}` : ''
+
+/** A finished task that edited files, or one that only answered. */
+const changed = (f: Finished) => (f.receipt?.files ?? 0) > 0
+/** One whose tests failed, or ran before later edits: worth a look before trusting "done". */
+export const toCheck = (f: Finished) => changed(f) && (f.receipt?.tests === 'failed' || f.receipt?.tests === 'stale')
+/** The tests' word on a finished task, as a badge. */
+const Proof = ({ r }: { r?: Receipt | null }) => (
+  r?.tests === 'passed' ? <Chip color="var(--c-done)">Tests passed</Chip>
+    : r?.tests === 'failed' ? <Chip color="var(--c-bad)">Tests failed</Chip>
+      : r?.tests === 'stale' ? <Chip color="var(--c-wait)" title="The tests ran, and files were edited after that">Tests ran before {Math.max(1, r.edits_after ?? 1)} more {r.edits_after === 1 ? 'edit' : 'edits'}</Chip>
+        : <Chip title="No test command ran in this task">No tests run</Chip>
+)
+/** What the finished tasks come to, in one line: how many changed files, and how far the tests vouch for them. */
+export const doneLine = (list: Finished[]) => {
+  const work = list.filter(changed), check = work.filter(toCheck).length, passed = work.filter((f) => f.receipt?.tests === 'passed').length
+  if (!work.length) return list.length ? `${list.length} finished, no files changed` : ''
+  return `${work.length} ${work.length === 1 ? 'task' : 'tasks'} changed files${check ? ` · ${check} to check` : passed === work.length ? ' · tests passed on all' : passed ? ` · tests passed on ${passed}` : ' · no tests run'}`
+}
+
+/** What got done, with its proof: the tasks that changed files first (the ones to check on top),
+ *  each with what the tests say; the ones that only answered are folded under them. */
+function DoneList({ list, label, day }: { list: Finished[]; label: string; day?: boolean }) {
+  const [all, setAll] = useState(false)
+  if (!list.length) return null
+  const work = list.filter(changed).sort((a, b) => Number(toCheck(b)) - Number(toCheck(a)) || b.at - a.at)
+  const talk = list.filter((f) => !changed(f))
+  const at = (f: Finished) => (day ? `${new Date(f.at).toLocaleDateString([], { weekday: 'short' })} ${clock(f.at)}` : clock(f.at))
+  const some = all ? work : work.slice(0, 6)
+  return (
+    <Card label={label} take={doneLine(list)}>
+      {work.length > 0 && (
+        <div class="rows done-rows">
+          {some.map((f, i) => (
+            <div class="agent-row" key={i} title={f.receipt?.said || undefined}>
+              <StateMark state={toCheck(f) ? 'waiting' : 'done'} />
+              <span class="what"><b>{place(f.project, f.tool)}</b>{f.prompt && <small>{f.prompt}</small>}</span>
+              <span class="t num"><Proof r={f.receipt} />{f.receipt!.files} {f.receipt!.files === 1 ? 'file' : 'files'}{(f.receipt!.lines_added || f.receipt!.lines_removed) ? ` · +${f.receipt!.lines_added} −${f.receipt!.lines_removed}` : ''}{f.receipt!.uncommitted ? ` · ${f.receipt!.uncommitted} not committed` : ''}{f.took > 0 && ` · ${span(f.took)}`} · {at(f)}</span>
+            </div>
+          ))}
+          {work.length > some.length && <button class="link-btn" onClick={() => setAll(true)}>{work.length - some.length} more</button>}
+        </div>
+      )}
+      {talk.length > 0 && (
+        <details class="card2 plain"><summary>No files changed · {talk.length}</summary>
+          <div class="rows">
+            {talk.map((f, i) => (
+              <div class="agent-row" key={i} title={f.receipt?.said || undefined}><StateMark state="done" />
+                <span class="what"><b>{place(f.project, f.tool)}</b>{f.prompt && <small>{f.prompt}</small>}</span>
+                <span class="t num">{at(f)}{f.took > 0 && ` · ${span(f.took)}`}</span></div>
+            ))}
+          </div>
+        </details>
+      )}
+    </Card>
+  )
+}
 
 const STUCK = (st: NonNullable<Detail['stuck']>) => st.reason === 'same_failure' ? `${st.what} failed ${st.count} times in a row` : st.reason === 'loop' ? `${st.what} repeated ${st.count} times without a change` : 'No activity for a while'
 
@@ -209,17 +265,7 @@ export function AgentsTab() {
         {lanes.length ? <Lanes lanes={lanes} from={from} to={now} /> : <Empty><StateMark state="idle" size={24} />No agent has run today.</Empty>}
         {longest && longest.took > 0 && <span class="stat-label">Longest task: {place(longest.project, longest.tool)}, {span(longest.took)}</span>}
       </Card>
-      {finished.length > 0 && (
-        <details class="card"><summary>Finished today · {finished.length}</summary>
-          <div class="rows">
-            {finished.map((f, i) => (
-              <div class="agent-row" key={i}><StateMark state="done" />
-                <span class="what"><b>{place(f.project, f.tool)}</b>{f.prompt && <small>{f.prompt}</small>}</span>
-                <span class="t num">{receiptText(f.receipt) && `${receiptText(f.receipt)} · `}{clock(f.at)}{f.took > 0 && ` · ${span(f.took)}`}</span></div>
-            ))}
-          </div>
-        </details>
-      )}
+      <DoneList list={finished} label="Done today" />
     </div>
   )
 }
@@ -254,7 +300,9 @@ export function WeekTab({ cost }: { cost: number | null }) {
     return <div class="page"><div class="page-head" data-tauri-drag-region><h1>Your week</h1></div><Card><Empty><StateMark state="idle" size={24} />Your week fills in as your agents work.</Empty></Card></div>
   }
   const projects = [...new Set(segs.map((s) => s.project))].map((p) => ({ p, w: sum(work.filter((s) => s.project === p)), q: sum(wait.filter((s) => s.project === p)) })).sort((a, b) => b.w - a.w).slice(0, 8)
-  const tasks = finished.filter((f) => f.took > 0).map((f) => f.took)
+  // A usual task: of the ones that changed files, when there are any (a quick answer isn't a task).
+  const timed = finished.filter((f) => f.took > 0)
+  const tasks = (timed.some(changed) ? timed.filter(changed) : timed).map((f) => f.took)
   return (
     <div class="page">
       <div class="page-head" data-tauri-drag-region><h1>Your week</h1></div>
@@ -264,12 +312,12 @@ export function WeekTab({ cost }: { cost: number | null }) {
           <Stat value={span(sum(wait))} label="Waiting for you" tone={STATE_COLOR.waiting} />
           <Stat value={wait.length ? span(median(wait.map((s) => s.to - s.from))) : '–'} label="Your usual reply" title="How long an agent usually waited for your answer (median)" />
           <Stat value={parallel ? parallel.toFixed(1) : '–'} label="Agents at once" title="On average, while any agent was working" />
-          <Stat value={finished.length} label="Tasks done" tone={STATE_COLOR.done} />
+          <Stat value={finished.filter(changed).length} label="Tasks changed files" tone={STATE_COLOR.done} title={`${finished.length} finished in all; the rest only answered`} />
           <Stat value={cost != null && finished.length ? `$${(cost / finished.length).toFixed(2)}` : tasks.length ? span(median(tasks)) : '–'} label={cost != null && finished.length ? 'Per task' : 'Usual task'} title={cost != null ? 'This week\'s API-equivalent cost on this computer, divided by tasks done' : 'Median task length'} />
         </div>
       </Card>
       <div class="grid">
-        <Card span={7} label="Day by day" take={`Agents worked ${span(sum(work))}${sum(wait) ? ` and waited for you ${span(sum(wait))}` : ', never waiting for you'}`}
+        <Card span={7} label="Day by day" take={`${span(sum(work))} worked${sum(wait) ? ` · ${span(sum(wait))} waited for you` : ', never waiting for you'}`}
           right={<span class="legend"><span><i class="dot" style={{ background: STATE_COLOR.working }} />Working</span><span><i class="dot" style={{ background: STATE_COLOR.waiting }} />Waiting for you</span></span>}>
           <WeekRibbons days={days} />
         </Card>
@@ -277,6 +325,7 @@ export function WeekTab({ cost }: { cost: number | null }) {
           <RankRows items={projects.map((x) => ({ key: x.p, label: x.p, value: x.w, text: x.q ? `${span(x.w)} · waited ${span(x.q)}` : span(x.w), title: `${x.p}: worked ${span(x.w)}${x.q ? `, waited for you ${span(x.q)}` : ''}` }))} />
         </Card>
       </div>
+      <DoneList list={finished} label="What got done" day />
       <Interruptions />
     </div>
   )

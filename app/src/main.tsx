@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import './styles.css'
 import './panels.css'
 import { ErrorState, FallbackNote, MainWindow, type Modules } from './window'
-import { Logo, ramp, Share, StateMark } from './ui'
+import { againstUsual, changeFrom, Logo, ramp, Share, StateMark, usualOf } from './ui'
 import { DayStrip, PaceBar, RankRows, Trend } from './charts'
 import { UpdateNote } from './updates'
 import { listen } from '@tauri-apps/api/event'
@@ -19,13 +19,15 @@ type Summary = {
   range: { days: number }
   tokens: number
   cost: number
+  unpriced?: string[] // models used that have no price on the server: the cost is short by them
   previous_tokens: number
   by_tool: { key: string; label: string; tokens: number; cost: number }[]
   by_device: { id: string; name: string; chip: number; tokens: number; last_seen: number | null }[]
   fallback?: string
 }
 
-const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 2 })
+// Three digits that matter, as in the window: 460M, 36.3M, 1.28B.
+const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumSignificantDigits: 3 })
 const whole = new Intl.NumberFormat('en')
 const fmt = (n: number) => (n < 10_000 ? whole.format(n) : compact.format(n))
 const brief = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }) // chart read-outs
@@ -90,10 +92,15 @@ type DayTokens = { day: string; tokens: number }
 
 /** Usage: one number for the range, the days behind it, plan limits, and who and what used it. */
 function Usage({ full, range, setRange, data, daily }: { full: boolean; range: Range; setRange: (r: Range) => void; data: Summary | null; daily: DayTokens[] | null }) {
-  const change = data && data.previous_tokens ? Math.round(((data.tokens - data.previous_tokens) / data.previous_tokens) * 100) : null
+  // Today is read against a usual day (the window's number), a longer range against the one before.
+  const usual = range === 'today' && daily ? usualOf(daily) : 0
+  const change = data && range !== 'today' ? changeFrom(data.tokens, data.previous_tokens) : null
   const [, , words] = RANGES.find(([k]) => k === range)!
-  const before = range === 'today' ? 'yesterday' : range === '7d' ? 'the 7 days before' : 'the 30 days before'
-  const devices = data?.scope === 'all' ? data.by_device : []
+  const before = range === '7d' ? 'the 7 days before' : 'the 30 days before'
+  // The computers that used anything in the range; the rest are one quiet line.
+  const devices = (data?.scope === 'all' ? data.by_device : []).filter((d) => d.tokens > 0)
+  const idle = data?.scope === 'all' ? data.by_device.length - devices.length : 0
+  const shown = daily && (range === '30d' ? daily : daily.slice(-7))
   return <>
     {data?.fallback && <FallbackNote error={data.fallback} />}
     <div class="tile wide pp-usage">
@@ -105,9 +112,9 @@ function Usage({ full, range, setRange, data, daily }: { full: boolean; range: R
           {RANGES.map(([k, l]) => <button key={k} aria-pressed={range === k} onClick={() => setRange(k)}>{l}</button>)}
         </div>
       </div>
-      <span class="pp-take num">Tokens {words}{data && data.cost > 0 ? ` · ${usd(data.cost)} at API prices` : ''}</span>
-      {daily && daily.length > 1 && <Trend values={daily.map((d) => d.tokens)} height={full ? 60 : 52} label="Tokens per day" format={(v, i) => `${dayName(daily[i].day)} · ${brief.format(v)}`} />}
-      {full && daily && daily.length > 1 && <DayStrip days={daily.map((d) => ({ day: d.day, value: d.tokens }))} format={(v) => `${fmt(v)} tokens`} />}
+      <span class="pp-take num" title={data?.unpriced?.length ? `Not counted in the cost: ${data.unpriced.join(', ')} (no price known)` : undefined}>Tokens {words}{data && usual > 0 ? ` · ${againstUsual(data.tokens, usual).replace(/^A/, 'a')}` : ''}{data && data.cost > 0 ? ` · ${data.unpriced?.length ? 'at least ' : ''}${usd(data.cost)} at API prices` : ''}</span>
+      {shown && shown.length > 1 && <Trend values={shown.map((d) => d.tokens)} height={full ? 60 : 52} label="Tokens per day" format={(v, i) => `${dayName(shown[i].day)} · ${brief.format(v)}`} />}
+      {full && shown && shown.length > 1 && <DayStrip days={shown.map((d) => ({ day: d.day, value: d.tokens }))} format={(v) => `${fmt(v)} tokens`} />}
       {!full && <PlanLimits compact />}
     </div>
     {full && <PlanLimits />}
@@ -117,9 +124,9 @@ function Usage({ full, range, setRange, data, daily }: { full: boolean; range: R
         <Share parts={data.by_tool.map((t, i) => ({ label: t.label, value: t.tokens, color: ramp(i) }))} />
       </div>
     )}
-    {devices.length > 1 && (
+    {devices.length > 0 && devices.length + idle > 1 && (
       <div class="tile wide">
-        <span class="tile-label">Computers</span>
+        <span class="tile-label">Computers{idle > 0 && ` · ${idle} more with nothing ${words}`}</span>
         <RankRows items={devices.slice(0, 5).map((d) => {
           const state = !d.last_seen ? 'offline' : Date.now() - d.last_seen < 15 * 60000 ? 'online' : Date.now() - d.last_seen < 86400000 ? 'idle' : 'offline'
           return { key: d.id, value: d.tokens, text: fmt(d.tokens), title: `${d.name}: last seen ${ago(d.last_seen)}`, label: <><DeviceChip i={d.chip} />{d.name}<i class={`pp-seen ${state}`} role="img" aria-label={state} /></> }
@@ -152,7 +159,8 @@ function UsagePanel({ all, mods }: { all: boolean; mods: Modules | null }) {
   }, [range, n, on])
 
   // The days behind the number: asked once per opening (not on the 30 s tick; it is a server read).
-  const days = range === '30d' ? 30 : 7
+  // Always 30: a usual day is the same number as in the window. The chart shows the range's own days.
+  const days = 30
   useEffect(() => {
     let live = true
     if (!on) return

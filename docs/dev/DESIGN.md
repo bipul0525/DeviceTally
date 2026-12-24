@@ -237,3 +237,30 @@ The screen opened on a token total and a chart of it; the owner did not find it 
 
 ### Signing (macOS)
 Release builds are signed with a self-made certificate ("DeviceTally Self-Signed"; `scripts/mac-cert.sh`), so macOS identifies the app by `identifier "dev.devicetally.app" and certificate root = H"…"` instead of by each build's hash and keeps its permission answers across updates. It is not an Apple Developer ID: Gatekeeper and the "not notarized" notes are unchanged. Local builds (`./try`) stay ad-hoc. The Permissions list keeps "asked" across builds only from a signed build to a signed build (`app-access.json` now says whether it was written by one).
+
+## DeviceTally 2.6 (24 Dec 2026)
+
+The owner, the day 2.5.1 went out: only their own Mac was on it ("I need every version to be the same, mine and the other devices"), and every screen should get what Usage got in 2.5. Decided under the same standing instruction. Each screen was rendered with the owner's real numbers (five computers, 130 finished tasks, a disk at 99%) through `app/scripts/shots.mjs` with a stand-in that reads the real data, and judged by one question: does it say what the figure means, before it draws it?
+
+### One version on every computer
+- The cause was not a bug in one place: each computer looks at GitHub at most every 3 hours on its own clock, and one that is off cannot look. So after a release the computers differ for hours, or until they are switched on.
+- The admin's app keeps its server's computers level (`level_versions` in `app/src-tauri/src/lib.rs`, on the 5-minute round that already reads the device list): a computer reporting an older app than this one gets `update_now` in its settings row (what "Update now" in Devices writes), with `update_for: "<version>"` so it is asked once per version. A computer set to "ask the user" is left alone. A computer on a newer version than the admin's means a release the admin's app has not looked for: `update::look_soon` makes it look at its next round. A local build takes no part.
+- No server change: older apps already act on `update_now`, so 1.5.0 to 2.5.1 follow as soon as they are on.
+- **Devices** answers first (`VersionsCard`): "2 of 5 computers are on 2.6.0", one cell per computer (on it, updating soon, off), and one line per computer that is behind: its version, on now or off since when, and what happens next. The head counts computers reporting, not computers that exist. Computers not seen for 30 days are folded under one line, on Devices and in Usage's table, so neither is mostly rows of zeros.
+
+### What got done, with its proof
+The product's claim is proof of done, and the list of finished tasks was folded away under the timeline. It is open now (`DoneList` in `app/src/agents.tsx`), on Agents for today and on Your week for seven days:
+- A finished "task" that edited no file is an answer, not work: 105 of the owner's 129 in a week. The headline counts the ones that changed files ("24 tasks changed files · 5 to check"), and the rest are folded under "No files changed".
+- Each row: the tests' word as a badge (passed green, failed red, "ran before 86 more edits" amber, "no tests run" plain), files, lines, what is not committed, how long, when. To check (failed, or ran before later edits) comes first, with the amber mark instead of the green check; the Agents panel uses the same mark.
+- "A usual task" on Your week is taken from the tasks that changed files when there are any (8 min, not the 2 min that answers pull it down to).
+
+### The other screens
+- **Usage, the cost:** a cost that leaves out a model is worse than none ("$1.48" for 460M tokens). The server prices a model newer than its list as the nearest known version of the same model, and where it still has no price the app writes "≥" and names the model in the tooltip. The panel reads like the window: three digits that matter, today against a usual day (30 days are loaded for that whatever the range; the chart shows the range's days), only the computers that used anything.
+- **Usage, plan limits:** when Claude Code's status line is not being read the place of the Plan limits card is not left empty: "Will your plan limit last?" with the switch.
+- **Sessions:** the card had a small calendar and nothing else. It gains active time by project as one share bar (hours, not percent), and four facts: a usual session, the longest, the most tokens, the fullest day. The list has an order: newest, longest, most tokens.
+- **Storage:** nothing to press first. It scans on opening when there is no scan or the last is a day old, and keeps the result (`localStorage`, a few kilobytes), so the screen opens on "5.3 GB can be freed safely" and the Disk panel says the same.
+- **System:** a "Right now" line over the rings: what is straining the computer (disk almost full, memory nearly full, hot, CPU busy, battery low), or that nothing is. A ring at 90% is red.
+- **Quality:** each signal that has a worse direction (tool errors, interrupts and compactions up; reads per edit down) says "better" or "worse" beside a change of a fifth or more, green or amber. The headline counts them and gives the worst in numbers.
+- **About me:** the same log entry several times running is one row with a count.
+- Left as they are: Context, Alerts, Menu bar, Settings (settings screens; Alerts was rebuilt in 2.5).
+

@@ -166,3 +166,17 @@ export function Strip({ cells }: { cells: boolean[] }) {
 
 /** An empty screen: one shape and one line. */
 export const Empty = ({ children }: { children: ComponentChildren }) => <div class="empty">{children}</div>
+
+export const median = (v: number[]) => { const s = [...v].sort((a, b) => a - b), n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : 0 }
+/** What a day usually comes to: the middle one of the days with any usage in the last 30 (`daily`,
+ *  oldest first, ending today), today left out (it isn't over). Nothing is said on fewer than three
+ *  such days. The same number in the window and in the menu-bar panel. */
+export const usualOf = (daily: { tokens: number }[]) => { const on = daily.slice(-30, -1).map((d) => d.tokens).filter((t) => t > 0); return on.length >= 3 ? median(on) : 0 }
+/** Today against a usual day, in words. */
+export const againstUsual = (today: number, usual: number) => {
+  const ratio = usual ? today / usual : 0
+  return ratio >= 1.15 ? `${ratio >= 9.5 ? Math.round(ratio) : ratio.toFixed(1).replace(/\.0$/, '')}× a usual day` : ratio >= 0.85 ? 'About a usual day' : `${Math.round(ratio * 100)}% of a usual day so far`
+}
+/** The change against the period before, when that says something: with next to nothing before
+ *  (the first weeks of use) it came out as "↑ 33221%". Null then. */
+export const changeFrom = (now: number, before: number) => (before > 0 && now / before <= 10 ? Math.round(((now - before) / before) * 100) : null)
