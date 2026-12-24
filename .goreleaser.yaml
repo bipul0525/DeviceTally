@@ -41,7 +41,7 @@ release:
 
     - macOS or Linux, in Terminal: `curl -fsSL https://raw.githubusercontent.com/bipul0525/devicetally/main/scripts/install-app.sh | sh`
     - Windows, in PowerShell: `irm https://raw.githubusercontent.com/bipul0525/devicetally/main/scripts/install-app.ps1 | iex`
-    - Homebrew (macOS): `brew tap bipul0525/devicetally https://github.com/bipul0525/devicetally && brew install --cask bipul0525/devicetally/devicetally`
+    - Homebrew (macOS): `brew tap bipul0525/devicetally https://github.com/bipul0525/devicetally; brew trust bipul0525/devicetally 2>/dev/null; brew install --cask bipul0525/devicetally/devicetally` (newer Homebrew wants a tap trusted first; an older one skips that step)
 
     **Or download a file:**
 

@@ -6,6 +6,7 @@ import { writeFileSync } from 'node:fs'
 
 export const cask = (version, arm, intel) => `# Homebrew tap for the DeviceTally app (macOS):
 #   brew tap bipul0525/devicetally https://github.com/bipul0525/devicetally
+#   brew trust bipul0525/devicetally   (newer Homebrew asks for it)
 #   brew install --cask bipul0525/devicetally/devicetally
 # Written by the release (scripts/cask.mjs): don't edit the version or the checksums by hand.
 # DeviceTally isn't notarized by Apple (that needs a paid developer account), so the

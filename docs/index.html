@@ -235,6 +235,7 @@
   <pre>irm https://raw.githubusercontent.com/bipul0525/devicetally/main/scripts/install-app.ps1 | iex</pre>
   <p><b>Homebrew</b> (macOS):</p>
   <pre>brew tap bipul0525/devicetally https://github.com/bipul0525/devicetally
+brew trust bipul0525/devicetally   # newer Homebrew asks for this; an older one doesn't know it, skip it
 brew install --cask bipul0525/devicetally/devicetally</pre>
   <p>Then open DeviceTally and choose <b>Just this computer</b>. Installers (<code>.dmg</code>, <code>.exe</code>, <code>.AppImage</code>, <code>.deb</code>, <code>.rpm</code>) are on the <a href="https://github.com/bipul0525/devicetally/releases/latest">latest release</a>; the <a href="https://github.com/bipul0525/devicetally#install">README</a> says which file is yours.</p>
   <p><b>macOS says it can't verify DeviceTally, or that it is damaged?</b> That is expected: DeviceTally is not notarized by Apple, and macOS refuses any such app downloaded in a browser. The commands above install it without the message, and they check the download against the release's checksum list. If you used the <code>.dmg</code>, close the message (not Move to Bin) and run this once:</p>
@@ -248,7 +249,7 @@ brew install --cask bipul0525/devicetally/devicetally</pre>
   const CMD = {
     mac: ['curl -fsSL https://raw.githubusercontent.com/bipul0525/devicetally/main/scripts/install-app.sh | sh', 'Paste it into Terminal. It installs the app and opens it; choose <b>Just this computer</b>.'],
     win: ['irm https://raw.githubusercontent.com/bipul0525/devicetally/main/scripts/install-app.ps1 | iex', 'Paste it into PowerShell. It installs the app and opens it; choose <b>Just this computer</b>.'],
-    brew: ['brew tap bipul0525/devicetally https://github.com/bipul0525/devicetally && brew install --cask bipul0525/devicetally/devicetally', 'macOS with Homebrew. Then open DeviceTally and choose <b>Just this computer</b>.'],
+    brew: ['brew tap bipul0525/devicetally https://github.com/bipul0525/devicetally; brew trust bipul0525/devicetally 2>/dev/null; brew install --cask bipul0525/devicetally/devicetally', 'macOS with Homebrew. Then open DeviceTally and choose <b>Just this computer</b>.'],
   }
   const tabs = [...document.querySelectorAll('.tabs button')], cmd = document.getElementById('cmd'), where = document.getElementById('where'), copy = document.getElementById('copy')
   const pick = (os) => { tabs.forEach((t) => t.setAttribute('aria-selected', String(t.dataset.os === os))); cmd.textContent = CMD[os][0]; where.innerHTML = CMD[os][1] }

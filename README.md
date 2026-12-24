@@ -47,6 +47,7 @@ irm https://raw.githubusercontent.com/bipul0525/devicetally/main/scripts/install
 
 ```sh
 brew tap bipul0525/devicetally https://github.com/bipul0525/devicetally
+brew trust bipul0525/devicetally   # newer Homebrew asks for this before it uses a tap; an older one doesn't know the command, skip it
 brew install --cask bipul0525/devicetally/devicetally
 ```
 

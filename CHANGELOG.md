@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Install with Homebrew: newer Homebrew (7.0.21 here) refuses a cask from a tap it was not told to trust ("Refusing to load cask … from untrusted tap"). The instructions now have the step it asks for, `brew trust bipul0525/devicetally`, between the tap and the install; an older Homebrew doesn't know the command and it is skipped. Checked on Homebrew 7.0.21: with it the cask fetches 2.5.0 and its checksum matches.
 - Releasing: the two Mac installers are built on GitHub's two kinds of Mac runner, one each, and a retried run puts each on the other kind. On 24 Dec 2026 (v2.5.0) both were on the Intel runner: one got a machine, the other waited 15 minutes and was cancelled, while an Apple-silicon runner was free and built it in six minutes when asked by hand. The release stayed a pre-release until then, as intended.
 
 ## 2.5.0
