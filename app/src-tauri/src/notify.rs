@@ -1,6 +1,5 @@
-//! macOS notifications through Apple's UserNotifications. macOS only allows them for apps signed
-//! with a paid Developer ID; DeviceTally is ad-hoc signed, so `send` reports the refusal and the app
-//! shows its own notification card instead (see show_card in lib.rs).
+//! macOS notifications through Apple's UserNotifications. Not used for DeviceTally's notices: they
+//! are its own island or card (see notify_mac in lib.rs for why). Kept behind a support switch.
 
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};

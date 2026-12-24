@@ -21,6 +21,7 @@ Notices
 
 macOS
 - **macOS keeps your permission answers across updates.** The Mac app is now signed with DeviceTally's own certificate, so macOS knows it as the same app after an update. Until now every update was a new app to macOS, and it asked for your Desktop or Documents folder again each time (and Go waited on that question). It asks **once more** after this update. This is not Apple's paid signature: the "Apple could not verify" notes in the README still apply to a copy downloaded in a browser.
+- DeviceTally's notices are always its own (the island, or the card). Apple's notification system used to be asked first and always refused an app without Apple's signature; with the new certificate it might have said yes, put up its own question, and turned every notice into a plain banner without Go or Allow and Deny. It is not asked any more.
 
 Lighter
 - **Lighter while the display is off.** The menu bar was redrawn and the system read every 2 seconds day and night; with the display asleep that now happens every 10 seconds (an agent that finishes or needs you is still noticed, and your phone still hears of it). Found in a checkup of a 25-hour run: 1.9% of one CPU core on average, the same with the display off, which it was for 17 of those hours.

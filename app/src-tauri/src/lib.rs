@@ -1258,23 +1258,36 @@ async fn preview_sound(name: String) -> Result<(), String> {
     Ok(())
 }
 
-/// macOS: Apple's notification system when macOS allows it (a Developer ID–signed build); otherwise
-/// DeviceTally's own notification card. `result` gets "system" or "card".
+/// macOS: DeviceTally's own notice (the island under the notch, or the card), always. `result`
+/// gets "card", or "system" when Apple's notification system took it.
+///
+/// Apple's system is not asked any more, except with DEVICETALLY_SYSTEM_NOTIFICATIONS=1 (a
+/// support switch). Until 2.5 it was asked first and always refused, because the app was ad-hoc
+/// signed. From 2.5 the release builds carry a certificate (scripts/mac-cert.sh), and macOS might
+/// say yes to that: it would then put up its own question at the first notice, and every notice
+/// after an Allow would be a plain banner, without Go, Allow and Deny, or what is waiting behind
+/// it. The island is what DeviceTally's notices are.
 #[cfg(target_os = "macos")]
 fn notify_mac(app: &AppHandle, title: &str, body: &str, sound: Option<&str>, session: &str, what: &str, result: impl Fn(&'static str) + Send + Sync + 'static) {
     let (t, b, s, what) = (title.to_string(), body.to_string(), sound.map(String::from), what.to_string());
     // A card about an agent says which session ("agent:<id>"): its button jumps to that window.
     let kind = if session.is_empty() || session.starts_with("open:") { session.to_string() } else { format!("agent:{session}") };
     let app2 = app.clone();
-    notify::send(title, body, sound, move |r| {
-        if r.is_ok() {
-            return result("system");
-        }
-        // macOS refuses notifications from apps without a paid signature: show our own card.
+    let own = move || {
         show_card_with(&app2, &t, &b, &kind, Extra { what: what.clone(), ..Default::default() }, 6);
         if let Some(s) = &s {
             play_sound(s);
         }
+    };
+    if std::env::var("DEVICETALLY_SYSTEM_NOTIFICATIONS").is_err() {
+        own();
+        return result("card");
+    }
+    notify::send(title, body, sound, move |r| {
+        if r.is_ok() {
+            return result("system");
+        }
+        own();
         result("card");
     });
 }
