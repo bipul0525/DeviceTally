@@ -147,10 +147,17 @@ export function AboutMe({ connected, admin }: { connected: boolean; admin: boole
   const [ask, setAsk] = useState<{ minutes: number; reason: string } | null>(null)
   const [asked, setAsked] = useState(false)
   useEffect(() => { invoke<{ entries: Entry[]; verified: boolean }>('my_audit').then(setLog, () => setLog({ entries: [], verified: true })) }, [])
+  // The phone channels set up on this computer: what goes there goes straight there, and says more.
+  const [ch, setCh] = useState<Record<string, Record<string, string> | boolean>>({})
+  useEffect(() => { invoke<typeof ch>('get_channels').then(setCh, () => {}) }, [])
+  const phone = [['telegram', 'token', 'Telegram'], ['ntfy', 'topic', 'ntfy'], ['slack', 'url', 'Slack'], ['discord', 'url', 'Discord'], ['webhook', 'url', 'your webhook']].filter(([k, f]) => !!(ch[k] as Record<string, string> | undefined)?.[f]?.trim()).map(([, , n]) => n)
   const recorded: [string, string][] = [
-    ['Tokens, models and cost per reply', 'Counted from Claude Code, Codex, OpenCode and Kimi'],
-    ['When sessions start and end, and the project name', 'For the charts and the Agents timeline'],
-    ['Disk, versions, whether tracking runs', 'The 5-minute check-in, so a stopped tracker is noticed'],
+    ...(connected ? [
+      ['Tokens, models and cost per reply', 'Counted from Claude Code, Codex, OpenCode and Kimi'],
+      ['When sessions start and end, and the project name', 'For the charts and the Agents timeline'],
+      ['Disk, versions, whether tracking runs', 'The 5-minute check-in, so a stopped tracker is noticed'],
+    ] as [string, string][] : []),
+    ...(phone.length ? [[`Your alerts, to ${phone.join(', ')}`, `Straight from here, not through a server: the project and the start of your prompt${ch.reply && phone[0] === 'Telegram' ? '; to Telegram also what the agent said last' : ''}. Keys and passwords are taken out`]] as [string, string][] : []),
   ]
   const never: [string, string][] = [
     ['Prompt text', 'Unless your admin turns it on; never shown on this computer\'s own screens'],
@@ -161,10 +168,10 @@ export function AboutMe({ connected, admin }: { connected: boolean; admin: boole
     <div class="page">
       <div class="page-head" data-tauri-drag-region><h1>About me</h1>{log && <Chip color={log.verified ? 'var(--c-done)' : 'var(--c-bad)'}><i class="dot" style={{ background: log.verified ? 'var(--c-done)' : 'var(--c-bad)' }} />{log.verified ? 'Log verified' : `Log broken at #${log.broken_at}`}</Chip>}</div>
       <div class="grid">
-        <Card span={6} label="Leaves this computer" take={connected ? 'Numbers, never content' : 'Nothing: no server is connected'}>
+        <Card span={6} label="Leaves this computer" take={phone.length ? (connected ? 'Numbers, and the alerts you set up' : 'Only the alerts you set up') : connected ? 'Numbers, never content' : 'Nothing: no server is connected'}>
           <div class="rows">{recorded.map(([t, hint]) => <div class="agent-row" key={t} style={{ gridTemplateColumns: '14px minmax(0,1fr)' }}><StateMark state="done" /><span>{t}<span class="quiet" style={{ display: 'block' }}>{hint}</span></span></div>)}</div>
         </Card>
-        <Card span={6} label="Stays here" take="Content stays on this computer">
+        <Card span={6} label="Stays here" take={phone.length ? 'Everything else' : 'Content stays on this computer'}>
           <div class="rows">{never.map(([t, hint]) => <div class="agent-row" key={t} style={{ gridTemplateColumns: '14px minmax(0,1fr)' }}><svg width="13" height="13" viewBox="0 0 12 12" fill="none" stroke="var(--faint)" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="6" r="5" /><path d="M2.6 9.4l6.8-6.8" /></svg><span>{t}<span class="quiet" style={{ display: 'block' }}>{hint}</span></span></div>)}</div>
         </Card>
       </div>

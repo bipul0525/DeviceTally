@@ -130,8 +130,7 @@ func session(id string) (s activity.Status, ok bool) {
 	if !sessionID.MatchString(id) {
 		return s, false
 	}
-	b, err := os.ReadFile(filepath.Join(activity.Dir(state.Dir()), id+".json"))
-	return s, err == nil && json.Unmarshal(b, &s) == nil
+	return activity.Read(activity.Dir(state.Dir()), id)
 }
 
 func nameOf(s activity.Status) string {
@@ -213,8 +212,8 @@ func waitingFile(id string) string { return filepath.Join(inboxDir(), id+".waiti
 // Claude Code (the process then ends with code 2). Only the hook of the latest turn waits.
 func replyHook(in io.Reader, out io.Writer) (wake bool) {
 	defer func() { recover() }()
-	c := alert.Load(state.Dir())
-	if !c.Reply || oneOff() {
+	host, oneOff := claude()
+	if !alert.Load(state.Dir()).Reply || oneOff {
 		return false
 	}
 	var h activity.Hook
@@ -227,8 +226,8 @@ func replyHook(in io.Reader, out io.Writer) (wake bool) {
 		return false
 	}
 	for end := time.Now().Add(replyWait); time.Now().Before(end); time.Sleep(replyPoll) {
-		if b, _ := os.ReadFile(turn); string(b) != me || os.Getppid() == 1 {
-			return false // a later turn's hook listens now, or the session has ended
+		if b, _ := os.ReadFile(turn); string(b) != me || !alive(host) || !alert.Load(state.Dir()).Reply {
+			return false // a later turn's hook listens now, the session has ended, or this was turned off
 		}
 		s, _ := session(h.SessionID)
 		if s.State != "done" {
@@ -265,25 +264,25 @@ func replyHook(in io.Reader, out io.Writer) (wake bool) {
 	return false
 }
 
-// oneOff reports whether this Claude Code runs one prompt and ends (claude -p, in a script): there
-// is nothing to wait for, and it would hold its own end back for this process (30 s).
-func oneOff() bool {
-	if strings.HasPrefix(os.Getenv("CLAUDE_CODE_ENTRYPOINT"), "sdk") {
-		return true
-	}
-	// Started by an agent, it has that agent's environment: its own command line tells.
-	for pid, up := os.Getppid(), 0; pid > 1 && up < 3; up++ {
-		out, err := exec.Command("ps", "-o", "ppid=,command=", "-p", strconv.Itoa(pid)).Output()
+// claude is the Claude Code this hook runs in: its process, and whether it runs one prompt and ends
+// (claude -p, in a script): there is nothing to wait for then, and it would hold its own end back
+// for this process (30 s).
+func claude() (pid int, oneOff bool) {
+	oneOff = strings.HasPrefix(os.Getenv("CLAUDE_CODE_ENTRYPOINT"), "sdk")
+	// It is this process's parent, or the parent of the shell between them. Started by an agent, it
+	// has that agent's environment: its own command line tells what it runs.
+	for p, up := os.Getppid(), 0; p > 1 && up < 3; up++ {
+		out, err := exec.Command("ps", "-o", "ppid=,command=", "-p", strconv.Itoa(p)).Output()
 		f := strings.Fields(string(out))
 		if err != nil || len(f) < 2 {
-			return false // no ps (Windows)
+			break // no ps (Windows)
 		}
 		if strings.Contains(filepath.Base(f[1]), "claude") {
-			return slices.Contains(f[2:], "-p") || slices.Contains(f[2:], "--print")
+			return p, oneOff || slices.Contains(f[2:], "-p") || slices.Contains(f[2:], "--print")
 		}
-		pid, _ = strconv.Atoi(f[0])
+		p, _ = strconv.Atoi(f[0])
 	}
-	return false
+	return os.Getppid(), oneOff
 }
 
 // wakes reports whether the Claude Code that writes a transcript is one a background hook can wake
@@ -336,7 +335,7 @@ func listenCmd() error {
 			}
 		}
 	}()
-	takeReplies(c)
+	alert.AskDir, alert.OnReply, alert.OnCommand = filepath.Join(state.Dir(), "ask"), handIn, command
 	last := "-"
 	alert.Listen(ctx, c.Telegram, func(problem string) {
 		if problem != last {
@@ -346,14 +345,6 @@ func listenCmd() error {
 	})
 	os.Remove(listenStatus())
 	return nil
-}
-
-// takeReplies lets this process deal with replies and commands when it is the one reading the chat.
-func takeReplies(c alert.Channels) {
-	alert.AskDir = filepath.Join(state.Dir(), "ask")
-	if c.Reply {
-		alert.OnReply, alert.OnCommand = handIn, command
-	}
 }
 
 // command answers what is sent to the bot itself: /agents lists the open agents, one message each,
@@ -394,5 +385,5 @@ func promptLine(p string) string {
 	if p, _ = activity.Typed(p); p == "" {
 		return ""
 	}
-	return "\n" + filter.Redact(short(p, 120))
+	return "\n" + short(filter.Redact(p), 120)
 }

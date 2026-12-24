@@ -190,13 +190,15 @@ In a terminal: `devicetally agents --detail`. Full status is for Claude Code; Co
 
 The menu-bar icon (the tray icon on Windows and Linux) turns while an agent works, shows **!** when it needs you and a **check** when it's done. When nothing runs, the icon is Tally the sheep.
 
-- **Notifications from the notch** (Mac with a notch): done, needs you and permission prompts grow out of the notch and go back into it. Rest the pointer on the notch to see every agent, one row per project, each with its own Go. Elsewhere they show as a card at the top of the screen. They show over full-screen apps.
+- **Notifications from the notch** (Mac with a notch): done, needs you and permission prompts grow out of the notch and go back into it. Rest the pointer on the notch to see every agent, one row each, with its own Go, and a × that takes it off the list until it has something new. Elsewhere they show as a card at the top of the screen. They show over full-screen apps.
 - **Go to the agent:** every notice about an agent has a **Go** button that brings that session's own window to the front: the editor window with that project (VS Code, Cursor, Antigravity, Windsurf, Zed, JetBrains and others), or the terminal app it runs in. With several projects open, you land in the right one. macOS for now; a terminal comes forward as an app, not yet the exact tab. To follow an app to its full-screen Space, macOS needs **System Settings → Desktop & Dock → Mission Control → "When switching to an application, switch to a Space with open windows for the application"** turned on (it is by default); DeviceTally tells you if it is off.
 - **Quiet unless needed:** a notice appears when an agent is done, needs you, looks stuck or asks for a permission (and for a plan limit, a nearly full disk or an update, if you leave those on). Nothing else pops up. Each kind can be turned off, per project, with quiet hours, and notices can sit at the top right instead of the notch. Each notice says what it is about (Done, Needs you, Stuck, Same file, Plan limit…), and a press on it goes to its agent, never to DeviceTally's own window.
 - **Long commands too** (opt-in, zsh): a notice when a build, a test run or a deploy that ran 30 seconds or more finishes, with whether it failed. Not while its terminal is the app in front (macOS), not for a command you stopped, and not for editors, pagers or agents. Turn it on in **Alerts → Long commands**, or `devicetally shell-hook on`. From any script: `devicetally notify "Backup finished"`, or `make build; devicetally notify --status $? "make build"`. These stay on your computer.
 - **Approve here** (opt-in): a permission prompt shows as a card with **Allow** and **Deny** over whatever you're in, with the whole command on up to four lines. **Go** hands the prompt back to its own window and brings that forward, when you want to read what led to it. Notices that arrive while a prompt waits are kept: the prompt shows how many (+2), and the newest shows once you have answered.
-- **Approve from the phone** (opt-in): while you're away (5 minutes without touching the computer), the prompt goes to Telegram or ntfy with Allow and Deny, and the agent waits for you, up to 30 minutes. The request follows you: leave your desk and it moves from the card to your phone; come back and it is asked at the computer again. Two agents asking at once each get their own answer.
-- **Alerts on your phone:** done, needs you, stuck and plan-limit alerts to Telegram, ntfy, Slack, Discord or any webhook, per project, with quiet hours, only while you're away.
+- **Tell it what to do next, from Telegram** (opt-in): reply to a message about an agent and it goes on with your reply as its next instruction. "Carry on", "Run the tests" and "Commit this" are buttons, its questions come with their options, and `/agents` lists what is open. A 👍 means the agent has it; a reply to one that is still working is handed over when it stops. Only the chat you set up is listened to, and anyone in that chat can do this, so keep it to people you trust. Claude Code still asks its permissions. Needs Claude Code 2.1.287 or newer, and DeviceTally open on that computer.
+- **… or from DeviceTally:** the Agents screen lists the agents that have stopped, with a line to type the next step in. In a terminal: `devicetally tell <project> "…"`.
+- **Approve from the phone** (opt-in): while you're away (5 minutes without touching the computer, or a locked screen), the prompt goes to Telegram or ntfy with Allow and Deny, for up to half a day. In Telegram you can type instead: it is denied, and the agent is told what you wrote. The request follows you: leave your desk and it moves from the card to your phone; come back and it is asked at the computer again. Two agents asking at once each get their own answer.
+- **Alerts on your phone:** done, needs you, stuck and plan-limit alerts to Telegram, ntfy, Slack, Discord or any webhook, per project, with quiet hours, only while you're away (what came in the minutes just after you left is sent too).
 - **Fewer permission prompts:** **Interruptions** lists which permission prompts keep coming back, by rule and by project. One click always allows the safe ones by adding the rule to your Claude Code settings, and you can undo it. Rules that would let an agent run any code (`python3 *`, `node *`, `curl *`, `rm *`…) are marked as risky and are never offered as one click. In a terminal: `devicetally permissions`.
 
 ## Usage and plan limits
@@ -256,6 +258,7 @@ Off the main path, and each can be turned off in Settings. What DeviceTally cost
 | Stuck-agent and same-file alerts | ✅ | — | — | — |
 | Agent status: working / needs you / done | ✅ | — | — | ✅ |
 | Approve a permission prompt without the terminal | ✅ card, Telegram, ntfy | — | — | not checked |
+| Tell a stopped agent what to do next without its window | ✅ app, terminal, Telegram | — | — | not checked |
 | Alerts to Telegram, ntfy, Slack, Discord, webhooks | ✅ | — | — | phone push, Telegram |
 | Allow safe permission prompts in one click | ✅ | — | — | — |
 | Claude Code tokens and cost | ✅ | ✅ | ✅ | ✅ `/usage` |
@@ -316,7 +319,19 @@ It does not ask for Accessibility, Screen Recording or control of other apps.
 
 <details><summary><b>How long does an agent wait for my answer on the phone?</b></summary>
 
-With **Approve from the phone** on, a permission prompt that comes while you're away (5 minutes without touching the computer) goes to Telegram or ntfy, and Claude Code waits up to 30 minutes for Allow or Deny. After that, or as soon as you're back at the computer, it asks there as usual, and the phone message says so. With **Approve here** on as well, a prompt that came while you were still at your desk moves to the phone when you leave. Nothing is ever allowed by itself.
+With **Permissions, from the phone** on, a permission prompt goes to Telegram or ntfy while you're away (5 minutes without touching the computer, or a locked screen), also one that was asked before you left, and stays open there for up to half a day. The agent's own window asks at the same time: the first answer counts, and the phone message says how it ended. Nothing is ever allowed by itself.
+</details>
+
+<details><summary><b>Can I tell Claude Code what to do next from my phone?</b></summary>
+
+Yes, with Telegram. In the DeviceTally app open **Alerts**:
+
+1. **Telegram → Set up:** make a bot with [@BotFather](https://t.me/BotFather) and paste its token. Add the bot to a group (or write to it), then press **Find chat**.
+2. Turn on **What to do next, from Telegram**, and press **Test**: reply to the test message, and DeviceTally answers in the chat.
+
+From then on, reply to any message about an agent. It goes on with your reply as its next instruction, and a 👍 says it has it. While it still works, your reply waits until it stops. `/agents` lists the open agents. Use one bot per computer. The computer has to be awake with DeviceTally open; agents that stopped before you turned this on don't listen yet.
+
+**Who can do this:** anyone in that chat, and nobody outside it. They also read what the agent said last. Those messages go straight from your computer to Telegram, never to a DeviceTally server, with keys, tokens and passwords taken out first. Every instruction taken from the chat is noted in this computer's log (**About me**).
 </details>
 
 <details><summary><b>How do I see my Claude Code usage and cost?</b></summary>

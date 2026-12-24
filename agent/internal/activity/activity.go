@@ -45,6 +45,7 @@ type Status struct {
 	// The session's transcript: the app reads its end to notice a stopped turn (no hook runs for
 	// that) and an answered permission prompt.
 	Transcript string `json:"transcript,omitempty"`
+	Ended      bool   `json:"ended,omitempty"` // closed after it was done: its ✓ still shows, but nobody is there
 }
 
 var safeID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
@@ -64,6 +65,7 @@ func Record(dir string, h Hook, now int64) (next Status) {
 		json.Unmarshal(b, &prev)
 	}
 	next = prev
+	next.Ended = false
 	switch h.Event {
 	case "UserPromptSubmit":
 		next.State = "working"
@@ -99,7 +101,10 @@ func Record(dir string, h Hook, now int64) (next Status) {
 		// A finished task stays, so its ✓ still shows until seen.
 		if prev.State != "done" {
 			os.Remove(path)
+			return
 		}
+		next.Ended = true
+		save(path, next)
 		return
 	default:
 		return
@@ -131,8 +136,13 @@ func Record(dir string, h Hook, now int64) (next Status) {
 	if h.Transcript != "" {
 		next.Transcript = h.Transcript
 	}
+	save(path, next)
+	return next
+}
+
+func save(path string, next Status) {
 	b, _ := json.Marshal(next)
-	os.MkdirAll(dir, 0o700)
+	os.MkdirAll(filepath.Dir(path), 0o700)
 	// A file of this process's own, then renamed over the record: two hooks of one session can
 	// run at once (a Stop and a Notification), and one shared ".tmp" let their writes mix into a
 	// record that could not be read, which was then made anew without its prompt and start.
@@ -144,7 +154,6 @@ func Record(dir string, h Hook, now int64) (next Status) {
 	} else {
 		os.Remove(tmp)
 	}
-	return next
 }
 
 // short is s on one line (whitespace collapsed), cut to n characters with "…".

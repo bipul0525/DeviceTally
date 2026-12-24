@@ -131,7 +131,16 @@ func TestAReplyWakesTheStoppedSession(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Turned off: a hook that waits already stops listening too.
+	record(dir, "s1", "Stop", "")
+	go func() { woke <- replyHook(strings.NewReader(stop), io.Discard) }()
+	for !fileExists(waitingFile("s1")) {
+		time.Sleep(time.Millisecond)
+	}
 	capture(t, func() error { return replyCmd([]string{"off"}) })
+	if <-woke {
+		t.Fatal("woke after it was turned off")
+	}
 	if b, _ := os.ReadFile(settings); strings.Contains(string(b), "reply-hook") || strings.Contains(string(b), "approve-hook") || !hooks.UserHasOurs(settings) {
 		t.Fatalf("off takes both out and leaves the rest:\n%s", b)
 	}
@@ -145,7 +154,13 @@ func TestAReplyThatCannotArriveSaysWhy(t *testing.T) {
 	record(dir, "asks", "PermissionRequest", "")
 	record(dir, "deaf", "UserPromptSubmit", "x")
 	record(dir, "deaf", "Stop", "")
-	for id, want := range map[string]string{"gone": "closed", "../s1": "closed", "": "isn't about an agent", "asks": "its own question first", "deaf": "Nothing was passed on", "test": "Replies work"} {
+	record(dir, "shut", "UserPromptSubmit", "x")
+	record(dir, "shut", "Stop", "")
+	record(dir, "shut", "SessionEnd", "")
+	if list := openSessions(); len(list) != 2 {
+		t.Fatalf("a closed session is not one to be told: %+v", list)
+	}
+	for id, want := range map[string]string{"gone": "closed", "shut": "closed", "../s1": "closed", "": "isn't about an agent", "asks": "its own question first", "deaf": "Nothing was passed on", "test": "Replies work"} {
 		if line := handIn(alert.Incoming{ID: 1, Session: id, Text: "go on"}); !strings.Contains(line, want) {
 			t.Errorf("%q: %q", id, line)
 		}
@@ -201,7 +216,7 @@ func TestQuestionsAreAnsweredFromTheChat(t *testing.T) {
 		return fmt.Sprintf(`{"update_id":%d,"message":{"message_id":%d,"text":%q,"chat":{"id":-42},"from":{"first_name":"Riya"},"reply_to_message":{"message_id":%d}}}`, id, 90+id, text, to)
 	}
 	sent := telegramChat(t, reply(1, 1, "2"))
-	os.WriteFile(alert.Path(dir), []byte(`{"telegram":{"token":"T","chat":"-42"},"reply":true}`), 0o600)
+	os.WriteFile(alert.Path(dir), []byte(`{"telegram":{"token":"T","chat":"-42"},"approve":true}`), 0o600)
 	in := `{"hook_event_name":"PermissionRequest","session_id":"s1","tool_name":"AskUserQuestion","cwd":"/home/me/api","tool_input":{"questions":[{"question":"Which colour?","header":"Colour","options":[{"label":"Red","description":"warm"},{"label":"Blue"}],"multiSelect":false}]}}`
 	time.AfterFunc(50*time.Millisecond, func() { os.WriteFile(filepath.Join(dir, "away"), nil, 0o600) }) // you leave while it is asked
 	var out bytes.Buffer
@@ -223,6 +238,45 @@ func TestQuestionsAreAnsweredFromTheChat(t *testing.T) {
 	}
 	if s := sent()[0]; !strings.Contains(s, "? api asks\nWhich colour?\n\n1. Red: warm\n2. Blue\n") {
 		t.Fatalf("%q", s)
+	}
+}
+
+// No hook runs when a permission is answered or a turn is stopped: the transcript tells.
+func TestTheStateIsTheOneNow(t *testing.T) {
+	dir, _ := home(t)
+	transcript := filepath.Join(dir, "t.jsonl")
+	say := func(kind, text string) {
+		b, _ := json.Marshal(map[string]any{"type": kind, "message": map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}}})
+		os.WriteFile(transcript, append(b, '\n'), 0o600)
+		later := time.Now().Add(time.Minute)
+		os.Chtimes(transcript, later, later)
+	}
+	at := func(event string) {
+		activity.Record(activity.Dir(dir), activity.Hook{Event: event, SessionID: "s1", Cwd: "/home/me/api", Prompt: "x", Transcript: transcript}, time.Now().UnixMilli())
+	}
+	at("UserPromptSubmit")
+	at("PermissionRequest")
+	if s, _ := session("s1"); s.State != "waiting" {
+		t.Fatal(s.State)
+	}
+	say("assistant", "Running it.")
+	if s, _ := session("s1"); s.State != "working" {
+		t.Fatal("answered, so it works again:", s.State)
+	}
+	say("user", "[Request interrupted by user]")
+	if s, ok := session("s1"); !ok || s.State != "done" {
+		t.Fatal("stopped, so it waits for you:", s.State)
+	}
+}
+
+// A secret longer than what is shown is recognised before the text is cut.
+func TestSecretsAreRedactedBeforeTheCut(t *testing.T) {
+	dir, _ := home(t)
+	transcript := filepath.Join(dir, "t.jsonl")
+	b, _ := json.Marshal(map[string]any{"type": "assistant", "message": map[string]any{"content": []any{map[string]any{"type": "text", "text": "-----BEGIN PRIVATE KEY-----\n" + strings.Repeat("MIIabc123\n", 300) + "-----END PRIVATE KEY-----"}}}})
+	os.WriteFile(transcript, append(b, '\n'), 0o600)
+	if text := agentText(alert.Message{Computer: "mac"}, activity.Status{State: "done", Project: "api", Transcript: transcript}); strings.Contains(text, "MIIabc") || !strings.Contains(text, "[REDACTED]") {
+		t.Fatalf("%q", text)
 	}
 }
 

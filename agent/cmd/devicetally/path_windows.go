@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -60,4 +61,14 @@ func inUserPath(dir string) bool {
 		}
 	}
 	return false
+}
+
+// alive reports whether a process still runs.
+func alive(pid int) bool {
+	p, err := os.FindProcess(pid) // opens it: an error once it is gone
+	if err != nil {
+		return false
+	}
+	p.Release()
+	return true
 }

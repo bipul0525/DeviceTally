@@ -44,6 +44,19 @@ func List(dir string) []Session {
 	return out
 }
 
+// Read is one session as it is now: what its last hook recorded, corrected by its transcript. A turn
+// that was stopped counts as done: the session waits for you. ok is false once it is closed.
+func Read(dir, id string) (s Status, ok bool) {
+	b, err := os.ReadFile(filepath.Join(dir, id+".json"))
+	if err != nil || json.Unmarshal(b, &s) != nil || s.Ended {
+		return s, false
+	}
+	if !settle(&s) {
+		s.State = "done"
+	}
+	return s, true
+}
+
 // settle checks the transcript of a working or waiting session once it changed after the last hook.
 // False: the turn was stopped.
 func settle(s *Status) bool {

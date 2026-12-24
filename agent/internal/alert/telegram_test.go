@@ -115,6 +115,20 @@ func TestRepliesReachTheAgentTheMessageWasAbout(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(dir, "seen")); string(b) != "[4,5,6]" {
 		t.Fatalf("seen %s", b)
 	}
+	// Nobody else took it in the time it was given: dropped, and the reading moves on.
+	was := heldAge
+	heldAge = -1
+	defer func() { heldAge = was }()
+	if held, err := pollTelegram(context.Background(), tg, dir, 1); held || err != nil || len(got) != 3 {
+		t.Fatal(held, err, got)
+	}
+	// A process that only stands in for the listener leaves replies to agents for it.
+	heldAge, OnReply, Standby = was, nil, true
+	defer func() { Standby = false }()
+	c.updates = []string{said(9, -42, 7, "for the listener"), said(10, -42, 0, "/agents")}
+	if held, _ := pollTelegram(context.Background(), tg, dir, 1); !held {
+		t.Fatal("read past a reply it can't deal with")
+	}
 }
 
 // Typed instead of pressed: words deny a request and go to the agent; only a plain yes allows it.
@@ -142,6 +156,13 @@ func TestChooseTakesAButtonNumbersOrWords(t *testing.T) {
 		if got := pick(c.answer, options, c.multi); got != c.want {
 			t.Errorf("%+v: %q", c, got)
 		}
+	}
+	// A number that is itself an option is that option, not the place in the list.
+	if got := pick("text:3", []string{"1", "3", "5"}, false); got != "3" {
+		t.Fatal(got)
+	}
+	if got := pick("3", []string{"1", "3", "5"}, false); got != "5" {
+		t.Fatal("the third button:", got)
 	}
 	c := newChat(t)
 	c.updates = []string{said(1, -42, 7, "2")}

@@ -726,6 +726,8 @@ details > summary::-webkit-details-marker { display: none; }
 
 /* Rows */
 .agent-row { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 9px; align-items: center; padding: 5px 0; }
+/* Several buttons at the end of a row go onto a second line before they leave the card. */
+.field > .btn-row { flex-wrap: wrap; justify-content: flex-end; }
 /* A stopped agent: its last word, and the line that tells it what to do next. */
 .agent-row.ready { grid-template-columns: 14px minmax(0, 1fr) minmax(200px, 42%) 128px; }
 .agent-row.ready.plain { grid-template-columns: 14px minmax(0, 1fr) auto; }

@@ -102,7 +102,7 @@ func awayNow(marker string) bool {
 func approveHook(in io.Reader, out io.Writer) {
 	defer func() { recover() }()
 	marker := filepath.Join(state.Dir(), "away")
-	c := alert.Load(state.Dir())
+	host, _ := claude()
 	var req struct {
 		ToolName   string          `json:"tool_name"`
 		ToolInput  json.RawMessage `json:"tool_input"`
@@ -115,17 +115,20 @@ func approveHook(in io.Reader, out io.Writer) {
 		return
 	}
 	question := req.ToolName == "AskUserQuestion"
-	phone, card := c.Approve && c.CanAsk(), c.ApproveHere
-	if question {
-		phone, card = (c.Approve || c.Reply) && c.Telegram.Token != "" && c.Telegram.Chat != "", false
+	// Where it can be asked, as the switches are now.
+	where := func(c alert.Channels) (phone, card bool) {
+		if question {
+			return (c.Approve || c.Reply) && c.Telegram.Token != "" && c.Telegram.Chat != "", false
+		}
+		return c.Approve && c.CanAsk(), c.ApproveHere
 	}
-	// At the computer with no card there is nothing to do but to see whether you leave before you
-	// answer. (Not under an older Claude Code, which may hold its own dialog back for this hook.)
-	away := awayNow(marker)
-	if !(away && phone) && !(!away && card) && !(phone && wakes(req.Transcript)) {
+	if phone, card := where(alert.Load(state.Dir())); !phone && !card {
 		return
 	}
-	host, _ := os.Hostname()
+	// At the computer with no card there is nothing to do but to see whether you leave before you
+	// answer. Not under an older Claude Code, which may hold its own dialog back for this hook.
+	patient := wakes(req.Transcript)
+	computer, _ := os.Hostname()
 	// The project as the session is known everywhere else (named when it started), not the
 	// folder the agent is in for this one command: after a `cd` that is a subfolder.
 	project := "Claude Code"
@@ -146,19 +149,21 @@ func approveHook(in io.Reader, out io.Writer) {
 	// Answered in the terminal first: Claude Code ends this process, and the phone is told.
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	takeReplies(c)
+	alert.AskDir = filepath.Join(state.Dir(), "ask")
 	detail := describeInput(req.ToolInput)
-	for ctx.Err() == nil {
-		away := awayNow(marker)
+	for ctx.Err() == nil && alive(host) {
+		c, away := alert.Load(state.Dir()), awayNow(marker)
+		phone, card := where(c)
+		alert.Standby = c.Reply
 		var ask func(context.Context) map[string]any // the decision, nil without an answer
 		switch {
 		case away && phone:
 			ask = func(ctx context.Context) map[string]any {
 				defer askedOnPhone(req.Session)()
 				if question {
-					return askQuestions(ctx, c.Telegram, project, host, req.ToolInput)
+					return askQuestions(ctx, c.Telegram, project, computer, req.ToolInput)
 				}
-				a, ok := alert.Ask(ctx, c, filter.Redact(fmt.Sprintf("? %s · Claude wants to use %s\n%s\n%s", project, req.ToolName, detail, host)))
+				a, ok := alert.Ask(ctx, c, filter.Redact(fmt.Sprintf("? %s · Claude wants to use %s\n%s\n%s", project, req.ToolName, detail, computer)))
 				return decision(ok, a.Allow, "the phone", a.Said, req.ToolName, req.ToolInput)
 			}
 		case !away && card:
@@ -166,7 +171,7 @@ func approveHook(in io.Reader, out io.Writer) {
 				allow, ok := askApp(ctx, state.Dir(), project, req.ToolName, detail, req.Session)
 				return decision(ok, allow, "the DeviceTally card", "", req.ToolName, req.ToolInput)
 			}
-		case phone:
+		case phone && patient:
 			select { // the window asks; the phone does once you have left
 			case <-ctx.Done():
 			case <-time.After(awayPoll):
@@ -189,11 +194,15 @@ func approveHook(in io.Reader, out io.Writer) {
 						move(alert.ErrMoved)
 						return
 					}
+					if alert.Load(state.Dir()) != c || !alive(host) {
+						move(alert.ErrOff) // the switches or the chat changed, or nobody is there to be told
+						return
+					}
 				}
 			}
 		}()
 		d := ask(sub)
-		moved := context.Cause(sub) == alert.ErrMoved
+		moved := context.Cause(sub) == alert.ErrMoved || context.Cause(sub) == alert.ErrOff
 		move(nil)
 		if d != nil {
 			json.NewEncoder(out).Encode(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "PermissionRequest", "decision": d}})
@@ -249,7 +258,7 @@ func askQuestions(ctx context.Context, t alert.Telegram, project, host string, i
 		}
 		lines, labels := []string{head, q.Question, ""}, []string{}
 		for n, o := range q.Options {
-			labels = append(labels, o.Label)
+			labels = append(labels, filter.Redact(o.Label))
 			line := fmt.Sprintf("%d. %s", n+1, o.Label)
 			if o.Description != "" {
 				line += ": " + short(o.Description, 200)
@@ -263,6 +272,11 @@ func askQuestions(ctx context.Context, t alert.Telegram, project, host string, i
 		a, ok := alert.Choose(ctx, t, filter.Redact(strings.Join(append(lines, "", how, host), "\n")), labels, q.Multi)
 		if !ok {
 			return nil
+		}
+		for i, o := range q.Options {
+			if a == labels[i] {
+				a = o.Label // as the agent wrote it
+			}
 		}
 		answers[q.Question] = a
 	}
@@ -288,10 +302,10 @@ func describeInput(raw json.RawMessage) string {
 	json.Unmarshal(raw, &in)
 	for _, k := range []string{"command", "file_path", "notebook_path", "url", "pattern", "path"} {
 		if s, ok := in[k].(string); ok && s != "" {
-			return short(s, 300)
+			return short(filter.Redact(s), 300)
 		}
 	}
-	return short(string(raw), 300)
+	return short(filter.Redact(string(raw)), 300)
 }
 
 // askApp asks the DeviceTally app on this computer, which shows a card with Allow and Deny. The app

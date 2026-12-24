@@ -27,6 +27,8 @@ pub struct Session {
     #[serde(default)]
     pub app: String, // the app it runs in (macOS bundle identifier, else TERM_PROGRAM; "" = unknown)
     #[serde(default)]
+    pub ended: bool, // closed after it was done: its ✓ still shows in the menu bar, but nobody is there
+    #[serde(default)]
     pub seen: bool, // taken off the lists (×, or gone to when finished) until it does something new
 }
 
@@ -321,7 +323,7 @@ mod tests {
     use super::*;
 
     fn s(state: &str, since: i64) -> Session {
-        Session { state: state.into(), since, project: "p".into(), tool: String::new(), started: 0, id: "s".into(), prompt: String::new(), transcript: String::new(), cwd: String::new(), root: String::new(), app: String::new() }
+        Session { state: state.into(), since, project: "p".into(), tool: String::new(), started: 0, id: "s".into(), prompt: String::new(), transcript: String::new(), cwd: String::new(), root: String::new(), ..Default::default() }
     }
 
     #[test]
@@ -349,7 +351,7 @@ mod tests {
     #[test]
     fn changes_are_new_states_and_closed_sessions() {
         let now = 100_000_000;
-        let s = |id: &str, state: &str, since: i64| Session { state: state.into(), since, project: "p".into(), tool: String::new(), started: 0, id: id.into(), prompt: String::new(), transcript: String::new(), cwd: String::new(), root: String::new(), app: String::new() };
+        let s = |id: &str, state: &str, since: i64| Session { state: state.into(), since, project: "p".into(), tool: String::new(), started: 0, id: id.into(), prompt: String::new(), transcript: String::new(), cwd: String::new(), root: String::new(), ..Default::default() };
         let mut seen = Seen::new();
         seen.insert("a".into(), ("working".into(), now - 5000));
         seen.insert("b".into(), ("working".into(), now - 9000));
@@ -361,7 +363,7 @@ mod tests {
     #[test]
     fn alerts_once_per_change_and_skip_quick_tasks() {
         let now = 100_000_000;
-        let sess = |id: &str, state: &str, started: i64| Session { state: state.into(), since: now, project: "devicetally".into(), tool: String::new(), started, id: id.into(), prompt: String::new(), transcript: String::new(), cwd: String::new(), root: String::new(), app: String::new() };
+        let sess = |id: &str, state: &str, started: i64| Session { state: state.into(), since: now, project: "devicetally".into(), tool: String::new(), started, id: id.into(), prompt: String::new(), transcript: String::new(), cwd: String::new(), root: String::new(), ..Default::default() };
         let mut seen = Seen::new();
         let mut log = vec![];
         // Starting the app: old states are recorded, not announced.
@@ -389,7 +391,7 @@ mod tests {
         std::fs::write(dir.join("a.json"), r#"{"state":"done","since":5,"project":"devicetally"}"#).unwrap();
         std::fs::write(dir.join("b.json.tmp"), "partial").unwrap();
         std::fs::write(dir.join("c.json"), "not json").unwrap();
-        assert_eq!(read(&dir), vec![Session { state: "done".into(), since: 5, project: "devicetally".into(), tool: String::new(), started: 0, id: "a".into(), prompt: String::new(), transcript: String::new(), cwd: String::new(), root: String::new(), app: String::new() }]);
+        assert_eq!(read(&dir), vec![Session { state: "done".into(), since: 5, project: "devicetally".into(), tool: String::new(), started: 0, id: "a".into(), prompt: String::new(), transcript: String::new(), cwd: String::new(), root: String::new(), ..Default::default() }]);
         std::fs::remove_dir_all(dir).ok();
     }
 

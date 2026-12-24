@@ -8,7 +8,7 @@ import { RankRows, WeekRibbons } from './charts'
 import { Interruptions } from './permissions'
 import { modelName } from './brands'
 
-export type Live = { id: string; state: 'working' | 'waiting' | 'done'; since: number; started: number; project: string; tool: string; prompt: string; app?: string; cwd?: string; seen?: boolean }
+export type Live = { id: string; state: 'working' | 'waiting' | 'done'; since: number; started: number; project: string; tool: string; prompt: string; app?: string; cwd?: string; seen?: boolean; ended?: boolean }
 type Change = { at: number; id: string; project: string; tool: string; state: string }
 type Receipt = { tool_calls: number; files: number; lines_added: number; lines_removed: number; cost_usd: number; uncommitted: number | null; tests?: string; edits_after?: number; said?: string }
 export type Finished = { id?: string; at: number; took: number; project: string; tool: string; prompt: string; receipt?: Receipt | null }
@@ -156,7 +156,7 @@ function DoneList({ list, live, label, day }: { list: Finished[]; live: Live[]; 
               <span class="t num">{f.receipt
                 ? <><Proof r={f.receipt} settled={!look(f)} />{f.receipt.files} {f.receipt.files === 1 ? 'file' : 'files'}{(f.receipt.lines_added || f.receipt.lines_removed) ? ` · +${f.receipt.lines_added} −${f.receipt.lines_removed}` : ''}{f.receipt.uncommitted ? ` · ${f.receipt.uncommitted} not committed` : ''} · </>
                 : <Chip title="What it changed was not read: a Codex task, or its transcript was gone before DeviceTally looked">No receipt</Chip>}{f.took > 0 && `${span(f.took)} · `}{at(f)}
-                {look(f) && <span class="row-acts">{live.some((l) => l.id === f.id) && <Jump l={live.find((l) => l.id === f.id)!} then={() => check(f)} />}
+                {look(f) && <span class="row-acts">{live.some((l) => l.id === f.id && !l.ended) && <Jump l={live.find((l) => l.id === f.id)!} then={() => check(f)} />}
                   <button class="btn small" title="You have looked at it: off the ones to check" onClick={() => check(f)}>Checked</button></span>}</span>
             </div>
           ))}
@@ -323,12 +323,12 @@ export function AgentsTab() {
         <div class="strip-stats">
           <Stat value={working.length} label="Working" tone={STATE_COLOR.working} />
           <Stat value={waiting.length} label="Need you" tone={STATE_COLOR.waiting} />
-          <Stat value={finished.length} label={night ? 'Done since yesterday morning' : 'Done today'} tone={STATE_COLOR.done} />
+          <Stat value={finished.length} label={night ? 'Done' : 'Done today'} title={night ? 'Since yesterday morning' : undefined} tone={STATE_COLOR.done} />
           <Stat value={sum('waiting') ? span(sum('waiting')) : '0'} label="You kept them waiting" title="Time agents spent waiting for your answer today" />
         </div>
       </Card>
       {(waiting.length > 0 || working.length > 0) && <div class="grid2 agent-grid">{[...waiting, ...working].map((l) => <AgentCard key={l.id} l={l} d={detail[l.id]} now={now} />)}</div>}
-      <Ready list={live.filter((l) => l.state === 'done' && !l.seen && now - l.since < DAY / 2)} done={done} now={now} />
+      <Ready list={live.filter((l) => l.state === 'done' && !l.seen && !l.ended && now - l.since < DAY / 2)} done={done} now={now} />
       <Card label={night ? 'Since yesterday morning, by project' : 'Today, by project'} take={lanes.length ? `${span(sum('working'))} of agent work in ${lanes.length} ${lanes.length === 1 ? 'project' : 'projects'}${lanes.length > 1 ? `, most in ${busiest}` : ''}` : undefined}
         right={<span class="legend"><span><i class="dot" style={{ background: STATE_COLOR.working }} />Working</span><span><i class="dot" style={{ background: STATE_COLOR.waiting }} />Waiting for you</span><span><StateMark state="done" size={10} />&nbsp;Done</span></span>}>
         {lanes.length ? <Lanes lanes={lanes} from={from} to={now} /> : <Empty><StateMark state="idle" size={24} />No agent has run today.</Empty>}

@@ -264,6 +264,33 @@ The product's claim is proof of done, and the list of finished tasks was folded 
 - **About me:** the same log entry several times running is one row with a count.
 - Left as they are: Context, Alerts, Menu bar, Settings (settings screens; Alerts was rebuilt in 2.5).
 
-### 2.6.1: the day timeline
+### The day timeline (written for 2.6.1, released in 2.7)
 The owner on the Agents "Today" lanes: "not to the point, I don't know what this is representing". With real data every row was a run of slivers (each tool-call pause split a stretch) under a pile of overlapping checks, and nothing on a row said what it added up to. Now (`Lanes` in `app/src/ui.tsx`): rows busiest first; working stretches with pauses under `PAUSE` (10 min) joined into one bar whose tooltip gives its span, the work in it and the tasks done in it; waits for you of a minute or more drawn over it in amber; at the row's end its working time and a check with how many finished; hour labels in the clock's own short form ("1 PM") and "now" at the right. The same joining (`merge`) is used by Your week's day rows and the Agents panel (2 minutes for its last-hour strips).
+
+## DeviceTally 2.7 (25 Dec 2026)
+
+The owner: "people should be able to instruct the AI what to do next to the agent from that group only", the notch's list "piled up" with no way to take anything off it, look at the sidebar and the menu bar too, and think of what else can go wrong without being told. Not to be released before every screen had been gone over again.
+
+### Telling an agent what to do next
+- **The mechanism.** A Stop hook with `async` and `asyncRewake` runs beside the session, holds nothing up, and wakes Claude Code with what it wrote when it ends with code 2 (checked with real sessions: an idle one goes on within 2 s; `/exit` in a terminal is not delayed). A blocking Stop hook, the first design, would have held back background tasks, kept the person waiting at the terminal and missed an agent that stops just before you leave.
+- **The parts.** `devicetally listen`, a child of the app while the switch is on, is the only reader of the chat (Telegram gives a bot's updates to one reader). It puts a reply in the session's inbox, a file; the hook of the session's latest turn takes it. No network on the hook path. `devicetally tell` and the Agents screen write to the same inbox.
+- **What the person sees.** A 👍 only once the agent has really taken it (the inbox file is gone). Still working: "It gets this when it stops". Asking something, closed, or not listening: why, and nothing is kept, so an old instruction never surprises anyone days later.
+- **Who.** The configured chat only. Everyone in it can instruct, which is what was asked for; the switch and the README say so. Claude Code's own permissions still apply. Each instruction from the chat is in the audit log.
+- **The message** has what is needed to decide: what it was asked, the tests' word, what it said (1,500 characters, Markdown as plain text). Redacted whole before it is cut: half a key is not recognised as one.
+- **Questions and permissions** wait on the phone for half a day, since the window asks at the same time (checked: its dialog shows at once and ends the hook when answered). A typed reply denies a permission and says what to do instead; only a plain yes allows.
+- Not done: answering from Slack, Discord or ntfy (no replies a program can read without a server of ours); Codex (no hook that can wake it).
+
+### Alerts
+A channel that was set up got nothing, because every phone switch was off and nothing said so. A channel that gets nothing now says it. The first one set up starts with Done and Needs you. What came between your last touch and the moment you count as away goes to the phone then; a locked screen counts at once.
+
+### Lists you can clear
+Every list that names something to look at has a way to say "seen": × on the notch's rows and on Ready for what's next (back when the agent does something new), Go on a finished one, **Checked** on a task whose tests do not back it up. What settles itself leaves by itself: a closed window, an hour gone by, later tests that passed in the same project. The notch's list is five rows at most; with many agents the finished ones are one row.
+
+### Finding your way
+- Sidebar: Agents and Your week; **Insights** (Usage, Sessions, Quality, Context); **Computers** (System, Storage, Devices); at the foot what you set up (Alerts, Menu bar, About me, Settings). A dot where a screen has something to say, red to act now, amber to look; its tooltip says what.
+- Agents, in the order of what needs you: numbers, the agents that ask or work, **Ready for what's next**, the day by project, what got done.
+- Menu bar: a number beside the mark when it stands for more than one agent. "Mark only" keeps the narrow one.
+- Alerts: when, where, away from the desk and answers, then this computer and timing.
+- Before five in the morning "today" on Agents keeps the evening before.
+- Context: six full bars for six hooks said nothing; one line says whose they are.
 

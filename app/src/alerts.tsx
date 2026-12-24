@@ -3,7 +3,7 @@
 // channels that follow you away from the desk.
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import type { ComponentChildren } from 'preact'
 import { Card, Chip, STATE_COLOR } from './ui'
 
@@ -107,7 +107,7 @@ export function AlertsTab() {
       </Card>
       <Phone studio={st} base={base} save={save} />
       <div class="grid">
-        <Card span={6} label="On this computer">
+        <Card span={7} label="On this computer">
           <div class="rows">
             <div class="field"><span title="DeviceTally's own notifications: done, needs you, permission prompts. The small button on each notification changes this too.">Where notifications show</span>
               <select value={place} onChange={(e) => { const p = e.currentTarget.value; setPlace(p); invoke('set_notice_place', { place: p }) }}><option value="">{navigator.userAgent.includes('Mac') ? 'Under the notch (top centre)' : 'At the top centre'}</option><option value="side">At the top right</option></select></div>
@@ -124,7 +124,7 @@ export function AlertsTab() {
               </span></div>
           </div>
         </Card>
-        <Card span={6} label="Timing">
+        <Card span={5} label="Timing">
           <div class="rows">
             <Pick label="&quot;Done&quot; only for tasks over" value={legacy.min_seconds} options={[[0, 'Any length'], [20, '20 s'], [60, '1 min'], [300, '5 min']]} set={(v) => saveLegacy({ ...legacy, min_seconds: v })} />
             <Pick label="Say &quot;needs you&quot; again" value={st.repeat_min} options={[[0, 'Only once'], [2, 'Every 2 min'], [5, 'Every 5 min'], [10, 'Every 10 min']]} set={(v) => save({ ...st, repeat_min: v })} />
@@ -201,13 +201,14 @@ function Sounds({ legacy, set }: { legacy: Legacy; set: (l: Legacy) => void }) {
  *  what you can answer from them. */
 function Phone({ studio, base, save }: { studio: Studio; base: Rule; save: (s: Studio) => void }) {
   const [ch, setCh] = useState<Channels | null>(null)
+  const saved = useRef<Channels | null>(null) // as last written: `ch` changes with every key typed
   const [test, setTest] = useState<Record<string, string>>({})
   const [open, setOpen] = useState('')
   const [chats, setChats] = useState<{ id: string; name: string }[] | null>(null)
   // Reading the chat: null = not running (yet), '' = fine, else what stands in its way.
   const [reads, setReads] = useState<string | null>(null)
   useEffect(() => {
-    invoke<Channels>('get_channels').then(setCh, () => setCh({}))
+    invoke<Channels>('get_channels').then((c) => { saved.current = c; setCh(c) }, () => setCh({}))
     const look = () => invoke<string | null>('telegram_status').then(setReads, () => {})
     look()
     const t = setInterval(() => document.visibilityState === 'visible' && look(), 3000)
@@ -220,8 +221,14 @@ function Phone({ studio, base, save }: { studio: Studio; base: Rule; save: (s: S
   // What reaches the phone at all, in any project.
   const sent = EVENTS.filter(([ev]) => [base, ...Object.values(studio.rules)].some((r) => r[ev].phone))
   const send = () => save({ ...studio, rules: { ...studio.rules, '': { ...base, done: { ...base.done, phone: true }, waiting: { ...base.waiting, phone: true } } } })
-  // The first channel set up gets something to say: Done and Needs you.
-  const put = (n: Channels) => { setCh(n); invoke('set_channels', { channels: n }); if (!sent.length && CHANNELS.some((c) => ready(c, n))) send() }
+  // The first channel set up gets something to say: Done and Needs you. (Not one that was there
+  // before with nothing sent to it: that may be meant.)
+  const put = (n: Channels) => {
+    const first = !CHANNELS.some((c) => ready(c, saved.current ?? {})) && CHANNELS.some((c) => ready(c, n))
+    saved.current = n
+    setCh(n); invoke('set_channels', { channels: n })
+    if (first && !sent.length) send()
+  }
   const run = (k: string) => {
     setTest({ ...test, [k]: '…' })
     invoke('test_channel', { name: k }).then(() => setTest((t) => ({ ...t, [k]: 'Sent' })), (e) => setTest((t) => ({ ...t, [k]: String(e) })))
@@ -273,7 +280,7 @@ function Phone({ studio, base, save }: { studio: Studio; base: Rule; save: (s: S
             <input id="dt-approve-here" type="checkbox" checked={!!ch.approve_here} onChange={flip('set_approve_here', 'approve_here')} /></div>
           <div class="field"><label for="dt-approve">Permissions, from the phone<div class="hint" style={{ margin: 0 }}>While you're away, Allow and Deny go to {telegram ? 'Telegram' : 'Telegram or ntfy'}.{telegram && ' Type instead, and it is denied and told that.'}</div></label>
             <input id="dt-approve" type="checkbox" disabled={!telegram && !field('ntfy', 'topic')} checked={!!ch.approve} onChange={flip('set_phone_approve', 'approve')} /></div>
-          <div class="field"><label for="dt-reply">What to do next, from Telegram<div class="hint" style={{ margin: 0 }}>Reply to a message about an agent and it goes on with that. Its questions come with their options; <span class="mono">/agents</span> lists what is open. {telegram ? <>Anyone in that chat can do this.</> : <>Set up Telegram first.</>}</div>
+          <div class="field"><label for="dt-reply">What to do next, from Telegram<div class="hint" style={{ margin: 0 }}>Reply to a message about an agent and it goes on with that. Its questions come with their options; <span class="mono">/agents</span> lists what is open. {telegram ? <>Anyone in that chat can do this, and reads what the agent said.</> : <>Set up Telegram first.</>}</div>
             {ch.reply && telegram && <Chip color={reads ? 'var(--c-wait)' : reads === '' ? 'var(--c-done)' : undefined}>{reads || (reads === '' ? 'Reading the chat' : 'Starting…')}</Chip>}</label>
             <input id="dt-reply" type="checkbox" disabled={!telegram} checked={!!ch.reply} onChange={flip('set_telegram_reply', 'reply')} /></div>
         </div>

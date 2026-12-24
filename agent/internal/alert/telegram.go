@@ -12,21 +12,27 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 // AskDir is where what is asked over Telegram from this computer meets ("" = the temp folder).
 var AskDir string
 
-// askAge: a press or reply older than this for something nobody here asked is dropped. A newer one
-// is left unread: it may answer another computer that uses the same bot.
-const askAge = 45 * time.Minute
+// Standby is set by a process that reads the chat only when nobody else does (a permission request,
+// while the listener deals with replies): replies to agents are left for the listener.
+var Standby bool
 
 var (
+	// heldAge: how long an update for something nobody here asked is left unread, for another
+	// computer with the same bot. Then it is dropped, and the later ones move on.
+	heldAge      = 2 * time.Minute
+	standby      = 5 * time.Second  // how long nobody has read before a process on standby does
 	askPoll      = 10               // one read of Telegram by a waiting request, seconds
 	listenPoll   = 50               // … and by the listener
 	askLockStale = 20 * time.Second // a reader that died
@@ -190,7 +196,7 @@ func pollTelegram(ctx context.Context, t Telegram, dir string, wait int) (held b
 	}
 	after = nil
 	for _, u := range updates {
-		mine := seen[u.ID] || take(t, dir, u)
+		mine := seen[u.ID] || take(t, dir, u, !held && heldFor(dir, u.ID) > heldAge)
 		if !mine {
 			held = true
 		} else if held {
@@ -206,10 +212,26 @@ func pollTelegram(ctx context.Context, t Telegram, dir string, wait int) (held b
 	return held, nil
 }
 
-// take deals with one update; false: it looks meant for another computer with the same bot.
-func take(t Telegram, dir string, u update) bool {
+// heldFor is how long an update has been first in line and left unread here (0: just now).
+func heldFor(dir string, id int64) time.Duration {
+	path := filepath.Join(dir, "held")
+	var first, since int64
+	if b, err := os.ReadFile(path); err == nil {
+		fmt.Sscan(string(b), &first, &since)
+	}
+	if first != id {
+		put(path, fmt.Appendf(nil, "%d %d", id, time.Now().UnixMilli()))
+		return 0
+	}
+	return time.Since(time.UnixMilli(since))
+}
+
+// take deals with one update; false: it looks meant for another computer with the same bot, or for
+// the listener. last: it was left long enough, nobody else took it.
+func take(t Telegram, dir string, u update, last bool) bool {
 	inChat := func(m *message) bool { return strconv.FormatInt(m.Chat.ID, 10) == strings.TrimSpace(t.Chat) }
-	fresh := func(date int64) bool { return time.Since(time.Unix(date, 0)) < askAge }
+	// A message from before the longest request (half a day) is over in any case.
+	fresh := func(date int64) bool { return !last && time.Since(time.Unix(date, 0)) < 13*time.Hour }
 	about := func(id int64) (string, bool) {
 		b, err := os.ReadFile(filepath.Join(dir, "msg-"+strconv.FormatInt(id, 10)))
 		return string(b), err == nil
@@ -223,11 +245,13 @@ func take(t Telegram, dir string, u update) bool {
 		if text, ok := strings.CutPrefix(cb.Data, "say:"); ok {
 			session, agent := strings.CutPrefix(what, "session:")
 			if !known || !agent || OnReply == nil {
-				return !fresh(cb.Message.Date) || known
+				return !fresh(cb.Message.Date) || (known && !Standby)
 			}
 			toast("“" + text + "” sent")
 			say(t, "editMessageReplyMarkup", map[string]any{"chat_id": t.Chat, "message_id": cb.Message.ID}) // one press is enough
-			go reply(t, cb.Message.ID, Incoming{ID: u.ID, Session: session, Text: text, From: cb.From.name()})
+			later(func() {
+				reply(t, cb.Message.ID, Incoming{ID: u.ID, Session: session, Text: text, From: cb.From.name()})
+			})
 			return true
 		}
 		// A button that answers a request: Allow, Deny or an option's number.
@@ -255,9 +279,9 @@ func take(t Telegram, dir string, u update) bool {
 		name, isCommand := strings.CutPrefix(strings.Fields(text)[0], "/")
 		name, _, _ = strings.Cut(name, "@") // "/agents@my_bot", as Telegram writes it in a group
 		if OnCommand != nil && (isCommand || m.Chat.Type == "private") {
-			go OnCommand(t, strings.ToLower(map[bool]string{true: name, false: "help"}[isCommand]))
+			later(func() { OnCommand(t, strings.ToLower(map[bool]string{true: name, false: "help"}[isCommand])) })
 		}
-		return true
+		return OnCommand != nil || !Standby || !fresh(m.Date)
 	}
 	what, known := about(m.ReplyTo.ID)
 	if !known {
@@ -269,11 +293,20 @@ func take(t Telegram, dir string, u update) bool {
 		}
 		return true
 	}
-	if OnReply != nil {
-		session, _ := strings.CutPrefix(what, "session:")
-		go reply(t, m.ID, Incoming{ID: u.ID, Session: session, Text: text, From: m.From.name()})
+	if OnReply == nil {
+		return !Standby || !fresh(m.Date)
 	}
+	session, _ := strings.CutPrefix(what, "session:")
+	later(func() { reply(t, m.ID, Incoming{ID: u.ID, Session: session, Text: text, From: m.From.name()}) })
 	return true
+}
+
+// pending is what is still being handed over or answered when the listener is told to stop.
+var pending sync.WaitGroup
+
+func later(f func()) {
+	pending.Add(1)
+	go func() { defer pending.Done(); f() }()
 }
 
 // reply hands what was said to its agent and tells the chat how that went: a thumbs-up on the
@@ -341,6 +374,7 @@ func Listen(ctx context.Context, t Telegram, report func(problem string)) {
 		report(err.Error())
 		return
 	}
+	defer pending.Wait()
 	wait := 2 * time.Second
 	for ctx.Err() == nil {
 		release, ok := acquire(dir)

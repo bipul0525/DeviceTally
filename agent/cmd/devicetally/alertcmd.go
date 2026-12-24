@@ -70,7 +70,7 @@ func alertCmd(args []string) error {
 				return nil
 			}
 		}
-		if c.Reply {
+		if c.Reply && s.Tool == "" && wakes(s.Transcript) { // only Claude Code can be told
 			m.Session, m.Next = *id, s.State == "done"
 			m.Telegram = agentText(m, s)
 		}
@@ -131,7 +131,8 @@ func agentText(m alert.Message, s activity.Status) string {
 			}
 		}
 		head += promptLine(s.Prompt)
-		if said := plain(activity.LastMessage(s.Transcript), 1500); said != "" {
+		// Redacted whole, then cut: half a secret is not recognised as one.
+		if said := plain(filter.Redact(activity.LastMessage(s.Transcript)), 1500); said != "" {
 			head += "\n\n" + said
 		}
 		head += "\n\n" + m.Computer

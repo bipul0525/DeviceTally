@@ -3,10 +3,12 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 )
 
 // onPath makes `devicetally` runnable by name in a terminal.
@@ -95,3 +97,6 @@ func unlinkFromPath(exe string) {
 		}
 	}
 }
+
+// alive reports whether a process still runs.
+func alive(pid int) bool { return pid > 1 && !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) }

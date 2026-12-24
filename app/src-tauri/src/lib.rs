@@ -951,8 +951,14 @@ fn alert_tick(app: &AppHandle, sessions: &[activity::Session]) {
         if away && !was {
             let left = now_ms() - idle.unwrap_or(0) as i64 * 1000;
             *state.away_since.lock().unwrap() = Some(left);
-            for e in alerting::missed(&mut state.phone_held.lock().unwrap(), left, sessions) {
-                to_phone(&e);
+            // A moment later: a permission prompt is asked on the phone by its own hook, with
+            // buttons, once it sees the marker below; the alert that says the same then gives way.
+            let missed = alerting::missed(&mut state.phone_held.lock().unwrap(), left, sessions);
+            if !missed.is_empty() {
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(6)).await;
+                    missed.iter().for_each(to_phone);
+                });
             }
         } else if !away && was {
             if let Some(from) = state.away_since.lock().unwrap().take() {
@@ -1807,7 +1813,7 @@ fn glance_of(mut all: Vec<activity::Session>, now: i64, hidden: &std::collection
         "waiting" => 86_400_000,
         _ => 3600_000,
     };
-    all.retain(|s| now - s.since < age(s) && hidden.get(&s.id) != Some(&s.since));
+    all.retain(|s| !s.ended && now - s.since < age(s) && hidden.get(&s.id) != Some(&s.since));
     let live = |state: &str| all.iter().filter(|s| s.state == state).count();
     let (working, waiting, done) = (live("working"), live("waiting"), live("done"));
     let title = match (working, waiting) {
@@ -2102,8 +2108,6 @@ fn show_card_in(app: &AppHandle, title: &str, body: &str, kind: &str, extra: Ext
         }
         let _ = w.show();
         #[cfg(target_os = "macos")]
-        make_sure_shown(&app2, &w, (title.clone(), body.clone(), kind.clone(), extra.clone(), secs), again);
-        #[cfg(target_os = "macos")]
         #[cfg(target_os = "macos")]
         if let Some((x0, x1, inset)) = span {
             // The page draws the opening; the window only has to sit at the top edge, centred on the notch.
@@ -2188,6 +2192,8 @@ fn show_card_in(app: &AppHandle, title: &str, body: &str, kind: &str, extra: Ext
             }
         });
         app2.state::<AppState>().card_id.store(id, std::sync::atomic::Ordering::Relaxed);
+        #[cfg(target_os = "macos")]
+        make_sure_shown(&app2, &w, id, (title.clone(), body.clone(), kind.clone(), extra.clone(), secs), again);
     });
 }
 
@@ -4037,11 +4043,16 @@ fn window_on_screen(number: isize) -> Option<bool> {
 /// until DeviceTally was started again. If it is not on the screen it is put there again; if that
 /// does not take either, the window is let go and the notice shows in a new one (once).
 #[cfg(target_os = "macos")]
-fn make_sure_shown(app: &AppHandle, w: &tauri::WebviewWindow, notice: (String, String, String, Extra, u64), again: bool) {
+fn make_sure_shown(app: &AppHandle, w: &tauri::WebviewWindow, id: i64, notice: (String, String, String, Extra, u64), again: bool) {
     let (app, w) = (app.clone(), w.clone());
     tauri::async_runtime::spawn(async move {
+        // Another notice has the window by now, or it was put away: not this one's business any more.
+        let mine = |app: &AppHandle| app.state::<AppState>().card_id.load(std::sync::atomic::Ordering::Relaxed) == id;
         for round in 0..2 {
             tokio::time::sleep(Duration::from_millis(400)).await;
+            if !mine(&app) {
+                return;
+            }
             let (tx, rx) = tokio::sync::oneshot::channel();
             let w2 = w.clone();
             let _ = w.run_on_main_thread(move || {
@@ -4066,7 +4077,7 @@ fn make_sure_shown(app: &AppHandle, w: &tauri::WebviewWindow, notice: (String, S
                 eprintln!("card debug: not on the screen after {} ms{}", 400 * (round + 1), if round == 0 { ", shown again" } else { "" });
             }
         }
-        if again {
+        if again || !mine(&app) {
             return; // already a new window: not again and again
         }
         // Let the window go, and show the notice in a new one.
@@ -4079,6 +4090,9 @@ fn make_sure_shown(app: &AppHandle, w: &tauri::WebviewWindow, notice: (String, S
             }
         });
         tokio::time::sleep(Duration::from_millis(300)).await;
+        if !mine(&app) {
+            return;
+        }
         let (t, b, k, x, secs) = notice;
         show_card_in(&app, &t, &b, &k, x, secs, true);
     });

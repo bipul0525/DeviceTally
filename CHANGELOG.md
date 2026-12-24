@@ -1,6 +1,29 @@
 # Changelog
 
-## 2.6.1
+## 2.7.0
+
+Tell your agents what to do next, from anywhere
+- **From Telegram.** Turn on **Alerts → Answer your agents → What to do next, from Telegram**. Every message about a Claude Code agent then says what it was asked, whether its tests back it up and what it said, with secrets taken out. Reply to it, and the agent goes on with your reply as its next instruction; "Carry on", "Run the tests" and "Commit this" are buttons. A 👍 on your reply means the agent has it. One that is still working gets it when it stops, and a reply that can't arrive says why. `/agents` lists the open agents, and each of those can be replied to. Only the chat you set up is listened to, and anyone in that chat can do this.
+- **From DeviceTally itself.** Agents has a new card, **Ready for what's next**: the agents that have stopped, what each said last, and a line to type the next step in, without going to its window. In a terminal: `devicetally tell <project> "run the linter"`.
+- **An agent's questions come to Telegram too**, with their options as buttons; you can also type your own answer. A typed reply to a permission request denies it and tells the agent what to do instead.
+- Nothing waits for any of this: your window asks at the same time, and the first answer counts. (A background hook that wakes Claude Code; it needs Claude Code 2.1.287 or newer. Agents that stop after you turn it on listen for it.)
+
+Telegram and the other phone channels
+- **A connected channel now gets something.** Setting up Telegram left every alert's phone switch off, so nothing ever arrived, and nothing said so. The first channel you set up now turns on Done and Needs you for it, and one that is connected with nothing sent to it says so, with the button that fixes it.
+- **Find chat** fills in Telegram's chat ID: add the bot to your group and press it.
+- **An agent that finishes just after you left** is told to your phone as well. You count as away after five minutes, and what came in those minutes was never sent. A locked screen counts at once.
+- A permission request goes to the phone also when you leave after it was asked, and waits there for half a day (was 30 minutes). It is no longer told a second time by the "needs you" alert.
+- Secrets are taken out of every alert, and an error from Telegram no longer shows the bot's token.
+
+Lists you can clear
+- **The notch's list** has a × on every row. A row you take off comes back when that agent needs you, finishes or starts something new. A finished one leaves by itself once you have gone to it, when its window is closed, or after an hour. With many agents the finished ones are one row with **Clear**, so the list never takes more than five rows.
+- **Tasks to check** leave that list once you press **Checked** or **Go**, and by themselves once later tests in the same project have passed.
+
+Finding your way
+- **The sidebar is in groups**, with a dot beside a screen that has something to say: a disk almost full, a plan limit that will run out, computers on an older version.
+- **The menu-bar mark says how many agents it stands for** when there are several ("Mark only" in Menu bar → Agent status takes the number away).
+- **Alerts** is in the order it is used, on one page.
+- **Late nights:** before five in the morning, today's agents and tasks keep the evening before; they used to start over at midnight.
 
 - **Notices on the notch stopped showing after a change of displays** (the sound still played). On 24 Dec 2026 the kept notice window was moved into place and shown, and macOS never put it on the screen, notice after notice, until DeviceTally was started again. Now each notice is checked a moment after it shows: if it isn't on the screen it is put there again, and if that doesn't take either, it shows in a new window. A kept window that has stopped being a floating panel becomes one again before it shows.
 - **The Agents timeline says what it shows.** "Today, by project" has one row per project, busiest first, with what the row comes to at its end ("6 h 29 min ✓ 6": working time and tasks done). Work with pauses under 10 minutes is one bar instead of a run of slivers, a wait for you shows when it lasted a minute or more, and the pile of checks on the line is gone (the list of what got done is right below). The hours read "1 PM", and the right end says "now". Your week's day rows and the Agents panel in the menu bar join the same way.

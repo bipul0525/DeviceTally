@@ -72,10 +72,16 @@ func Choose(ctx context.Context, t Telegram, text string, options []string, mult
 	return pick(got, options, multi), true
 }
 
-// pick turns an answer into the option it names: a button's number, a number typed in reply, or
-// numbers ("1, 3") where several may be chosen; anything else typed is the answer as it is.
+// pick turns an answer into the option it names: a button's number, an option typed as it is, a
+// number typed in reply, or numbers ("1, 3") where several may be chosen; anything else typed is
+// the answer itself.
 func pick(answer string, options []string, multi bool) string {
-	said, _ := strings.CutPrefix(answer, "text:")
+	said, typed := strings.CutPrefix(answer, "text:")
+	for _, o := range options {
+		if typed && strings.EqualFold(o, said) {
+			return o // "3" where 3 is an option, not the third one
+		}
+	}
 	var labels []string
 	for _, f := range strings.FieldsFunc(said, func(r rune) bool { return r == ',' || r == ' ' }) {
 		n, err := strconv.Atoi(f)
@@ -98,7 +104,11 @@ func short(s string, n int) string {
 }
 
 // ErrMoved ends an Ask because the person is back at the computer: the request is asked there.
-var ErrMoved = errors.New("back at the computer")
+// ErrOff ends it because the phone was turned off for this, or set up anew.
+var (
+	ErrMoved = errors.New("back at the computer")
+	ErrOff   = errors.New("turned off")
+)
 
 // askTelegram sends the request with its buttons and waits for a press of one of them, or a typed
 // reply ("text:…"), in the configured chat only. The message then says how it ended.
@@ -119,6 +129,7 @@ func askTelegram(ctx context.Context, t Telegram, text string, buttons func(id s
 	finish := func(line string) {
 		say(t, "editMessageText", map[string]any{"chat_id": t.Chat, "message_id": message, "text": text + "\n\n" + line})
 	}
+	free := time.Now() // since when nobody reads the chat
 	for {
 		if b, err := os.ReadFile(answer); err == nil {
 			got := string(b)
@@ -129,6 +140,8 @@ func askTelegram(ctx context.Context, t Telegram, text string, buttons func(id s
 			switch context.Cause(ctx) {
 			case ErrMoved:
 				finish("↩ You're back: asked at the computer")
+			case ErrOff:
+				finish("Asked at the computer")
 			case context.Canceled:
 				finish("Answered at the computer")
 			default:
@@ -137,6 +150,13 @@ func askTelegram(ctx context.Context, t Telegram, text string, buttons func(id s
 			return "", ctx.Err()
 		}
 		// One process reads Telegram at a time; the others look for their answer meanwhile.
+		if exists(filepath.Join(dir, "lock")) {
+			free = time.Now()
+		}
+		if Standby && time.Since(free) < standby {
+			pause(ctx, 300*time.Millisecond)
+			continue
+		}
 		release, ok := acquire(dir)
 		if !ok {
 			pause(ctx, 300*time.Millisecond)
