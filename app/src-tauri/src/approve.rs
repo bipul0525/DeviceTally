@@ -3,8 +3,10 @@
 //! when the person turned this on) connects to the running app on this computer, and the app shows
 //! a card with Allow and Deny. The card goes when the hook does: answered in the terminal first,
 //! or no answer in two minutes, and then the terminal asks as usual.
+//!
+//! The same door takes `devicetally notify` (2.5): a title and a line for a notice about anything.
 
-use crate::{agent_dir, show_card_as, AppState};
+use crate::{agent_dir, show_card_with, AppState, Extra};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use tauri::{AppHandle, Manager};
@@ -14,6 +16,8 @@ pub struct Ask {
     id: i64,
     title: String,
     body: String,
+    /// The agent session that asks, for the card's "Go".
+    session: String,
     conn: TcpStream,
 }
 
@@ -65,9 +69,18 @@ fn serve(app: AppHandle, conn: TcpStream, token: &str) {
     if v["token"].as_str() != Some(token) {
         return;
     }
+    // `devicetally notify`: a notice for anything (a build that finished, a script's own line),
+    // shown where the others show. One line back says whether it was.
+    if v["notify"].is_object() {
+        let field = |k: &str, max: usize| v["notify"][k].as_str().unwrap_or_default().chars().take(max).collect::<String>();
+        let shown = crate::notify_from_cli(&app, &field("title", 120), &field("body", 200), &field("what", 12), &field("front", 200));
+        let mut conn = conn;
+        let _ = writeln!(conn, "{}", serde_json::json!({ "shown": shown }));
+        return;
+    }
     let text = |k: &str| v[k].as_str().unwrap_or_default().chars().take(300).collect::<String>();
     let id = crate::now_ms() * 1000 + rand_tail();
-    let ask = Ask { id, title: format!("{} wants to use {}", if text("project").is_empty() { "Claude".into() } else { text("project") }, text("tool")), body: text("detail"), conn };
+    let ask = Ask { id, title: format!("{} wants to use {}", if text("project").is_empty() { "Claude".into() } else { text("project") }, text("tool")), body: text("detail"), session: text("session"), conn };
     let Ok(mut wait) = ask.conn.try_clone() else { return };
     app.state::<AppState>().asks.lock().unwrap().push(ask);
     show(&app);
@@ -101,15 +114,22 @@ fn rand_tail() -> i64 {
     i64::from(u16::from_le_bytes(b) % 1000)
 }
 
-/// The card for the prompt that has waited longest, or no card when none waits.
+/// The card for the prompt that has waited longest, with how many other prompts and notices wait
+/// behind it. With no prompt left: the newest notice that waited, or no card.
 pub fn show(app: &AppHandle) {
-    let first = app.state::<AppState>().asks.lock().unwrap().first().map(|a| (a.id, a.title.clone(), a.body.clone()));
+    let first = {
+        let state = app.state::<AppState>();
+        let asks = state.asks.lock().unwrap();
+        asks.first().map(|a| (a.id, a.title.clone(), a.body.clone(), a.session.clone(), asks.len() - 1))
+    };
     match first {
-        Some((id, title, body)) => // Stays while the hook waits (it holds a request about 30 min, and takes the card away
+        // Stays while the hook waits (it holds a request about 30 min, and takes the card away
         // itself when it is answered elsewhere, time is up, or you left and the phone took over).
-        show_card_as(app, &title, &body, &format!("approve:{id}"), 1900),
+        Some((id, title, body, session, others)) => show_card_with(app, &title, &body, &format!("approve:{id}"), Extra { what: String::new(), more: others + crate::held(), session }, 1900),
         None => {
-            crate::close_card(app);
+            if !crate::show_held(app) {
+                crate::close_card(app);
+            }
         }
     }
 }

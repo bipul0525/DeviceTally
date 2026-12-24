@@ -73,6 +73,13 @@ Plan limits, alerts and the audit log
   devicetally audit [--verify]        What was paused, removed or changed here, with its chain check
   devicetally audit add --actor user|admin|app|tracker --action WORD [--detail JSON]
 
+Notices for anything else (shown by the DeviceTally app on this computer; nothing is uploaded)
+  devicetally notify <text> [--title T] [--status N] [--took SECONDS]
+                                      Show a notice. With --status: "<text> finished", or "failed" unless 0
+  devicetally shell-hook on|off|status [--over SECONDS]
+                                      zsh: a notice when a command that ran long finishes (default:
+                                      30 s), unless its terminal is in front. One line in ~/.zshrc
+
 Add --json to usage, agents, permissions, context, storage, clean, status, audit or devicetally alone for output scripts can read.
 `
 
@@ -107,6 +114,10 @@ func main() {
 	case "codex-notify":
 		codexNotify() // run by Codex after each finished turn
 		return
+	case "notify":
+		err = notifyCmd(os.Args[2:])
+	case "shell-hook":
+		err = shellHookCmd(os.Args[2:])
 	case "sync":
 		err = syncCmd()
 	case "enroll":
@@ -785,6 +796,11 @@ func uninstall(a *approval) error {
 		fmt.Println("Agent status removed from", codexConfig())
 	}
 	offPath(installedPath())
+	// The line for long commands in ~/.zshrc, if it was turned on (it does nothing without the
+	// tracker, but it is ours to take out).
+	if on, _ := shellHookStatus(zshrc()); on && setShellHook(zshrc(), "") == nil {
+		fmt.Println("Long-command notices removed from", zshrc())
+	}
 	schedule.Remove()
 	if err := os.RemoveAll(state.Dir()); err != nil {
 		return err

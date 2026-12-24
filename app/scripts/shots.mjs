@@ -21,7 +21,14 @@ const [out = join(root, 'shots'), ...only] = process.argv.slice(2)
 mkdirSync(out, { recursive: true })
 
 const enc = encodeURIComponent
-const card = (t, b, k, place = 'island&n=32&nw=179', h = 60) => `view=card&t=${enc(t)}&b=${enc(b)}&k=${enc(k)}&p=${place}&h=${h}`
+// A notice's page: title, body, kind and what it is about (the app's `Extra`), as the app opens it.
+// The island's height below the notch follows the app's `island_height`.
+const askLines = (b) => (b.length <= 30 ? 0 : Math.min(4, Math.ceil(b.length / 54)))
+const card = (t, b, k, { what = '', more = 0, session = '', place = 'island&n=32&nw=179' } = {}) => {
+  const rows = /^glance:(\d+)/.exec(k)
+  const h = k.startsWith('approve:') && askLines(b) ? 74 + 16 * askLines(b) : rows && rows[1] > 1 ? 16 + 34 * rows[1] : 60
+  return `view=card&t=${enc(t)}&b=${enc(b)}&k=${enc(k)}&w=${what}&m=${more}&s=${session}&p=${place}${place ? `&h=${h}` : ''}`
+}
 const press = (label) => `[...document.querySelectorAll('button')].find((b) => b.textContent === ${JSON.stringify(label)})?.click()`
 const rows = (list) => JSON.stringify(list.map(([id, state, project, prompt]) => ({ id, state, project, prompt })))
 // name: [query, width, height, { dark?, mock? (see shots-mock.js), settle ms?, press? (an expression run in the page first) }]
@@ -37,13 +44,19 @@ const SHOTS = {
   agents: ['view=main&tab=agents', 1280, 1100, {}],
   alerts: ['view=main&tab=alerts', 1280, 1500, {}],
   settings: ['view=main&tab=settings', 1280, 1700, {}],
-  'notice-done': [card('Claude Code finished · api', 'Done: “Fix the flaky login test” · took 7 min · tests passed', 'agent:s1#done'), 560, 150, { island: true }],
-  'notice-stale': [card('Claude Code finished · web-app', 'Done: “Add rate limits” · took 12 min · tests ran before 3 more edits', 'agent:s2#done'), 560, 150, { island: true }],
-  'notice-stuck': [card('web-app looks stuck', 'npm run lint failed 4 times in a row', 'agent:s2#stuck'), 560, 150, { island: true }],
-  'notice-limit': [card('Plan limit 80%', 'Weekly window · resets in 2 days', 'open:overview#limit'), 560, 150, { island: true }],
-  'notice-ask': [card('api wants to use Bash', 'cd packages/server && npm run build && npx prisma migrate deploy --schema ./prisma/schema.prisma && node scripts/seed.js --env staging', 'approve:7', 'island&n=32&nw=179', 104), 560, 190, { island: true }],
-  'notice-list': [card('1 working · 1 waiting for you', rows([['s3', 'waiting', 'portfolio', 'Rebuild the hero section with the new photos'], ['s1', 'working', 'api', 'Fix the flaky login test'], ['s2', 'done', 'web-app', 'Add rate limits']]), 'glance:3', 'island&n=32&nw=179', 118), 560, 210, { island: true }],
-  'notice-side': [card('Claude Code finished · api', 'Done: “Fix the flaky login test” · took 7 min · tests passed', 'agent:s1#done', ''), 364, 84, {}],
+  'notice-done': [card('Claude Code finished · api', 'Done: “Fix the flaky login test” · took 7 min · tests passed', 'agent:s1', { what: 'done' }), 560, 150, { island: true }],
+  'notice-stale': [card('Claude Code finished · web-app', 'Done: “Add rate limits” · took 12 min · tests ran before 3 more edits', 'agent:s2', { what: 'done' }), 560, 150, { island: true }],
+  'notice-stuck': [card('web-app looks stuck', 'npm run lint failed 4 times in a row', 'agent:s2', { what: 'stuck' }), 560, 150, { island: true }],
+  'notice-limit': [card('Plan limit 80%', 'Weekly window · resets in 2 days', 'open:overview', { what: 'limit' }), 560, 150, { island: true }],
+  'notice-held': [card('Claude Code needs you · mobile', 'A question about the camera permission', 'agent:s3', { what: 'needs_you', more: 2 }), 560, 150, { island: true }],
+  'notice-command': [card('npm run build finished', 'in web-app · took 2 min', '', { what: 'ok' }), 560, 150, { island: true }],
+  'notice-failed': [card('cargo test failed', 'in api · exit 101 · took 48 s', '', { what: 'failed' }), 560, 150, { island: true }],
+  'notice-ask': [card('api wants to use Bash', 'npm test', 'approve:7', { session: 's1' }), 560, 150, { island: true }],
+  'notice-ask-long': [card('api wants to use Bash', 'cd packages/server && npm run build && npx prisma migrate deploy --schema ./prisma/schema.prisma && node scripts/seed.js --env staging', 'approve:7', { session: 's1', more: 1 }), 560, 220, { island: true }],
+  'notice-ask-max': [card('infra wants to use Bash', 'kubectl --context production-eu-west-1 apply -f deployments/payments-service/overlays/production/kustomization.yaml --server-side --force-conflicts --field-manager=release-bot --prune --selector app.kubernetes.io/part-of=payments,environment=production --dry-run=server -o yaml | tee /tmp/plan.yaml', 'approve:7', { session: 's1' }), 560, 240, { island: true }],
+  'notice-list': [card('1 working · 1 waiting for you', rows([['s3', 'waiting', 'portfolio', 'Rebuild the hero section with the new photos'], ['s1', 'working', 'api', 'Fix the flaky login test'], ['s2', 'done', 'web-app', 'Add rate limits']]), 'glance:3'), 560, 210, { island: true }],
+  'notice-list-more': [card('3 working · 1 waiting for you', rows([['s3', 'waiting', 'portfolio', 'Rebuild the hero section'], ['s1', 'working', 'api', 'Fix the flaky login test'], ['s4', 'working', 'docs', 'Install guide'], ['s5', 'working', 'infra', 'Terraform plan'], ['', 'more', '2 more', '']]), 'glance:5'), 560, 280, { island: true }],
+  'notice-side': [card('Claude Code finished · api', 'Done: “Fix the flaky login test” · took 7 min · tests passed', 'agent:s1', { what: 'done', place: '' }), 364, 84, {}],
 }
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json', '.woff2': 'font/woff2' }

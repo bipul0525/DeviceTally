@@ -36,13 +36,13 @@ export function AlertsTab() {
   const [st, setSt] = useState<Studio | null>(null)
   const [legacy, setLegacy] = useState<Legacy | null>(null)
   const [place, setPlace] = useState('')
-  const [hoverOn, setHoverOn] = useState(true)
+  const [hover, setHover] = useState('normal')
   const [projects, setProjects] = useState<string[]>([])
   const [week, setWeek] = useState<{ done: number; waiting: number; dots: { min: number; state: string }[] } | null>(null)
   useEffect(() => {
     invoke<Studio>('get_alerts').then(setSt, () => {})
     invoke<string>('get_notice_place').then(setPlace, () => {})
-    invoke<boolean>('get_notch_hover').then(setHoverOn, () => {})
+    invoke<string>('get_notch_hover').then(setHover, () => {})
     // Changed from a notification's own button while this page is open.
     const moved = listen<string>('dt:notice-place', (e) => setPlace(e.payload))
     invoke<{ alerts: Legacy }>('get_menubar').then((m) => setLegacy(m.alerts), () => {})
@@ -115,8 +115,9 @@ export function AlertsTab() {
               <select value={st.digest_at} onChange={(e) => save({ ...st, digest_at: e.currentTarget.value })}>{[['', 'Off'], ['12:00', 'At 12:00'], ['17:00', 'At 17:00'], ['18:00', 'At 18:00'], ['19:00', 'At 19:00'], ['21:00', 'At 21:00']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></div>
             <div class="field"><span title="DeviceTally's own notifications: done, needs you, permission prompts. The small button on each notification changes this too.">Where notifications show</span>
               <select value={place} onChange={(e) => { const p = e.currentTarget.value; setPlace(p); invoke('set_notice_place', { place: p }) }}><option value="">{navigator.userAgent.includes('Mac') ? 'Under the notch (top centre)' : 'At the top centre'}</option><option value="side">At the top right</option></select></div>
-            {navigator.userAgent.includes('Mac') && place !== 'side' && <div class="field"><label for="dt-notch-hover">List agents when the pointer rests on the notch<div class="hint" style={{ margin: 0 }}>Each running agent in a row; a press on a row goes to its window. Off: the notch only opens for a notice.</div></label>
-              <input id="dt-notch-hover" type="checkbox" checked={hoverOn} onChange={(e) => { const on = e.currentTarget.checked; setHoverOn(on); invoke('set_notch_hover', { on }) }} /></div>}
+            {navigator.userAgent.includes('Mac') && place !== 'side' && <div class="field"><label for="dt-notch-hover">List agents when the pointer rests on the notch<div class="hint" style={{ margin: 0 }}>Each running agent in a row; a press on a row goes to its window. A longer rest keeps it shut while you reach for the menu bar. Off: the notch only opens for a notice.</div></label>
+              <select id="dt-notch-hover" value={hover} onChange={(e) => { const mode = e.currentTarget.value; setHover(mode); invoke('set_notch_hover', { mode }) }}>
+                <option value="quick">After a short rest</option><option value="normal">After a rest</option><option value="slow">After a long rest</option><option value="off">Off</option></select></div>}
             <div class="field"><span title="Shows a sample of DeviceTally's own notification where you chose above. Nothing is sent to your phone, and the permission sample answers nothing. Go takes you to your most recent agent's window.">Try a notification</span>
               <span class="btn-row">
                 <button class="btn" onClick={() => invoke('show_notice', { title: 'devicetally finished', body: 'A sample task · took 3 min · tests passed (test)', kind: 'agent' })}>Done</button>
@@ -129,8 +130,36 @@ export function AlertsTab() {
         </Card>
         <Sounds legacy={legacy} set={saveLegacy} />
       </div>
+      {!navigator.userAgent.includes('Windows') && <Commands />}
       <Phone studio={st} save={save} />
     </div>
+  )
+}
+
+/** Notices for things that are not an agent: a long command that finished in a terminal (zsh), and
+ *  `devicetally notify` from any script. Shown where the others show; nothing leaves this computer. */
+function Commands() {
+  const [hook, setHook] = useState<{ on: boolean; over: number } | null>(null)
+  const [error, setError] = useState('')
+  const load = () => invoke<{ on: boolean; over: number }>('get_shell_hook').then(setHook, () => setHook({ on: false, over: 30 }))
+  useEffect(() => { load() }, [])
+  if (!hook) return null
+  const set = (on: boolean, over: number) => {
+    setHook({ on, over }); setError('')
+    invoke('set_shell_hook', { on, over }).then(load, (e) => { setError(String(e)); load() })
+  }
+  return (
+    <Card label="Long commands" take={hook.on ? `A notice when a command that ran ${hook.over >= 60 ? `${hook.over / 60} min` : `${hook.over} s`} or more finishes` : 'A notice when a build, a test run or a deploy finishes'}
+      right={<span class="btn-row"><label class="stat-label" for="dt-shell-hook">In zsh</label><input id="dt-shell-hook" class="sw" type="checkbox" checked={hook.on} onChange={(e) => set(e.currentTarget.checked, hook.over || 30)} /></span>}>
+      <div class="rows">
+        <div class="field"><span>Tell me about commands that ran<div class="hint" style={{ margin: 0 }}>Not while their terminal is the app in front, not for ones you stopped, and not for editors, pagers or agents. One line in ~/.zshrc does it; it starts in terminals you open from now on.</div></span>
+          <select aria-label="Commands that ran at least" disabled={!hook.on} value={hook.over || 30} onChange={(e) => set(true, Number(e.currentTarget.value))}>{[[10, '10 s or more'], [30, '30 s or more'], [60, '1 min or more'], [300, '5 min or more']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></div>
+        <div class="field"><span>From any script<div class="hint" style={{ margin: 0 }}>With <code>--status $?</code> it says finished or failed.</div></span>
+          <span class="btn-row"><code class="mono">devicetally notify "Backup finished"</code>
+            <button class="btn" onClick={() => invoke('show_notice', { title: 'npm run build finished', body: 'in web-app · took 2 min (test)', kind: '', what: 'ok' })}>Try</button></span></div>
+        {error && <div class="hint" role="alert" style={{ margin: 0, color: 'var(--c-bad)' }}>{error}</div>}
+      </div>
+    </Card>
   )
 }
 

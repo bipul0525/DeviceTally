@@ -65,7 +65,7 @@
     activity: () => live, agent_history: () => history, agent_detail: () => ({}), agent_timeline: () => [],
     recent_projects: () => ['web-app', 'api', 'design-sys', 'mobile'],
     tracking_status: () => ({}), local_build: () => '', update_available: () => null, away_recap: () => null, get_auto_update: () => true, get_dock: () => false,
-    get_notice_place: () => '', get_notch_hover: () => 'normal', get_channels: () => ({}), get_alerts: () => ({ rules: {}, quiet_on: false, quiet_from: '22:00', quiet_to: '08:00', phone_when_away: true, repeat_min: 0, long_min: 0, limit_pct: 80, digest_at: '' }),
+    get_notice_place: () => '', get_notch_hover: () => 'normal', get_shell_hook: () => ({ on: true, over: 30 }), get_menubar: () => ({ alerts: { done_banner: true, done_sound_on: true, wait_banner: true, wait_sound_on: true, done_sound: 'Glass', wait_sound: 'Ping', min_seconds: 20 } }), agent_timeline: () => [], get_channels: () => ({}), get_alerts: () => ({ rules: {}, quiet_on: false, quiet_from: '22:00', quiet_to: '08:00', phone_when_away: true, repeat_min: 0, long_min: 0, limit_pct: 80, digest_at: '' }),
     access_status: () => ({ mac: true, folders: [{ name: 'Desktop', state: 'allowed' }], follows_spaces: true }),
     self_usage: () => [41e6, 0.6], limits_feed: () => true, list_sounds: () => ['Glass', 'Ping'], servers: () => [],
     'plugin:app|version': () => '2.5.0', 'plugin:autostart|is_enabled': () => true, 'plugin:event|listen': () => 1, 'plugin:event|unlisten': () => null,

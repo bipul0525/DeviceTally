@@ -107,7 +107,7 @@ pub async fn check(app: &AppHandle, chosen: bool) {
     if let Some(u) = found {
         if chosen || forced || mode == "auto" || m.auto {
             install(app, u, !(chosen || forced)).await;
-        } else if m.later != u.version {
+        } else if m.later != u.version && !crate::quiet_now(app) {
             show_card_as(app, &format!("DeviceTally {} is available", u.version), "Update now takes a few seconds.", "update", 60);
         }
     }

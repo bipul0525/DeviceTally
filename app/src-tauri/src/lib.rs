@@ -50,6 +50,9 @@ struct Config {
     /// The list of agents when the pointer rests on the notch: on unless turned off here.
     #[serde(default)]
     notch_hover_off: bool,
+    /// How long the pointer rests on the notch before the list opens, in ms (0: the usual 300).
+    #[serde(default)]
+    notch_hover_ms: u32,
     /// Windows and Linux: the main window was last maximized; None: never opened, so yes.
     #[serde(default)]
     window_full: Option<bool>,
@@ -326,7 +329,7 @@ fn deliver(app: &AppHandle, e: &alerting::Event) {
     let name = if e.kind == "done" { &legacy.done_sound } else { &legacy.wait_sound };
     let sound = (r.sound && !name.is_empty()).then_some(name.as_str());
     if r.banner {
-        notify_user(app, &e.title, &e.body, sound, &e.session);
+        notify_user(app, &e.title, &e.body, sound, &e.session, e.kind);
     } else if let Some(s) = sound {
         play_sound(s);
     }
@@ -700,16 +703,27 @@ fn get_notice_place(state: State<'_, AppState>) -> String {
     state.config.lock().unwrap().notice_place.clone()
 }
 
-/// Whether resting the pointer on the notch lists the agents (Alerts).
+/// How long the pointer rests on the notch before the list of agents opens (ms), by its name in
+/// Alerts. A sweep along the menu bar is shorter than any of them.
+const HOVER_REST: [(&str, u32); 3] = [("quick", 150), ("normal", 300), ("slow", 600)];
+
+/// Resting the pointer on the notch lists the agents (Alerts): "off", or how long a rest it takes.
 #[tauri::command]
-fn get_notch_hover(state: State<'_, AppState>) -> bool {
-    !state.config.lock().unwrap().notch_hover_off
+fn get_notch_hover(state: State<'_, AppState>) -> String {
+    let c = state.config.lock().unwrap();
+    if c.notch_hover_off {
+        return "off".into();
+    }
+    HOVER_REST.iter().find(|(_, ms)| *ms == c.notch_hover_ms).map_or("normal", |(name, _)| name).into()
 }
 
 #[tauri::command]
-fn set_notch_hover(app: AppHandle, state: State<'_, AppState>, on: bool) -> Result<(), String> {
+fn set_notch_hover(app: AppHandle, state: State<'_, AppState>, mode: String) -> Result<(), String> {
     let mut c = state.config.lock().unwrap().clone();
-    c.notch_hover_off = !on;
+    c.notch_hover_off = mode == "off";
+    if let Some((_, ms)) = HOVER_REST.iter().find(|(name, _)| *name == mode) {
+        c.notch_hover_ms = *ms;
+    }
     save_config(&app, &c)?;
     *state.config.lock().unwrap() = c;
     Ok(())
@@ -738,6 +752,22 @@ fn set_notice_place(app: AppHandle, state: State<'_, AppState>, place: String) -
         }
     });
     Ok(())
+}
+
+/// Long commands (Alerts): whether zsh tells DeviceTally when a command that ran long finishes,
+/// and from how many seconds: { on, over, file }. The tracker keeps one line in ~/.zshrc for it.
+#[tauri::command]
+async fn get_shell_hook() -> Result<Value, String> {
+    run_tracker(vec!["shell-hook".into(), "status".into(), "--json".into()]).await
+}
+
+#[tauri::command]
+async fn set_shell_hook(on: bool, over: u32) -> Result<(), String> {
+    let mut args: Vec<String> = vec!["shell-hook".into(), if on { "on" } else { "off" }.into()];
+    if on {
+        args.extend(["--over".into(), over.clamp(5, 3600).to_string()]);
+    }
+    run_tracker(args).await.map(|_| ())
 }
 
 /// "Approve here" on or off: Claude Code's permission prompts as a card with Allow and Deny.
@@ -849,7 +879,7 @@ fn alert_tick(app: &AppHandle, sessions: &[activity::Session]) {
                     if w > 0 {
                         parts.push(format!("{w} {} you", if w == 1 { "needs" } else { "need" }));
                     }
-                    show_card_as(app, "While you were away", &parts.join(" · "), "open:agents", 8);
+                    show_card_with(app, "While you were away", &parts.join(" · "), "open:agents", Extra { what: "recap".into(), ..Default::default() }, 8);
                     *state.recap.lock().unwrap() = Some(r);
                 }
             }
@@ -934,12 +964,13 @@ async fn watch_agents(app: &AppHandle, receipts: bool) {
 /// elsewhere the notification plugin.
 /// `session`: the agent session it is about, for the card's Go button; or "open:<tab>" for a notice
 /// whose details are on a screen of DeviceTally (its Open button); "" = neither.
-fn notify_user(app: &AppHandle, title: &str, body: &str, sound: Option<&str>, session: &str) {
+/// `what`: what it is about, for the card's label and badge (see `Extra`).
+fn notify_user(app: &AppHandle, title: &str, body: &str, sound: Option<&str>, session: &str, what: &str) {
     #[cfg(target_os = "macos")]
-    notify_mac(app, title, body, sound, session, |_| {});
+    notify_mac(app, title, body, sound, session, what, |_| {});
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = session;
+        let _ = (session, what);
         use tauri_plugin_notification::NotificationExt;
         let mut n = app.notification().builder().title(title).body(body);
         if let Some(s) = sound {
@@ -947,6 +978,49 @@ fn notify_user(app: &AppHandle, title: &str, body: &str, sound: Option<&str>, se
         }
         let _ = n.show();
     }
+}
+
+/// Quiet hours (Alerts) are on right now. Alerts about agents ask in `deliver`; the notices that
+/// are not about an agent (disk, a computer's tracking, a new version) ask here and come later.
+pub(crate) fn quiet_now(app: &AppHandle) -> bool {
+    use chrono::Timelike;
+    let t = chrono::Local::now();
+    app.state::<AppState>().config.lock().unwrap().alerts.quiet(t.hour() * 60 + t.minute())
+}
+
+/// The app in front (macOS bundle identifier; "" elsewhere or when not known).
+fn front_app() -> String {
+    #[cfg(target_os = "macos")]
+    // SAFETY: plain AppKit getters; NSWorkspace may be asked from any thread.
+    unsafe {
+        use objc2::rc::Retained;
+        use objc2::runtime::AnyObject;
+        let ws: Retained<AnyObject> = objc2::msg_send![objc2::class!(NSWorkspace), sharedWorkspace];
+        let app: Option<Retained<AnyObject>> = objc2::msg_send![&*ws, frontmostApplication];
+        let id: Option<Retained<objc2_foundation::NSString>> = app.and_then(|a| objc2::msg_send![&*a, bundleIdentifier]);
+        return id.map(|s| s.to_string()).unwrap_or_default();
+    }
+    #[cfg(not(target_os = "macos"))]
+    String::new()
+}
+
+/// Whether a notice from `devicetally notify` is shown: not in quiet hours, and not while the app
+/// the command ran in (`front`, from the shell hook) is the one in front: you are looking at it.
+fn notice_wanted(quiet: bool, front: &str, in_front: &str) -> bool {
+    !quiet && (front.is_empty() || front != in_front)
+}
+
+/// A notice from `devicetally notify` (the tracker's command line, through approve.rs's door):
+/// shown like any other, with the "done" sound for one that finished and the "needs you" sound for
+/// one that failed. `what`: "ok", "failed" or "note". False when it was not shown.
+pub(crate) fn notify_from_cli(app: &AppHandle, title: &str, body: &str, what: &str, front: &str) -> bool {
+    if title.is_empty() || !notice_wanted(quiet_now(app), front, &front_app()) {
+        return false;
+    }
+    let what = if ["ok", "failed"].contains(&what) { what } else { "note" };
+    let cfg = app.state::<AppState>().config.lock().unwrap().menubar.alerts.clone();
+    notify_user(app, title, body, cfg.sound(what == "failed"), "", what);
+    true
 }
 
 /// A notification when the disk passes 80% and 90% full (once each, until it drops back).
@@ -958,9 +1032,13 @@ fn disk_check(app: &AppHandle) {
         return;
     }
     let level = storage::alert_level(1.0 - s.disk_free as f64 / s.disk_total as f64);
+    let quiet = quiet_now(app);
     let mut done = state.disk_alerted.lock().unwrap();
     if cfg.disk_alert && level > *done {
-        notify_user(app, &format!("Disk {level}% full"), &format!("{} free. Storage shows what is using the space.", stats::bytes(s.disk_free)), cfg.sound(true), "open:storage");
+        if quiet {
+            return; // said when quiet hours are over
+        }
+        notify_user(app, &format!("Disk {level}% full"), &format!("{} free. Storage shows what is using the space.", stats::bytes(s.disk_free)), cfg.sound(true), "open:storage", "disk");
     }
     *done = level;
 }
@@ -972,6 +1050,9 @@ async fn device_check(app: &AppHandle) {
     let Some(token) = (!server.is_empty()).then(|| state.token(&server)).flatten() else { return };
     let Ok(res) = state.http.get(format!("{server}/api/devices")).header("cookie", format!("dt_session={token}")).send().await else { return };
     let Ok(devices) = res.json::<Value>().await else { return };
+    if quiet_now(app) {
+        return; // looked at again, and said, when quiet hours are over
+    }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
     let found = device_alerts(&devices, now);
     let new: Vec<_> = {
@@ -985,7 +1066,7 @@ async fn device_check(app: &AppHandle) {
     };
     let sound = state.config.lock().unwrap().menubar.alerts.sound(true).map(String::from);
     for (_, title, body) in new.into_iter().take(3) {
-        notify_user(app, &title, &body, sound.as_deref(), "open:devices");
+        notify_user(app, &title, &body, sound.as_deref(), "open:devices", "device");
     }
 }
 
@@ -1109,7 +1190,7 @@ async fn test_alert(app: AppHandle, state: State<'_, AppState>, waiting: bool) -
     if banner {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let tx = Mutex::new(Some(tx));
-        notify_mac(&app, &a.title, &a.body, cfg.sound(waiting), "", move |r| {
+        notify_mac(&app, &a.title, &a.body, cfg.sound(waiting), "", if waiting { "needs_you" } else { "done" }, move |r| {
             if let Some(tx) = tx.lock().unwrap().take() {
                 let _ = tx.send(r);
             }
@@ -1117,7 +1198,7 @@ async fn test_alert(app: AppHandle, state: State<'_, AppState>, waiting: bool) -
         return Ok(rx.await.unwrap_or("card").into());
     }
     if banner {
-        notify_user(&app, &a.title, &a.body, cfg.sound(waiting), "");
+        notify_user(&app, &a.title, &a.body, cfg.sound(waiting), "", if waiting { "needs_you" } else { "done" });
     } else if let Some(s) = cfg.sound(waiting) {
         play_sound(s);
     }
@@ -1177,8 +1258,8 @@ async fn preview_sound(name: String) -> Result<(), String> {
 /// macOS: Apple's notification system when macOS allows it (a Developer ID–signed build); otherwise
 /// DeviceTally's own notification card. `result` gets "system" or "card".
 #[cfg(target_os = "macos")]
-fn notify_mac(app: &AppHandle, title: &str, body: &str, sound: Option<&str>, session: &str, result: impl Fn(&'static str) + Send + Sync + 'static) {
-    let (t, b, s) = (title.to_string(), body.to_string(), sound.map(String::from));
+fn notify_mac(app: &AppHandle, title: &str, body: &str, sound: Option<&str>, session: &str, what: &str, result: impl Fn(&'static str) + Send + Sync + 'static) {
+    let (t, b, s, what) = (title.to_string(), body.to_string(), sound.map(String::from), what.to_string());
     // A card about an agent says which session ("agent:<id>"): its button jumps to that window.
     let kind = if session.is_empty() || session.starts_with("open:") { session.to_string() } else { format!("agent:{session}") };
     let app2 = app.clone();
@@ -1187,7 +1268,7 @@ fn notify_mac(app: &AppHandle, title: &str, body: &str, sound: Option<&str>, ses
             return result("system");
         }
         // macOS refuses notifications from apps without a paid signature: show our own card.
-        show_card_as(&app2, &t, &b, &kind, 6);
+        show_card_with(&app2, &t, &b, &kind, Extra { what: what.clone(), ..Default::default() }, 6);
         if let Some(s) = &s {
             play_sound(s);
         }
@@ -1228,14 +1309,32 @@ fn notch_span() -> Option<(f64, f64, f64)> {
     let mtm = unsafe { objc2_foundation::MainThreadMarker::new_unchecked() };
     let screen = objc2_app_kit::NSScreen::screens(mtm).firstObject()?;
     if inset <= 0.0 {
+        HARDWARE_ISLAND.store(false, std::sync::atomic::Ordering::Relaxed);
         return None;
     }
     // The notch lies between the two free areas of the menu bar beside it.
     let (frame, left, right) = (screen.frame(), screen.auxiliaryTopLeftArea(), screen.auxiliaryTopRightArea());
     let (x0, x1) = (left.origin.x + left.size.width, right.origin.x);
     let mid = frame.origin.x + frame.size.width / 2.0;
+    if island_gap(x1 - x0) {
+        HARDWARE_ISLAND.store(true, std::sync::atomic::Ordering::Relaxed);
+        return None;
+    }
+    HARDWARE_ISLAND.store(false, std::sync::atomic::Ordering::Relaxed);
     Some(if x1 - x0 > 40.0 && x1 - x0 < 400.0 { (x0, x1, inset) } else { (mid - 95.0, mid + 95.0, inset) })
 }
+
+/// The MacBook Pro with a Dynamic Island in place of the notch (late 2026): the gap in its menu
+/// bar is a pill of about 59 to 70 pt, where a notch is 160 pt and more. macOS draws its own
+/// activities around that pill, so DeviceTally draws nothing there: no strip, no island, and its
+/// notices show at the top right. (Reasoned from Apple's figures; no such Mac was at hand.)
+#[cfg(any(target_os = "macos", test))]
+fn island_gap(width: f64) -> bool {
+    width > 40.0 && width < 120.0
+}
+
+#[cfg(target_os = "macos")]
+static HARDWARE_ISLAND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The island's place on the screen while it shows (x, y, width, height in screen points, y up).
 #[cfg(target_os = "macos")]
@@ -1330,8 +1429,12 @@ objc2::define_class!(
             let Some(app) = HOVER_APP.get() else { return };
             OVER_NOTCH.store(true, std::sync::atomic::Ordering::Relaxed);
             let app = app.clone();
+            let rest = match app.state::<AppState>().config.lock().unwrap().notch_hover_ms {
+                0 => 300,
+                ms => ms,
+            };
             tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(180)).await;
+                tokio::time::sleep(Duration::from_millis(rest as u64)).await;
                 let a = app.clone();
                 let _ = app.run_on_main_thread(move || {
                     let state = a.state::<AppState>();
@@ -1373,40 +1476,74 @@ objc2::define_class!(
 #[cfg(target_os = "macos")]
 static OVER_NOTCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Puts the strip over the notch of the screen with the menu bar (none without a notch). Once, at
-/// start, on the main thread.
+/// The strip over the notch (kept for the whole run) and what it was last placed for: the notch's
+/// left and right edges, its height and the top of its screen. Main thread only.
+#[cfg(target_os = "macos")]
+static NOTCH_STRIP: Mutex<Option<(usize, Option<[i64; 4]>)>> = Mutex::new(None);
+
 #[cfg(target_os = "macos")]
 fn watch_notch(app: AppHandle) {
+    let _ = HOVER_APP.set(app.clone());
+    place_notch(&app);
+}
+
+/// Puts the strip over the notch of the screen with the menu bar, and keeps it there: asked again
+/// every ten seconds, it moves the strip when the displays changed (another main display, another
+/// resolution) and takes it away while the screen with the menu bar has no notch (lid closed on a
+/// monitor). It used to be placed once at start: started with the lid closed, the list never
+/// opened until DeviceTally was started again.
+#[cfg(target_os = "macos")]
+fn place_notch(app: &AppHandle) {
     use objc2::rc::{Allocated, Retained};
     use objc2::runtime::AnyObject;
     use objc2::{msg_send, MainThreadOnly};
-    use objc2_app_kit::{NSPopUpMenuWindowLevel, NSWindowCollectionBehavior, NSWindowStyleMask};
+    use objc2_app_kit::{NSPopUpMenuWindowLevel, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask};
     use objc2_foundation::{NSPoint, NSRect, NSSize};
-    let _ = HOVER_APP.set(app.clone());
     let _ = app.run_on_main_thread(move || {
-        let Some((x0, x1, inset)) = notch_span() else { return };
         // SAFETY: on the main thread.
         let mtm = unsafe { objc2_foundation::MainThreadMarker::new_unchecked() };
-        let Some(frame) = objc2_app_kit::NSScreen::screens(mtm).firstObject().map(|s| s.frame()) else { return };
-        let at = NSRect::new(NSPoint::new(x0, frame.origin.y + frame.size.height - inset), NSSize::new(x1 - x0, inset));
-        // SAFETY: plain AppKit calls on the main thread; the panel and its view live for the whole run.
-        unsafe {
-            let panel: Retained<NoticePanel> = msg_send![NoticePanel::alloc(mtm), initWithContentRect: at, styleMask: NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel, backing: 2usize, defer: false];
-            panel.setReleasedWhenClosed(false);
-            panel.setOpaque(false);
-            panel.setBackgroundColor(Some(&objc2_app_kit::NSColor::clearColor()));
-            panel.setHasShadow(false);
-            panel.setLevel(NSPopUpMenuWindowLevel);
-            panel.setCollectionBehavior(NSWindowCollectionBehavior::CanJoinAllSpaces | NSWindowCollectionBehavior::FullScreenAuxiliary | NSWindowCollectionBehavior::Stationary | NSWindowCollectionBehavior::IgnoresCycle);
-            let bounds = NSRect::new(NSPoint::new(0.0, 0.0), at.size);
-            let view: Retained<NotchView> = msg_send![NotchView::alloc(mtm), initWithFrame: bounds];
-            let area: Allocated<AnyObject> = msg_send![objc2::class!(NSTrackingArea), alloc];
-            // Entered and exited (0x01), whichever app is in front (0x80), over what shows of the view (0x200).
-            let area: Retained<AnyObject> = msg_send![area, initWithRect: bounds, options: 0x281usize, owner: &*view, userInfo: Option::<&AnyObject>::None];
-            let _: () = msg_send![&*view, addTrackingArea: &*area];
-            panel.setContentView(Some(&view));
-            panel.orderFrontRegardless();
-            std::mem::forget(panel);
+        let top = objc2_app_kit::NSScreen::screens(mtm).firstObject().map(|s| s.frame()).map(|f| f.origin.y + f.size.height).unwrap_or(0.0);
+        let span = notch_span();
+        let want = span.map(|(x0, x1, inset)| [x0 as i64, x1 as i64, inset as i64, top as i64]);
+        let mut strip = NOTCH_STRIP.lock().unwrap();
+        let at = span.map(|(x0, x1, inset)| NSRect::new(NSPoint::new(x0, top - inset), NSSize::new(x1 - x0, inset)));
+        match (*strip, at) {
+            (Some((_, placed)), _) if placed == want => {}
+            (Some((ptr, _)), at) => {
+                // SAFETY: the panel made below, never released.
+                let panel = unsafe { &*(ptr as *const NSWindow) };
+                match at {
+                    Some(at) => {
+                        panel.setFrame_display(at, false);
+                        panel.orderFrontRegardless();
+                    }
+                    None => panel.orderOut(None),
+                }
+                *strip = Some((ptr, want));
+            }
+            (None, None) => {}
+            (None, Some(at)) => {
+                // SAFETY: plain AppKit calls on the main thread; the panel and its view live for the whole run.
+                unsafe {
+                    let panel: Retained<NoticePanel> = msg_send![NoticePanel::alloc(mtm), initWithContentRect: at, styleMask: NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel, backing: 2usize, defer: false];
+                    panel.setReleasedWhenClosed(false);
+                    panel.setOpaque(false);
+                    panel.setBackgroundColor(Some(&objc2_app_kit::NSColor::clearColor()));
+                    panel.setHasShadow(false);
+                    panel.setLevel(NSPopUpMenuWindowLevel);
+                    panel.setCollectionBehavior(NSWindowCollectionBehavior::CanJoinAllSpaces | NSWindowCollectionBehavior::FullScreenAuxiliary | NSWindowCollectionBehavior::Stationary | NSWindowCollectionBehavior::IgnoresCycle);
+                    let bounds = NSRect::new(NSPoint::new(0.0, 0.0), at.size);
+                    let view: Retained<NotchView> = msg_send![NotchView::alloc(mtm), initWithFrame: bounds];
+                    let area: Allocated<AnyObject> = msg_send![objc2::class!(NSTrackingArea), alloc];
+                    // Entered and exited (0x01), whichever app is in front (0x80), over what shows of
+                    // the view (0x200: it follows the strip when that is moved).
+                    let area: Retained<AnyObject> = msg_send![area, initWithRect: bounds, options: 0x281usize, owner: &*view, userInfo: Option::<&AnyObject>::None];
+                    let _: () = msg_send![&*view, addTrackingArea: &*area];
+                    panel.setContentView(Some(&view));
+                    panel.orderFrontRegardless();
+                    *strip = Some((Retained::into_raw(panel) as usize, want));
+                }
+            }
         }
     });
 }
@@ -1462,31 +1599,119 @@ fn glance_of(mut all: Vec<activity::Session>, now: i64) -> (String, String, usiz
         (w, n) => format!("{w} working · {n} waiting for you"),
     };
     all.sort_by_key(|s| (s.state != "waiting", s.state != "working", -s.since));
+    // Four rows; with more agents than that, a last row says how many are not listed.
+    let rest = all.len().saturating_sub(4);
     all.truncate(4);
-    let rows: Vec<Value> = all.iter().map(|s| serde_json::json!({ "id": s.id, "state": s.state, "project": s.project, "prompt": s.prompt })).collect();
-    (title, Value::Array(rows).to_string(), all.len())
+    let mut rows: Vec<Value> = all.iter().map(|s| serde_json::json!({ "id": s.id, "state": s.state, "project": s.project, "prompt": s.prompt })).collect();
+    if rest > 0 {
+        rows.push(serde_json::json!({ "id": "", "state": "more", "project": format!("{rest} more"), "prompt": "" }));
+    }
+    let n = rows.len();
+    (title, Value::Array(rows).to_string(), n)
 }
 
-/// The island's height below the notch for a card of this kind: one notice, or a row per agent.
-#[cfg(target_os = "macos")]
-fn island_height(kind: &str) -> f64 {
+/// How many lines of a permission prompt's command the island shows below its first row: none
+/// while the command fits beside the buttons, else the whole of it on up to four lines (the page
+/// lays it out the same way: `ASK_LINE` characters a line).
+#[cfg(any(target_os = "macos", test))]
+fn ask_lines(body: &str) -> usize {
+    const ASK_SHORT: usize = 30;
+    const ASK_LINE: usize = 54; // what a line holds for certain, broken at its spaces
+    match body.chars().count() {
+        n if n <= ASK_SHORT => 0,
+        n => n.div_ceil(ASK_LINE).min(4),
+    }
+}
+
+/// The island's height below the notch for a card of this kind: one notice, a row per agent, or a
+/// permission prompt with its whole command.
+#[cfg(any(target_os = "macos", test))]
+fn island_height(kind: &str, body: &str) -> f64 {
+    if kind.starts_with("approve:") {
+        return match ask_lines(body) {
+            0 => ISLAND_LOW,
+            lines => ISLAND_LOW + 14.0 + 16.0 * lines as f64,
+        };
+    }
     match kind.strip_prefix("glance:").and_then(|n| n.parse::<f64>().ok()) {
         Some(n) if n > 1.0 => 16.0 + 34.0 * n,
-        _ => ISLAND.1,
+        _ => ISLAND_LOW,
     }
+}
+
+/// The island's height below the notch for one notice.
+#[cfg(any(target_os = "macos", test))]
+const ISLAND_LOW: f64 = 60.0;
+
+/// What a notice carries beside its text.
+/// `what`: what it is about, for its label and badge: an alert's kind (done, needs_you, long, limit,
+/// stuck, conflict, digest), "disk", "device", "recap", or from `devicetally notify`: "ok",
+/// "failed", "note". "" = said by its title, as before 2.5.
+/// `more`: how many other notices wait behind it ("+2" beside its label).
+/// `session`: a permission prompt's agent session, for its "Go" (an agent notice has it in its kind).
+#[derive(Clone, Default)]
+pub(crate) struct Extra {
+    pub what: String,
+    pub more: usize,
+    pub session: String,
+}
+
+/// Notices that came while a permission prompt had the card. They used to be dropped; now the
+/// prompt shows how many wait ("+2"), and the newest is shown when it is answered.
+struct Held {
+    title: String,
+    body: String,
+    kind: String,
+    extra: Extra,
+    secs: u64,
+    at: i64,
+}
+static HELD: Mutex<Vec<Held>> = Mutex::new(Vec::new());
+
+/// How many notices wait behind the permission prompt.
+pub(crate) fn held() -> usize {
+    HELD.lock().unwrap().len()
+}
+
+/// The permission prompt is answered: the newest notice that waited behind it, with how many more
+/// there were (those are in the list on the notch and in DeviceTally). False when none waited.
+pub(crate) fn show_held(app: &AppHandle) -> bool {
+    let mut all = std::mem::take(&mut *HELD.lock().unwrap());
+    // One that has waited long is no longer news.
+    all.retain(|h| now_ms() - h.at < 10 * 60_000);
+    let Some(h) = all.pop() else { return false };
+    show_card_in(app, &h.title, &h.body, &h.kind, Extra { more: all.len(), ..h.extra }, h.secs, false);
+    true
 }
 
 /// A card of a kind ("" plain, "update" with Update now / Later, "agent:<session>" with a jump
 /// button, "glance:<rows>" the notch's hover (its body is the agents as JSON), "approve:<id>"),
 /// shown for `secs` seconds.
 fn show_card_as(app: &AppHandle, title: &str, body: &str, kind: &str, secs: u64) {
-    show_card_in(app, title, body, kind, secs, false)
+    show_card_in(app, title, body, kind, Extra::default(), secs, false)
+}
+
+/// The same, saying what the notice is about (see `Extra`).
+pub(crate) fn show_card_with(app: &AppHandle, title: &str, body: &str, kind: &str, extra: Extra, secs: u64) {
+    show_card_in(app, title, body, kind, extra, secs, false)
 }
 
 /// `again`: the second try after the kept window, made for another place, was asked to close.
-fn show_card_in(app: &AppHandle, title: &str, body: &str, kind: &str, secs: u64, again: bool) {
-    // A permission prompt waiting for Allow or Deny keeps the card.
+fn show_card_in(app: &AppHandle, title: &str, body: &str, kind: &str, extra: Extra, secs: u64, again: bool) {
+    // A permission prompt waiting for Allow or Deny keeps the card. A notice about something that
+    // happened waits behind it (the newest per agent or screen; eight at most); the prompt is
+    // shown again with their number.
     if !kind.starts_with("approve:") && approve::waiting(app) {
+        if !extra.what.is_empty() {
+            {
+                let mut held = HELD.lock().unwrap();
+                held.retain(|h| h.kind != kind || kind.is_empty());
+                held.push(Held { title: title.into(), body: body.into(), kind: kind.into(), extra, secs, at: now_ms() });
+                let over = held.len().saturating_sub(8);
+                held.drain(..over);
+            }
+            approve::show(app);
+        }
         return;
     }
     let pct = |s: &str| s.bytes().map(|c| if c.is_ascii_alphanumeric() { (c as char).to_string() } else { format!("%{c:02X}") }).collect::<String>();
@@ -1494,13 +1719,16 @@ fn show_card_in(app: &AppHandle, title: &str, body: &str, kind: &str, secs: u64,
     let kind = kind.to_string();
     *CARD_KIND.lock().unwrap() = kind.clone();
     #[cfg(target_os = "macos")]
-    let below = island_height(&kind);
+    let below = island_height(&kind, &body);
     #[cfg(not(target_os = "macos"))]
     let below = 60.0;
-    let payload = serde_json::json!({ "title": &title, "body": &body, "kind": &kind, "id": now_ms(), "h": below });
+    let payload = serde_json::json!({ "title": &title, "body": &body, "kind": &kind, "id": now_ms(), "h": below, "what": &extra.what, "more": extra.more, "session": &extra.session });
     let app2 = app.clone();
     let notch = app.state::<AppState>().config.lock().unwrap().notice_place != "side";
     let _ = app.run_on_main_thread(move || {
+        // (Asked here, on the main thread: the answer is the screen's, as it is now.)
+        #[cfg(target_os = "macos")]
+        let notch = notch && { let _ = notch_span(); !HARDWARE_ISLAND.load(std::sync::atomic::Ordering::Relaxed) };
         // The card: 356 x 76 at the top right. Under the notch: 440 wide and 64 tall, hanging from
         // the top edge of the screen (macOS: through the menu bar's height, so it joins the notch,
         // and `HANG` more above the screen, which hides the glass's rounded top corners).
@@ -1516,7 +1744,7 @@ fn show_card_in(app: &AppHandle, title: &str, body: &str, kind: &str, secs: u64,
         let (top, above) = (0.0, 0.0);
         #[cfg(target_os = "macos")]
         let (width, height) = match span {
-            Some((_, _, inset)) => (ISLAND.0 + 2.0 * ISLAND.2, inset + island_height(&kind) + ISLAND.3),
+            Some((_, _, inset)) => (ISLAND.0 + 2.0 * ISLAND.2, inset + below + ISLAND.3),
             None if notch => (440.0, 64.0 + top + above),
             None => (364.0, 84.0), // the card and 8 around it, for its close button on the corner
         };
@@ -1534,14 +1762,14 @@ fn show_card_in(app: &AppHandle, title: &str, body: &str, kind: &str, secs: u64,
         // island, the capsule or the side card): another screen arrangement since then, and it is
         // closed and this notice comes a moment later in a new one.
         let made_for = |w: &tauri::WebviewWindow| w.url().ok().and_then(|u| u.query().map(|q| q.split('&').find_map(|kv| kv.strip_prefix("p=")).unwrap_or("").to_string())).unwrap_or_default();
-        let page = format!("view=card&t={}&b={}&k={}&p={}", pct(&title), pct(&body), pct(&kind), place);
+        let page = format!("view=card&t={}&b={}&k={}&w={}&m={}&s={}&p={}", pct(&title), pct(&body), pct(&kind), pct(&extra.what), extra.more, pct(&extra.session), place);
         if let Some(old) = app2.get_webview_window("card").filter(|w| made_for(w) != place.split('&').next().unwrap_or("")) {
             if !again {
                 close_floating(&old);
-                let (a, t, b, k) = (app2.clone(), title.clone(), body.clone(), kind.clone());
+                let (a, t, b, k, x) = (app2.clone(), title.clone(), body.clone(), kind.clone(), extra.clone());
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(Duration::from_millis(300)).await;
-                    show_card_in(&a, &t, &b, &k, secs, true);
+                    show_card_in(&a, &t, &b, &k, x, secs, true);
                 });
                 return;
             }
@@ -1623,7 +1851,7 @@ fn show_card_in(app: &AppHandle, title: &str, body: &str, kind: &str, secs: u64,
             spring_out(&w, false, 0.0);
             let mtm = unsafe { objc2_foundation::MainThreadMarker::new_unchecked() };
             let top = objc2_app_kit::NSScreen::screens(mtm).firstObject().map(|s| s.frame()).map(|f| f.origin.y + f.size.height).unwrap_or(0.0);
-            let h = island_height(&kind);
+            let h = below;
             *CARD_RECT.lock().unwrap() = Some([(x0 + x1) / 2.0 - ISLAND.0 / 2.0, top - inset - h, ISLAND.0, inset + h]);
         } else {
             // The card: its whole window (the close button sits on its corner).
@@ -1747,7 +1975,7 @@ fn debug_note(text: String) {
 
 /// A card from the page: "update" (Update now / Later, stays a minute) or a plain one.
 #[tauri::command]
-fn show_notice(app: AppHandle, title: String, body: String, kind: String) {
+fn show_notice(app: AppHandle, title: String, body: String, kind: String, what: Option<String>) {
     // "agent": a sample about the most recent session, named after its project, so its Go button
     // has somewhere to go and the name on the notice is where it goes.
     let (title, kind) = if kind == "agent" {
@@ -1758,7 +1986,7 @@ fn show_notice(app: AppHandle, title: String, body: String, kind: String) {
     } else {
         (title, kind)
     };
-    show_card_as(&app, &title, &body, &kind, if kind == "update" { 60 } else { 8 });
+    show_card_with(&app, &title, &body, &kind, Extra { what: what.unwrap_or_default(), ..Default::default() }, if kind == "update" { 60 } else { 8 });
 }
 
 /// The update card's buttons: Update now installs at once; Later skips that version.
@@ -3815,7 +4043,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
-        .invoke_handler(tauri::generate_handler![status, sign_in, sign_out, summary, add_this_device, connect_with_code, setup_local, api, save_export, create_admin, create_server, update_server, delete_server, bundled_server_version, disconnect_this_computer, servers, switch_server, get_menubar, set_menubar, set_dock, get_dock, set_menubar_live, menubar_preview, menubar_dark, local_build, system_stats, stats_history, current_panel, top_processes, net_details, reset_net_totals, net_processes, public_ip, open_tab, activity, agent_history, test_alert, open_notification_settings, card_action, show_notice, debug_note, card_update, get_auto_update, set_auto_update, update_available, get_modules, set_modules, get_alerts, set_alerts, get_channels, set_channels, test_channel, set_phone_approve, set_approve_here, get_notice_place, set_notice_place, get_notch_hover, set_notch_hover, approve::card_answer, set_limits_feed, limits_feed, plan_limits, recent_projects, agent_timeline, my_audit, request_action, agent_detail, agent_context, self_usage, tracking_status, away_recap, dismiss_recap, focus_agent, access::access_status, access::access_follow_spaces, access::access_open, permission_stats, permission_rule, quality_drift, preview_sound, list_sounds, storage_scan, storage_history, open_full_disk_access, reveal_path, trash_path, lock_status, lock_computer, unlock_computer, open_dashboard, open_settings, quit])
+        .invoke_handler(tauri::generate_handler![status, get_shell_hook, set_shell_hook, sign_in, sign_out, summary, add_this_device, connect_with_code, setup_local, api, save_export, create_admin, create_server, update_server, delete_server, bundled_server_version, disconnect_this_computer, servers, switch_server, get_menubar, set_menubar, set_dock, get_dock, set_menubar_live, menubar_preview, menubar_dark, local_build, system_stats, stats_history, current_panel, top_processes, net_details, reset_net_totals, net_processes, public_ip, open_tab, activity, agent_history, test_alert, open_notification_settings, card_action, show_notice, debug_note, card_update, get_auto_update, set_auto_update, update_available, get_modules, set_modules, get_alerts, set_alerts, get_channels, set_channels, test_channel, set_phone_approve, set_approve_here, get_notice_place, set_notice_place, get_notch_hover, set_notch_hover, approve::card_answer, set_limits_feed, limits_feed, plan_limits, recent_projects, agent_timeline, my_audit, request_action, agent_detail, agent_context, self_usage, tracking_status, away_recap, dismiss_recap, focus_agent, access::access_status, access::access_follow_spaces, access::access_open, permission_stats, permission_rule, quality_drift, preview_sound, list_sounds, storage_scan, storage_history, open_full_disk_access, reveal_path, trash_path, lock_status, lock_computer, unlock_computer, open_dashboard, open_settings, quit])
         .setup(|app| {
             let handle = app.handle().clone();
             let cfg = load_config(&handle);
@@ -3904,7 +4132,7 @@ pub fn run() {
             // Support check: DEVICETALLY_NOTIFY_SELFTEST=1 sends one test notification at start.
             if std::env::var("DEVICETALLY_NOTIFY_SELFTEST").is_ok() {
                 #[cfg(target_os = "macos")]
-                notify_mac(&handle, "DeviceTally test", "Notifications work (self-test)", Some("Glass"), "", |r| eprintln!("selftest notification: {r}"));
+                notify_mac(&handle, "DeviceTally test", "Notifications work (self-test)", Some("Glass"), "", "", |r| eprintln!("selftest notification: {r}"));
             }
             // Support check: DEVICETALLY_MENUBAR_SELFTEST=1 adds and removes menu-bar items 40 times
             // from other threads (as Settings does) and reports whether the app stayed responsive.
@@ -4036,6 +4264,8 @@ pub fn run() {
                     if last_tick.elapsed() >= Duration::from_secs(10) {
                         last_tick = std::time::Instant::now();
                         alert_tick(&h2, &activity::read(&agent_dir().join("activity")));
+                        #[cfg(target_os = "macos")]
+                        place_notch(&h2);
                     }
                 }
             });
@@ -4182,6 +4412,47 @@ mod jump_tests {
         assert_eq!((title.as_str(), n), ("1 working · 1 waiting for you", 3));
         assert_eq!(rows.as_array().unwrap().iter().map(|r| (r["id"].as_str().unwrap(), r["project"].as_str().unwrap())).collect::<Vec<_>>(), vec![("c", "api"), ("b", "shop"), ("a", "blog")]);
         assert_eq!(super::glance_of(vec![], now), ("No agents running".to_string(), "[]".to_string(), 0));
+        // More agents than the four rows: a last row says how many are not listed.
+        let many = (0..6).map(|i| s(&format!("s{i}"), "working", "p", now - i * 1000)).collect();
+        let (_, rows, n) = super::glance_of(many, now);
+        let rows: serde_json::Value = serde_json::from_str(&rows).unwrap();
+        assert_eq!(n, 5);
+        assert_eq!((rows[4]["state"].as_str().unwrap(), rows[4]["project"].as_str().unwrap()), ("more", "2 more"));
+    }
+
+    #[test]
+    fn a_permission_prompt_gets_room_for_its_whole_command() {
+        let h = |body: &str| super::island_height("approve:1", body);
+        // Short: beside the buttons, as any notice.
+        assert_eq!((super::ask_lines("npm test"), h("npm test")), (0, 60.0));
+        // Longer: one line below per 54 characters, four at most (the rest is in the hover text).
+        assert_eq!((super::ask_lines(&"x".repeat(31)), h(&"x".repeat(31))), (1, 90.0));
+        assert_eq!((super::ask_lines(&"x".repeat(150)), h(&"x".repeat(150))), (3, 122.0));
+        assert_eq!(super::ask_lines(&"x".repeat(300)), 4);
+        // Counted in characters, not bytes.
+        assert_eq!(super::ask_lines(&"é".repeat(30)), 0);
+        // Other kinds: one notice, or a row per agent.
+        assert_eq!(super::island_height("agent:s", &"x".repeat(200)), 60.0);
+        assert_eq!(super::island_height("glance:3", ""), 16.0 + 34.0 * 3.0);
+    }
+
+    #[test]
+    fn a_command_notice_is_not_shown_over_its_own_terminal_or_in_quiet_hours() {
+        assert!(super::notice_wanted(false, "", "com.apple.Terminal"), "typed by hand: always");
+        assert!(super::notice_wanted(false, "com.apple.Terminal", "com.google.Chrome"));
+        assert!(!super::notice_wanted(false, "com.apple.Terminal", "com.apple.Terminal"));
+        assert!(!super::notice_wanted(true, "", ""));
+    }
+
+    #[test]
+    fn a_pill_is_not_a_notch() {
+        // The hardware island's gap (about 59 to 70 pt) against the notches' (160 pt and more).
+        for pill in [59.0, 64.0, 70.0] {
+            assert!(super::island_gap(pill), "{pill}");
+        }
+        for notch in [160.0, 179.0, 185.0, 200.0, 0.0, 12.0] {
+            assert!(!super::island_gap(notch), "{notch}");
+        }
     }
 
     #[test]
