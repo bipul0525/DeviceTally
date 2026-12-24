@@ -181,12 +181,12 @@ func TestStatusLineSetAndRestore(t *testing.T) {
 func TestCountsHooksByEvent(t *testing.T) {
 	user := map[string]any{}
 	json.Unmarshal([]byte(`{"hooks":{
-		"Stop":[{"hooks":[{"type":"command","command":"\"/home/dev/.devicetally/bin/devicetally\" hook Stop"},{"type":"command","command":"say done"}]}],
+		"Stop":[{"hooks":[{"type":"command","command":"\"/home/dev/.devicetally/bin/devicetally\" hook Stop"},{"type":"command","command":"say done"},{"type":"command","command":"\"/home/dev/.devicetally/bin/devicetally\" reply-hook"}]}],
 		"PermissionRequest":[{"hooks":[{"type":"command","command":"\"/home/dev/.devicetally/bin/devicetally\" approve-hook"}]}]}}`), &user)
 	project := map[string]any{}
 	json.Unmarshal([]byte(`{"hooks":{"Stop":[{"matcher":"","hooks":[{"type":"prompt","prompt":"check"}]}],"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"./check.sh"}]}]}}`), &project)
 	got, _ := json.Marshal(Counts(user, project, map[string]any{}))
-	want := `[{"event":"PermissionRequest","count":1,"ours":1},{"event":"PreToolUse","count":1,"ours":0},{"event":"Stop","count":3,"ours":1}]`
+	want := `[{"event":"PermissionRequest","count":1,"ours":1},{"event":"PreToolUse","count":1,"ours":0},{"event":"Stop","count":4,"ours":2}]`
 	if string(got) != want {
 		t.Fatalf("got %s", got)
 	}

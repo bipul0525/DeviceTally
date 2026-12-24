@@ -320,7 +320,7 @@ func Counts(settings ...map[string]any) []EventCount {
 						out = append(out, EventCount{Event: ev})
 					}
 					out[i].Count++
-					if ours(h) || oursApprove(h) {
+					if ours(h) || oursApprove(h) || oursReply(h) {
 						out[i].Ours++
 					}
 				}
