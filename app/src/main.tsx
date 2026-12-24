@@ -301,8 +301,9 @@ function NoticeCard() {
   if (q.get('p') === 'island') {
     // The row beside the notch: the app's icon and what kind of notice on the left; how long it took, the place
     // switch and close on the right. Below the notch: the notice itself.
-    const ask = n.kind?.startsWith('approve:') ? Number(n.kind.slice(8)) : 0
-    const answer = (a: string) => invoke('card_answer', { id: ask, answer: a })
+    // (`ask` is whether this is a permission prompt, not its number: the sample in Alerts is number 0.)
+    const ask = !!n.kind?.startsWith('approve:')
+    const answer = (a: string) => invoke('card_answer', { id: Number(n.kind!.slice(8)), answer: a })
     const kind = ask || doubt ? 'waiting' : state
     const label = ask ? 'Permission' : n.kind === 'update' ? 'Update' : state === 'waiting' ? 'Needs you' : doubt ? doubt : state === 'done' ? 'Done' : state === 'working' ? 'Working' : 'DeviceTally'
     const stop = (f: () => void) => (e: Event) => { e.stopPropagation(); f() }
