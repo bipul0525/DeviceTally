@@ -292,6 +292,19 @@ describe('dashboard API', () => {
     expect(r.heat[5][11]).toBe(4)
   })
 
+  it('prices a model newer than the price list as the nearest known version of it', async () => {
+    const { priceOf } = await import('../src/dashboard')
+    const { PRICES } = await import('../src/prices')
+    expect(priceOf('claude-opus-5-5-20261001')).toEqual(PRICES['claude-opus-5-5'])
+    // Newer than anything known: the newest known. Between two known: the one before it.
+    expect(priceOf('claude-opus-9-9')).toEqual(PRICES[Object.keys(PRICES).filter((k) => /^claude-opus-\d+(-\d+)?$/.test(k)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).pop()!])
+    expect(priceOf('claude-opus-4-9')).toEqual(PRICES['claude-opus-4-8'])
+    expect(priceOf('claude-opus-1-0')).toEqual(PRICES['claude-opus-4-5']) // older than anything known: the oldest
+    // Another model of the same maker is not "the same model", and a name without a version has no kin.
+    expect(priceOf('claude-newname-5-5')).toBeUndefined()
+    expect(priceOf('unknown-model')).toBeUndefined()
+  })
+
   it('prices 1-hour cache writes higher than 5-minute ones', async () => {
     const cookie = await owner()
     const key = await device(cookie)

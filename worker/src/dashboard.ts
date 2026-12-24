@@ -43,8 +43,28 @@ function where(f: Filters, dims: readonly (typeof DIMS)[number][] = DIMS, from =
 }
 
 // 1-hour cache writes are priced higher; without that split the estimate ran ~9% under ccusage.
+// A model newer than the price list is priced as the nearest known version of the same model
+// ("claude-opus-5-9" as the newest known "claude-opus-5-…" that isn't newer than it), so one new
+// model doesn't leave the whole estimate short until the server is updated.
+const parts = (model: string) => model.replace(/-\d{8}$/, '').split(/[-.]/)
+const family = (model: string) => parts(model).filter((w) => !/^\d+$/.test(w)).join('-')
+const version = (model: string) => parts(model).filter((w) => /^\d+$/.test(w)).map(Number)
+const older = (a: number[], b: number[]) => {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) < (b[i] ?? 0)
+  return false
+}
+const nearest = new Map<string, (typeof PRICES)[string] | undefined>()
+export const priceOf = (model: string) => {
+  const known = PRICES[model] ?? PRICES[model.replace(/-\d{8}$/, '')]
+  if (known || nearest.has(model)) return known ?? nearest.get(model)
+  const v = version(model)
+  const kin = v.length ? Object.keys(PRICES).filter((k) => family(k) === family(model)).sort((a, b) => (older(version(a), version(b)) ? -1 : 1)) : []
+  const pick = kin.filter((k) => !older(v, version(k))).pop() ?? kin[0]
+  nearest.set(model, pick ? PRICES[pick] : undefined)
+  return nearest.get(model)
+}
 const cost = (model: string, r: { in_tok: number; out_tok: number; cache_write_tok: number; cache_read_tok: number; cache_write_1h_tok?: number }) => {
-  const p = PRICES[model] ?? PRICES[model.replace(/-\d{8}$/, '')]
+  const p = priceOf(model)
   if (!p) return null
   const oneHour = r.cache_write_1h_tok ?? 0
   return (r.in_tok * p[0] + r.out_tok * p[1] + (r.cache_write_tok - oneHour) * p[2] + oneHour * p[4] + r.cache_read_tok * p[3]) / 1e6
@@ -227,6 +247,7 @@ export async function summarize(db: D1Database, rangeParam: string | undefined, 
   const sumUp = (rows: R[]) => {
     const byTool = new Map<string, { tokens: number; cost: number }>(), byModel = new Map<string, { tokens: number; cost: number }>(), byDevice = new Map<string, number>()
     let total = 0, spend = 0
+    const unpriced = new Set<string>()
     const bump = (m: Map<string, { tokens: number; cost: number }>, k: string, t: number, c: number) => {
       const v = m.get(k) ?? { tokens: 0, cost: 0 }
       v.tokens += t
@@ -235,13 +256,14 @@ export async function summarize(db: D1Database, rangeParam: string | undefined, 
     }
     for (const r of rows) {
       const t = tokens(r), k = cost(r.model, r) ?? 0
+      if (t > 0 && r.model && cost(r.model, r) === null) unpriced.add(r.model)
       total += t
       spend += k
       bump(byTool, r.tool, t, k)
       bump(byModel, r.model, t, k)
       byDevice.set(r.device_id, (byDevice.get(r.device_id) ?? 0) + t)
     }
-    return { total, spend, byTool, byModel, byDevice }
+    return { total, spend, byTool, byModel, byDevice, unpriced: [...unpriced] }
   }
   const cur = sumUp([...c1.results, ...t1.results] as R[])
   const prev = sumUp([...c0.results, ...t0.results] as R[])
@@ -254,7 +276,8 @@ export async function summarize(db: D1Database, rangeParam: string | undefined, 
     scope: deviceId ? 'device' : 'all',
     device: me >= 0 ? { id: all[me].id, name: all[me].name, chip: me } : null,
     range: { days: range, from, to },
-    tokens: cur.total, cost: cur.spend, previous_tokens: prev.total,
+    // `unpriced`: models used in the period that have no price here, so `cost` is short by them.
+    tokens: cur.total, cost: cur.spend, unpriced: cur.unpriced, previous_tokens: prev.total,
     by_tool: list(cur.byTool, (k) => labels[k] ?? k),
     by_model: list(cur.byModel, (k) => k).slice(0, 6),
     // Other devices appear only in the owner's view.
