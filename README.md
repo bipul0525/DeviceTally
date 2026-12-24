@@ -228,7 +228,7 @@ Running your own server without Cloudflare? See [Can I run the server without Cl
 
 ## Extras
 
-Off the main path, and each can be turned off in Settings. What DeviceTally costs is measured, not promised (an Apple-silicon MacBook, 2.5.0, window closed; the log is in [docs/dev/ENERGY.md](docs/dev/ENERGY.md)): with the display off, about 0.5% of one CPU core; with the display on and a live item such as the network speed in the menu bar, about 2% and 26 MB, nearly all of it macOS redrawing that item every 2 seconds. On battery the menu bar is refreshed every 5 seconds instead. With only the agent status in the menu bar there is nothing to redraw, and "Agent alerts only" turns the sampling off. **Settings** shows the live numbers.
+Off the main path, and each can be turned off in Settings. What DeviceTally costs is measured, not promised (an Apple-silicon MacBook, 2.5.0, window closed; the log is in [docs/dev/ENERGY.md](docs/dev/ENERGY.md)): with the display off, about 0.5% of one CPU core; with the display on and a live item such as the network speed in the menu bar, about 2% and 26 MB, nearly all of it macOS redrawing that item every 2 seconds. On battery the menu bar is refreshed every 5 seconds instead, which measured 0.7%. With only the agent status in the menu bar there is nothing to redraw, and "Agent alerts only" turns the sampling off. **Settings** shows the live numbers.
 
 <p align="center"><img src="docs/assets/panels.png" alt="DeviceTally menu-bar panels: Agents with what each one is doing, everything at once with plan limits, Network with connection checks, CPU with top processes, Battery with health" width="100%"></p>
 
