@@ -152,7 +152,7 @@ function Commands() {
     <Card label="Long commands" take={hook.on ? `A notice when a command that ran ${hook.over >= 60 ? `${hook.over / 60} min` : `${hook.over} s`} or more finishes` : 'A notice when a build, a test run or a deploy finishes'}
       right={<span class="btn-row"><label class="stat-label" for="dt-shell-hook">In zsh</label><input id="dt-shell-hook" class="sw" type="checkbox" checked={hook.on} onChange={(e) => set(e.currentTarget.checked, hook.over || 30)} /></span>}>
       <div class="rows">
-        <div class="field"><span>Tell me about commands that ran<div class="hint" style={{ margin: 0 }}>Not while their terminal is the app in front, not for ones you stopped, and not for editors, pagers or agents. One line in ~/.zshrc does it; it starts in terminals you open from now on.</div></span>
+        <div class="field"><span>Tell me about commands that ran<div class="hint" style={{ margin: 0 }}>{navigator.userAgent.includes('Mac') ? 'Not while their terminal is the app in front, not' : 'Not'} for ones you stopped, and not for editors, pagers or agents. One line in ~/.zshrc does it; it starts in terminals you open from now on.</div></span>
           <select aria-label="Commands that ran at least" disabled={!hook.on} value={hook.over || 30} onChange={(e) => set(true, Number(e.currentTarget.value))}>{[[10, '10 s or more'], [30, '30 s or more'], [60, '1 min or more'], [300, '5 min or more']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></div>
         <div class="field"><span>From any script<div class="hint" style={{ margin: 0 }}>With <code>--status $?</code> it says finished or failed.</div></span>
           <span class="btn-row"><code class="mono">devicetally notify "Backup finished"</code>
