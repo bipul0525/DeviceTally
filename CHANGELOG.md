@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 2.5.1
 
+- **Usage, from a look at real numbers:** in the first weeks of use the change against the period before came out as "↑ 33221%" (there was next to nothing before); it is left out now unless the period before had at least a tenth as much. A share that is there but rounds to nothing reads "<1%" instead of "0%", and "8.0× a usual day" reads "8×".
 - Install with Homebrew: newer Homebrew (7.0.21 here) refuses a cask from a tap it was not told to trust ("Refusing to load cask … from untrusted tap"). The instructions now have the step it asks for, `brew trust bipul0525/devicetally`, between the tap and the install; an older Homebrew doesn't know the command and it is skipped. Checked on Homebrew 7.0.21: with it the cask fetches 2.5.0 and its checksum matches.
 - Releasing: the two Mac installers are built on GitHub's two kinds of Mac runner, one each, and a retried run puts each on the other kind. On 24 Dec 2026 (v2.5.0) both were on the Intel runner: one got a machine, the other waited 15 minutes and was cancelled, while an Apple-silicon runner was free and built it in six minutes when asked by hand. The release stayed a pre-release until then, as intended.
 

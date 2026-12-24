@@ -293,7 +293,11 @@ const byWeek = (days: { day: string; tokens: number }[]) => {
   for (let i = days.length % 7; i < days.length; i += 7) out.push({ day: days[i].day, tokens: days.slice(i, i + 7).reduce((n, d) => n + d.tokens, 0) })
   return out
 }
-const pct = (v: number, of: number) => (of > 0 ? `${Math.round((v / of) * 100)}%` : '')
+/** A share as a whole percentage; something that is there but rounds to nothing reads "<1%", not "0%". */
+const pct = (v: number, of: number) => (of > 0 ? (v > 0 && v / of < 0.005 ? '<1%' : `${Math.round((v / of) * 100)}%`) : '')
+/** The change against the period before, when that says something: with next to nothing before
+ *  (the first weeks of use) it came out as "↑ 33221%". Null then. */
+const changeFrom = (now: number, before: number) => (before > 0 && now / before <= 10 ? Math.round(((now - before) / before) * 100) : null)
 
 type Fact = [value: string, label: string, title?: string]
 /** What the weekday-by-hour grid adds up to. */
@@ -316,7 +320,7 @@ function TodayCard({ base, span }: { base: Overview; span: number }) {
   const usual = usualDay(base)
   const ratio = usual ? today.tokens / usual : 0
   const scale = Math.max(today.tokens, usual) * 1.15 || 1
-  const say = ratio >= 1.15 ? `${ratio >= 9.5 ? Math.round(ratio) : ratio.toFixed(1)}× a usual day` : ratio >= 0.85 ? 'About a usual day' : `${Math.round(ratio * 100)}% of a usual day so far`
+  const say = ratio >= 1.15 ? `${ratio >= 9.5 ? Math.round(ratio) : ratio.toFixed(1).replace(/\.0$/, '')}× a usual day` : ratio >= 0.85 ? 'About a usual day' : `${Math.round(ratio * 100)}% of a usual day so far`
   const week = base.daily.slice(-7).reduce((n, d) => n + d.tokens, 0)
   return (
     <Card span={span} label="Today" take={<span class="focal-num">{fmt(today.tokens)}<small>tokens</small></span>}>
@@ -350,7 +354,7 @@ function LimitsCard({ w, span }: { w: Windows; span: number }) {
 /** The chosen period: its total and change, the days as a trend with the usual day drawn across, then the facts. */
 function PeriodCard({ d, name, usual, span }: { d: Overview; name: string; usual: number; span: number }) {
   const t = d.totals
-  const change = d.previous.tokens ? Math.round(((t.tokens - d.previous.tokens) / d.previous.tokens) * 100) : null
+  const change = changeFrom(t.tokens, d.previous.tokens)
   const weekly = d.daily.length > 100
   const series = weekly ? byWeek(d.daily) : d.daily
   const top = d.daily.reduce((a, x) => (x.tokens > a.tokens ? x : a), d.daily[0])

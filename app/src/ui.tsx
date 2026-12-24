@@ -149,7 +149,7 @@ export function Share({ parts, value }: { parts: { label: string; value: number;
   return (
     <div class="share">
       <div class="share-bar">{shown.map((p) => <i key={p.label} style={{ flex: p.value / total, background: p.color }} title={`${p.label} ${Math.round((p.value / total) * 100)}%`} />)}</div>
-      <div class="legend">{shown.map((p) => <span key={p.label}><i class="dot" style={{ background: p.color }} />{p.label}&nbsp;<b class="num">{value ? value(p.value) : `${Math.round((p.value / total) * 100)}%`}</b></span>)}</div>
+      <div class="legend">{shown.map((p) => <span key={p.label}><i class="dot" style={{ background: p.color }} />{p.label}&nbsp;<b class="num">{value ? value(p.value) : p.value / total < 0.005 ? '<1%' : `${Math.round((p.value / total) * 100)}%`}</b></span>)}</div>
     </div>
   )
 }

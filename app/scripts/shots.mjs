@@ -75,7 +75,8 @@ const SHOTS = {
 }
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json', '.woff2': 'font/woff2' }
-const mock = readFileSync(join(import.meta.dirname, 'shots-mock.js'), 'utf8')
+// MOCK=/path/to/another.js: another stand-in (say, one that answers with real numbers).
+const mock = readFileSync(process.env.MOCK || join(import.meta.dirname, 'shots-mock.js'), 'utf8')
 const server = createServer((req, res) => {
   const url = new URL(req.url, 'http://x')
   if (url.pathname === '/' || url.pathname === '/index.html') {

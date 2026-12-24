@@ -218,7 +218,7 @@ The screen opened on a token total and a chart of it; the owner did not find it 
 4. The admin's table of computers, last.
 
 - **A usual day** is one number everywhere: the middle one (median) of the days with any usage in the last 30, today left out because it is not over. Not said on fewer than three such days.
-- Counts are shortened to three digits that matter (523M, 36.3M, 1.28B) everywhere in the window.
+- Counts are shortened to three digits that matter (523M, 36.3M, 1.28B) everywhere in the window. A share that rounds to nothing reads "<1%"; the change against the period before is only shown when that period had at least a tenth as much (2.5.1).
 - Facts under a graphic wrap and carry no dividers. No new chart kinds: `Trend` gained a level line, `PaceBar` a nameable tick, `RankRows` a note beside the name.
 - Removed: the day strip under the trend (the same days twice), the "Replies" card, the three small "By …" cards.
 
