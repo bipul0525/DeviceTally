@@ -19,19 +19,23 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Both Mac installers on GitHub's Intel Mac runner (it builds the Apple-silicon app too):
-          # its Apple-silicon runners (macos-latest, macos-15) are short of machines, a job that
-          # gets none in 15 minutes is cancelled, and v2.4.1 waited two hours for one that never
-          # came, while the Intel runner started in seconds and built the same installer in 26
-          # minutes. GitHub retires the Intel runners in 2027: go back to macos-latest before then,
-          # or sooner if the queue there is healthy again (mac-again.yml can try any runner).
-          - { os: macos-15-intel, target: aarch64-apple-darwin }
-          - { os: macos-15-intel, target: x86_64-apple-darwin }
+          # The two Mac installers on GitHub's two kinds of Mac runner (each kind builds both), and
+          # on the other kind when the run is tried again (`alt`, see runs-on below). Either kind
+          # can be short of machines: a job that gets none in 15 minutes is cancelled without
+          # running a step. v2.4.1 (22 Dec 2026) waited two hours for an Apple-silicon runner
+          # that never came; with both on the Intel runner, v2.5.0 (24 Dec) got one Intel runner
+          # for two jobs and the other was cancelled, while an Apple-silicon runner was free and
+          # built it in six minutes (mac-again.yml, by hand). GitHub retires the Intel runners in
+          # 2027: both go to macos-latest then.
+          - { os: macos-latest, alt: macos-15-intel, target: aarch64-apple-darwin }
+          - { os: macos-15-intel, alt: macos-latest, target: x86_64-apple-darwin }
           - { os: windows-latest, target: x86_64-pc-windows-msvc }
           - { os: windows-latest, target: aarch64-pc-windows-msvc } # cross-built: Windows on ARM (Surface, Snapdragon laptops)
           - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
           - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu } # Raspberry Pi 4/5, ARM servers and laptops
-    runs-on: ${{ matrix.os }}
+    # The second try of a run (retry.yml starts it when a job never got a computer) puts a Mac
+    # build on the other kind of runner; a third try goes back to the first.
+    runs-on: ${{ github.run_attempt == 2 && matrix.alt || matrix.os }}
     defaults:
       run:
         working-directory: app

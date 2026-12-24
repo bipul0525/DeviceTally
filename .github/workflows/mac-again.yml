@@ -3,6 +3,11 @@
 # tries on macos-latest, each cancelled after 15 minutes without running a step, while Windows and
 # Linux were long done). Afterwards run the release's last job again (App → updater-json → Re-run),
 # which writes the update file, the checksum list and the Homebrew cask.
+# Used again for v2.5.0 (2026-12-24): its Apple-silicon build was cancelled on the Intel runner and
+# built here on macos-latest in six minutes. While this builds, turn "Retry CI" off (gh workflow
+# disable retry.yml) so the cancelled job is not built a second time over the published files, and
+# on again afterwards. app.yml now changes runner kind by itself on a retry, so this should be
+# needed less.
 # The steps are the Mac part of app.yml; keep them the same.
 name: Mac builds again
 on:

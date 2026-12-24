@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Releasing: the two Mac installers are built on GitHub's two kinds of Mac runner, one each, and a retried run puts each on the other kind. On 24 Dec 2026 (v2.5.0) both were on the Intel runner: one got a machine, the other waited 15 minutes and was cancelled, while an Apple-silicon runner was free and built it in six minutes when asked by hand. The release stayed a pre-release until then, as intended.
+
 ## 2.5.0
 
 Usage
