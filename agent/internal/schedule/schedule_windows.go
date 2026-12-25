@@ -26,3 +26,6 @@ func Remove() error {
 
 // Installed reports whether the scheduled task is still there.
 func Installed() bool { return run("/Query", "/TN", task) == nil }
+
+// Stale is for the Mac's job; this one has not changed.
+func Stale(string) bool { return false }

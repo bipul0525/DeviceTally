@@ -517,12 +517,15 @@ func scheduleTools(st *state.State, want bool) {
 		return
 	}
 	// Checked every sync, not trusted from state: macOS upgrades and cleaners can remove the job.
-	if want == st.ToolsScheduled && want == schedule.Installed() {
+	// An earlier version's job: replaced, not "put back". By the installed tracker only: a copy kept
+	// from another version (a locked computer's hooks run one) would put its own job back each time.
+	stale := want && installedRuns() && schedule.Stale(installedPath())
+	if want == st.ToolsScheduled && want == schedule.Installed() && !stale {
 		return
 	}
 	var err error
 	if want {
-		if st.ToolsScheduled {
+		if st.ToolsScheduled && !stale {
 			health.AddEvent(state.Dir(), health.Event{At: time.Now().UnixMilli(), Kind: "schedule", Text: "The 5-minute background check-in was removed; DeviceTally put it back"})
 		}
 		err = schedule.Install(installedPath())
@@ -533,6 +536,9 @@ func scheduleTools(st *state.State, want bool) {
 		st.ToolsScheduled = want
 	} else {
 		st.ToolsError = err.Error()
+		if want {
+			st.ToolsScheduled = false // the job may be out by now: the next sync puts it in again
+		}
 	}
 }
 

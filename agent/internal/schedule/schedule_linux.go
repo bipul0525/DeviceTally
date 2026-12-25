@@ -49,3 +49,6 @@ func Installed() bool {
 	_, err := os.Stat(filepath.Join(unitDir(), unit+".timer"))
 	return err == nil
 }
+
+// Stale is for the Mac's job; this one has not changed.
+func Stale(string) bool { return false }

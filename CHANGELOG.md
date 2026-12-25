@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.7.1
+
+- **Syncing no longer stalls on a busy Mac.** The tracker's 5-minute background check-in ran in macOS's lowest priority class. With many agents at work it got no processor time at all, sat for minutes holding the sync lock, and the syncs that Claude Code starts found it taken: usage reached the server late and the computer could look offline. The check-in now runs at a low but ordinary priority (about a second to start at a load where it took over six minutes), and an existing install is switched over the next time Claude Code starts a sync (a computer whose hooks are locked: after its next lock or unlock).
+
 ## 2.7.0
 
 Tell your agents what to do next, from anywhere
