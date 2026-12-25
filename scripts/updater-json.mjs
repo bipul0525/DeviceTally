@@ -5,14 +5,36 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
-import { gunzipSync } from 'node:zlib'
 import { cask } from './cask.mjs'
+import { notSigned } from './mac-signed.mjs'
 
 const tag = process.argv[2]
 const repo = process.env.GITHUB_REPOSITORY || 'bipul0525/devicetally'
 const gh = (...a) => execFileSync('gh', a, { encoding: 'utf8' })
 const version = tag.replace(/^v/, '')
 const list = () => JSON.parse(gh('api', `repos/${repo}/releases/tags/${tag}`)).assets
+// The Mac app must carry DeviceTally's certificate (scripts/mac-cert.sh) where it is required
+// (MAC_SIGNED, set by the workflow: always in DeviceTally's own repository, elsewhere when there
+// is a certificate): macOS keeps its permission answers only for an app signed like the one
+// before it, and the trackers on Macs take the tracker inside it only with that signature. A
+// build that fell back to ad-hoc signing, or whose tracker they would refuse, stops here: before
+// anything is renamed (a rebuilt file then replaces the stopped one by name) and before the
+// update file is written, and the release stays a pre-release.
+if (process.env.MAC_SIGNED === 'true') {
+  for (const file of ['DeviceTally_aarch64.app.tar.gz', 'DeviceTally_x64.app.tar.gz']) {
+    const wrong = notSigned(execFileSync('curl', ['-fsSL', `https://github.com/${repo}/releases/download/${tag}/${file}`], { maxBuffer: 1 << 30 }))
+    if (wrong) throw new Error(`${tag}: ${file} ${wrong}`)
+    console.log(`${file}: signed with DeviceTally's certificate, the tracker inside too`)
+  }
+} else console.log('Mac signing not checked: no certificate is required here')
+// The tracker's own files come from the other workflow (release.yml, see .goreleaser.yaml), which
+// this one does not wait for. Trackers that update themselves and the /i/<code> installers ask for
+// them by name: a release without them is not published either (run this job again once they are
+// there).
+const tracker = ['checksums.txt', ...['darwin', 'linux', 'windows'].flatMap((os) => ['amd64', 'arm64'].map((cpu) => `devicetally_${os}_${cpu}${os === 'windows' ? '.exe' : ''}`))]
+const there = list().map((a) => a.name)
+const gone = tracker.filter((f) => !there.includes(f))
+if (gone.length) throw new Error(`${tag}: the tracker's files are not on the release (${gone.join(', ')}): see the Release workflow, then run this job again`)
 // Names people can pick from without knowing CPU codenames. The Linux files and the Mac
 // .app.tar.gz keep their names: installers and servers already deployed download them by name.
 const clear = {
@@ -44,19 +66,6 @@ const optional = {
   'linux-aarch64-deb': (n) => n.endsWith('_arm64.deb'),
   'linux-x86_64-rpm': (n) => n.endsWith('.x86_64.rpm'),
   'linux-aarch64-rpm': (n) => n.endsWith('.aarch64.rpm'),
-}
-// The Mac app must carry DeviceTally's certificate (scripts/mac-cert.sh) when this repository
-// has one (MAC_SIGNED, set by the workflow): macOS keeps its permission answers only for an app
-// signed like the one before it. A build that fell back to ad-hoc signing stops here, before the
-// update file is written, and the release stays a pre-release. The certificate is inside the
-// signature of every program in the archive, its name in plain bytes.
-const signedWith = (archive, name = 'DeviceTally Self-Signed') => gunzipSync(archive).includes(Buffer.from(name))
-if (process.env.MAC_SIGNED === 'true') {
-  for (const file of ['DeviceTally_aarch64.app.tar.gz', 'DeviceTally_x64.app.tar.gz']) {
-    const archive = execFileSync('curl', ['-fsSL', `https://github.com/${repo}/releases/download/${tag}/${file}`], { maxBuffer: 1 << 30 })
-    if (!signedWith(archive)) throw new Error(`${tag}: ${file} is not signed with DeviceTally's certificate`)
-    console.log(`${file}: signed with DeviceTally's certificate`)
-  }
 }
 const platforms = {}
 for (const [platform, match] of Object.entries({ ...want, ...optional })) {

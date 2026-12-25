@@ -706,7 +706,7 @@ function SessionDetail({ id, admin, back, project, devices }: { id: string; admi
 // ---------- Devices (admin) ----------
 type Device = { id: string; name: string; os: string | null; arch: string | null; agent_version: string | null; last_seen: number | null; revoked_at: number | null; disconnect_requested_at?: number | null; checkins?: boolean[]; silent_since?: number | null
   health?: DeviceHealth | null; health_at?: number | null; disk_full_in_days?: number | null }
-type DeviceHealth = { hooks?: 'locked' | 'user' | 'missing'; locked?: boolean; paused?: boolean; removed?: { path: string; at: number }[]; config_dirs?: string[]; disk_free?: number; disk_total?: number; app?: string; agent?: string; update_error?: string; app_at?: number; tracker_at?: number; app_running?: boolean; server_blocked?: boolean
+type DeviceHealth = { hooks?: 'locked' | 'user' | 'missing'; locked?: boolean; paused?: boolean; removed?: { path: string; at: number }[]; config_dirs?: string[]; disk_free?: number; disk_total?: number; app?: string; agent?: string; update_error?: string; app_at?: number; tracker_at?: number; app_running?: boolean; app_on_disk?: string; reopens?: boolean; server_blocked?: boolean
   hosts_lines?: string[]; hosts_changed_at?: number; dns_routed?: boolean; proxy?: string; events?: DeviceEvent[] }
 type DeviceEvent = { at: number; kind: string; text: string }
 /** Events worth the admin's attention (a lost internet connection isn't). */
@@ -795,7 +795,7 @@ function DeviceDetails({ d, settings, saved }: { d: Device; settings: SettingRow
         <div class="dd-chips">
           <Flag kind={h?.app ? (behind ? 'warn' : 'ok') : ''} title={`App ${h?.app ?? 'unknown'} · tracker ${h?.agent ?? d.agent_version ?? 'unknown'}`}>{h?.app ? `Version ${h.app}${behind ? `, ${mine} is out` : ', up to date'}` : 'Version unknown'}</Flag>
           {h?.update_error && <Flag kind="bad" title={h.update_error}>Couldn't update{/permission|denied|not permitted|read-only/i.test(h.update_error) ? ': needs admin rights there' : ''}</Flag>}
-          {behind && <button class="btn" disabled={!!asked} title="It updates at its next check-in (within about 5 minutes) and restarts there by itself" onClick={() => setDevice({ update_now: Date.now() })}>{asked ? 'Update requested' : 'Update now'}</button>}
+          {behind && <button class="btn" disabled={!!asked} title="It updates at its next check-in (within about 5 minutes) and restarts there by itself" onClick={() => setDevice({ update_now: Date.now(), update_for: mine })}>{asked ? 'Update requested' : 'Update now'}</button>}
         </div>
       </section>
       {(!!h?.disk_total || !!d.health_at) && (
@@ -813,6 +813,21 @@ function DeviceDetails({ d, settings, saved }: { d: Device; settings: SettingRow
 }
 const OS: Record<string, string> = { darwin: 'macOS', linux: 'Linux', windows: 'Windows' }
 
+/** What a computer that is on but whose app is closed gets. On a Mac the tracker says, from 2.7
+ *  on, whether it opens the app again (`reopens`: an update closed it, or it was asked to update;
+ *  three times for a version) and which version is installed there. A tracker from before 2.7
+ *  can't open the app and can't say whether a newer one will: it first updates itself, once a
+ *  day, unless "Automatic tracker updates" is off for that computer. `mine`: the version the
+ *  computer is asked to get; `asks`: its user is asked before an update. */
+const closedApp = (d: Device, mine: string, trackerUpdates: boolean, asks: boolean) => {
+  const h = d.health, tracker = h?.agent ?? d.agent_version
+  const closed = asks ? 'DeviceTally is closed there: its user is asked once it is opened' : 'DeviceTally is closed there: it updates once it is opened'
+  if (d.os !== 'darwin' || !tracker) return closed
+  if (newer('2.7.0', tracker)) return trackerUpdates ? 'DeviceTally is closed there: its tracker updates itself within a day, and can then open it' : closed
+  if (h?.reopens) return 'DeviceTally is closed there: its tracker opens it within 5 minutes'
+  return h?.app_on_disk && !newer(mine, h.app_on_disk) ? `DeviceTally ${h.app_on_disk} is installed there but closed: it starts at the next login, or when it is opened` : closed
+}
+
 /** Devices, first: is every computer on the same version, and if not, which one is behind and
  *  why. The admin's app asks the ones behind to update (`level_versions` in the app); a computer
  *  that is off can only update when it is next on, and this says so. */
@@ -820,8 +835,9 @@ function VersionsCard({ list, settings }: { list: Device[]; settings: SettingRow
   const [mine, setMine] = useState('')
   useEffect(() => { import('@tauri-apps/api/app').then((m) => m.getVersion()).then(setMine, () => {}) }, [])
   if (!mine || list.length < 2) return null
-  const row = (scope: string, id: string) => JSON.parse(settings.find((r) => r.scope === scope && r.scope_id === id)?.json ?? '{}') as { app_updates?: string }
+  const row = (scope: string, id: string) => JSON.parse(settings.find((r) => r.scope === scope && r.scope_id === id)?.json ?? '{}') as { app_updates?: string; auto_update?: boolean }
   const asks = (d: Device) => (row('device', d.id).app_updates ?? row('global', '').app_updates) === 'ask'
+  const trackerUpdates = (d: Device) => (row('device', d.id).auto_update ?? row('global', '').auto_update) !== false
   const on = (d: Device) => health(d.last_seen).state === 'online'
   const same = list.filter((d) => d.health?.app === mine)
   const others = list.filter((d) => d.health?.app !== mine).sort((a, b) => (b.last_seen ?? 0) - (a.last_seen ?? 0))
@@ -829,10 +845,13 @@ function VersionsCard({ list, settings }: { list: Device[]; settings: SettingRow
     const h = d.health
     if (!h?.app) return 'has not said its version yet'
     if (newer(h.app, mine)) return `${h.app} · newer than this computer, which updates next`
+    // The tracker says whether the app runs; the app may have checked in since. A closed app
+    // comes before "its user is asked": nobody is asked while no DeviceTally runs there.
+    const shut = on(d) && h.app_running === false && (h.tracker_at ?? 0) > (h.app_at ?? 0)
     const next = h.update_error ? `couldn't update${/permission|denied|not permitted|read-only/i.test(h.update_error) ? ': needs admin rights there' : ''}`
-      : asks(d) ? 'its user is asked to update'
-        : !on(d) ? 'updates when it is next on'
-          : h.app_running === false ? 'DeviceTally is not open there' : 'updates at its next check-in, within 5 minutes'
+      : shut ? closedApp(d, mine, trackerUpdates(d), asks(d))
+        : asks(d) ? 'its user is asked to update'
+          : !on(d) ? 'updates when it is next on' : 'updates at its next check-in, within 5 minutes'
     return `${h.app} · ${on(d) ? 'on now' : d.last_seen ? `off since ${Date.now() - d.last_seen < 86400_000 ? time(d.last_seen) : new Date(d.last_seen).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` : 'never seen'} · ${next}`
   }
   return (

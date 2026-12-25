@@ -1,9 +1,9 @@
 //! Keeps DeviceTally up to date and open at login, from Rust, so no web view has to stay alive for
 //! it (it used to run in the always-loaded popover page). Checks 20 s after start, then every 5
 //! minutes follows the check-in: GitHub at most every 3 hours, or at once when the admin asked for
-//! "Update now". "Ask" (the default on a personal computer): a card with Update now / Later (Later
-//! skips that version). Automatic (this computer's choice, or the admin's): waits until DeviceTally
-//! isn't in use, installs and restarts. After a restart: "DeviceTally updated to X".
+//! "Update now". Automatic (the default): waits until DeviceTally isn't in use, installs and
+//! restarts. Asking first: a card with Update now / Later (Later skips that version). Who decides
+//! is in `installs_itself`. After a restart: "DeviceTally updated to X".
 
 use crate::{now_ms, show_card, show_card_as, AppState};
 use serde::{Deserialize, Serialize};
@@ -14,7 +14,9 @@ use tauri_plugin_updater::UpdaterExt;
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Memory {
-    pub auto: bool,         // "Update automatically" on this computer
+    pub auto: bool,         // "Update automatically" turned on here (counts where the admin chose "ask")
+    pub ask: bool,          // ... turned off here (counts on a computer without a server)
+    mode: String,           // who decides, as the server last said (see `policy`)
     checked: i64,           // last GitHub check, ms
     now_done: i64,          // the admin's last "Update now" already handled
     later: String,          // the version "Later" was chosen for
@@ -37,6 +39,41 @@ pub fn save(app: &AppHandle, m: &Memory) {
     let _ = std::fs::write(p, serde_json::to_vec(m).unwrap_or_default());
 }
 
+/// Whether a found update installs by itself on this computer. `mode` says who decides: "ask" where
+/// the admin leaves it to each computer (its switch is off until somebody turns it on), "own" on a
+/// computer without a server (its switch is on until somebody turns it off); otherwise the admin
+/// keeps the computer up to date and the switch has no say.
+pub fn installs_itself(mode: &str, m: &Memory) -> bool {
+    match mode {
+        "ask" => m.auto,
+        "own" => !m.ask,
+        _ => true,
+    }
+}
+
+/// Who decides about updates on this computer (see `installs_itself`), and the time of the admin's
+/// last "Update now". While the server can't be reached: what it said last, so that a computer the
+/// admin set to "ask" isn't updated behind its user's back during an outage.
+pub async fn policy(app: &AppHandle) -> (String, i64) {
+    let answer = crate::update_policy_of(&app.state::<AppState>()).await;
+    let mut m = load(app); // after the wait: a choice made meanwhile isn't overwritten
+    match answer {
+        Ok((mode, now)) => {
+            if m.mode != mode {
+                m.mode = mode.clone();
+                save(app, &m);
+            }
+            (mode, now)
+        }
+        Err(_) => (last_known(&m), 0),
+    }
+}
+
+/// Automatic if the server never said.
+fn last_known(m: &Memory) -> String {
+    if m.mode.is_empty() { "auto".into() } else { m.mode.clone() }
+}
+
 /// Look for a new release at the next round instead of waiting out the 3 hours: another of the
 /// admin's computers is already on `version`, newer than this one. Once per such version (a
 /// computer running a build that was never released must not make this one look every round).
@@ -57,18 +94,32 @@ pub fn in_use(app: &AppHandle) -> bool {
 /// Runs for the life of the app.
 pub async fn keep_up_to_date(app: AppHandle) {
     let version = app.package_info().version.to_string();
-    let mut m = load(&app);
-    if m.updated_to == version {
-        m.updated_to.clear();
-        save(&app, &m);
+    let m = load(&app);
+    let updated = m.updated_to == version;
+    // Every start leaves this file: the tracker opens the app again when an update closed it, and
+    // tells that by `updated_to`, or by there being no file (an app that never ran).
+    save(&app, &m);
+    if updated {
         show_card(&app, &format!("DeviceTally updated to {version}"), "You are on the new version.");
     }
     open_at_login(&app);
     // A local build stays what was built: a release must not replace it while it is being tried.
-    if !crate::local_build_line(&app).is_empty() {
+    let local = !crate::local_build_line(&app).is_empty();
+    if !local {
+        tokio::time::sleep(Duration::from_secs(20)).await;
+    }
+    // Only now is the update over. A version that an older one started is ended by macOS while it
+    // starts (see `restart`): it must not have taken the word away that the tracker goes by.
+    if updated {
+        let mut m = load(&app);
+        if m.updated_to == version {
+            m.updated_to.clear();
+            save(&app, &m);
+        }
+    }
+    if local {
         return;
     }
-    tokio::time::sleep(Duration::from_secs(20)).await;
     loop {
         check(&app, false).await;
         tokio::time::sleep(Duration::from_secs(300)).await;
@@ -98,7 +149,7 @@ pub async fn check(app: &AppHandle, chosen: bool) {
         tokio::time::sleep(Duration::from_secs(1)).await;
         waited += 1;
     }
-    let (mode, now) = crate::update_policy_of(&st).await.unwrap_or(("auto".into(), 0)); // server unreachable: the default
+    let (mode, now) = policy(app).await;
     let m = load(app);
     let forced = now > m.now_done;
     let due = chosen || forced || now_ms() - m.checked > 3 * 3600_000;
@@ -118,8 +169,10 @@ pub async fn check(app: &AppHandle, chosen: bool) {
     }
     let found = result.ok().flatten();
     if let Some(u) = found {
-        if chosen || forced || mode == "auto" || m.auto {
-            install(app, u, !(chosen || forced)).await;
+        if chosen || forced || installs_itself(&mode, &m) {
+            if install(app, u, !(chosen || forced)).await {
+                return; // on its way out: `updating` stays, so that nothing installs into the restart
+            }
         } else if m.later != u.version && !crate::quiet_now(app) {
             show_card_as(app, &format!("DeviceTally {} is available", u.version), "Update now takes a few seconds.", "update", 60);
         }
@@ -143,9 +196,16 @@ pub fn later(app: &AppHandle) {
     });
 }
 
-async fn install(app: &AppHandle, u: tauri_plugin_updater::Update, wait_quiet: bool) {
+/// Whether it is installed (the app then restarts).
+async fn install(app: &AppHandle, u: tauri_plugin_updater::Update, wait_quiet: bool) -> bool {
+    let mut waited = false;
     while wait_quiet && in_use(app) {
+        waited = true;
         tokio::time::sleep(Duration::from_secs(30)).await;
+    }
+    // The wait can be hours: "Update automatically" may have been turned off meanwhile.
+    if waited && !installs_itself(&policy(app).await.0, &load(app)) {
+        return false;
     }
     *app.state::<AppState>().update_error.lock().unwrap() = None;
     if !wait_quiet {
@@ -156,7 +216,10 @@ async fn install(app: &AppHandle, u: tauri_plugin_updater::Update, wait_quiet: b
     m.updated_to = u.version.clone();
     save(app, &m);
     match u.download_and_install(|_, _| {}, || {}).await {
-        Ok(()) => app.restart(),
+        Ok(()) => {
+            restart(app);
+            true
+        }
         Err(e) => {
             let mut m = load(app);
             m.updated_to.clear();
@@ -164,8 +227,58 @@ async fn install(app: &AppHandle, u: tauri_plugin_updater::Update, wait_quiet: b
             let msg = e.to_string();
             *app.state::<AppState>().update_error.lock().unwrap() = Some(msg.clone());
             crate::show_card_as(app, "DeviceTally couldn't update", &format!("{} Details: Settings → App.", plain(&msg)), "open:settings", 10);
+            false
         }
     }
+}
+
+/// The window's own update (Settings → App) is in place: the same restart, and "updated to" after
+/// it. (Not on Windows, where the installer ends the app before the window gets to call this.)
+#[tauri::command]
+pub fn restart_updated(app: AppHandle, version: String) {
+    let mut m = load(&app);
+    m.updated_to = version;
+    save(&app, &m);
+    restart(&app);
+}
+
+/// Ends this version and starts the one just installed.
+///
+/// Not Tauri's own restart on a Mac: that starts the new version in this one's process group and
+/// exits. Opened at login, this app is launchd's job, and when a job exits launchd ends what is
+/// left in its group. DeviceTally was gone after such an update until the next login (up to 2.6).
+fn restart(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    {
+        UPDATED.store(true, std::sync::atomic::Ordering::SeqCst);
+        app.exit(0);
+    }
+    // Asked for, not done here: called from the window (the main thread) Tauri's `restart` would
+    // start the new version before the plugins heard of the exit, and on Linux the new one could
+    // still find the old one's single-instance name taken and leave.
+    #[cfg(not(target_os = "macos"))]
+    app.request_restart();
+}
+
+#[cfg(target_os = "macos")]
+static UPDATED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The app's last act. After an update: start the new version. Not earlier: only now is the word
+/// out that no DeviceTally runs, and a second one would leave again.
+#[cfg(target_os = "macos")]
+pub fn on_exit() {
+    if UPDATED.load(std::sync::atomic::Ordering::SeqCst) {
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = start_apart(&mut std::process::Command::new(exe));
+        }
+    }
+}
+
+/// Starts a program in a process group of its own, so that it outlives the job this app may be.
+#[cfg(target_os = "macos")]
+fn start_apart(cmd: &mut std::process::Command) -> std::io::Result<std::process::Child> {
+    use std::os::unix::process::CommandExt;
+    cmd.process_group(0).spawn()
 }
 
 /// A plain reason for an update error.
@@ -185,9 +298,36 @@ fn plain(msg: &str) -> String {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn who_decides_whether_an_update_installs_itself() {
+        use super::{installs_itself, Memory};
+        let (untouched, on, off) = (Memory::default(), Memory { auto: true, ..Default::default() }, Memory { ask: true, ..Default::default() });
+        // The admin keeps the computer up to date, whatever its switch says.
+        assert!(installs_itself("auto", &untouched) && installs_itself("auto", &on) && installs_itself("auto", &off));
+        // The admin chose "ask the user": only a switch somebody turned on.
+        assert!(!installs_itself("ask", &untouched) && installs_itself("ask", &on) && !installs_itself("ask", &off));
+        // No server: the computer's own switch, on until somebody turns it off.
+        assert!(installs_itself("own", &untouched) && installs_itself("own", &on) && !installs_itself("own", &off));
+        // A server that can't be reached: what it said last, automatic if it never said.
+        assert_eq!(super::last_known(&untouched), "auto");
+        assert_eq!(super::last_known(&Memory { mode: "ask".into(), ..Default::default() }), "ask");
+    }
+
+    #[test]
     fn plain_reasons() {
         assert!(super::plain("Permission denied (os error 13)").contains("admin"));
         assert!(super::plain("error sending request for url").contains("internet"));
         assert_eq!(super::plain("odd"), "odd");
+    }
+
+    /// The new version must not be in this app's process group: launchd ends that group with the app.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_new_version_starts_in_a_group_of_its_own() {
+        let mut child = super::start_apart(std::process::Command::new("/bin/sleep").arg("20")).unwrap();
+        let pid = child.id().to_string();
+        let ps = std::process::Command::new("/bin/ps").args(["-o", "pgid=", "-p", &pid]).output().unwrap();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(String::from_utf8_lossy(&ps.stdout).trim(), pid);
     }
 }

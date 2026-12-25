@@ -10,7 +10,7 @@
 # changed). The build is the same kind a release is, with your own data, and says
 # "Local build" with its commit and time in the sidebar and in a panel's ⋯ menu.
 # It does not update itself. The tracker Claude Code's hooks run (~/.devicetally/bin) becomes
-# this build's too, and stays until a newer release replaces it.
+# this build's too, and stays until a release of the same version or a newer one replaces it.
 # For quick UI work with live reload: cd app && npm run try.
 set -euo pipefail
 ROOT="${0:A:h}"
@@ -18,10 +18,20 @@ APP="$ROOT/app/src-tauri/target/release/bundle/macos/DeviceTally.app"
 [[ "$OSTYPE" == darwin* ]] || { print "./try is for macOS. On Windows and Linux: cd app && npm run try"; exit 1 }
 
 quit_running() { pkill -x devicetally-app 2>/dev/null && sleep 1 || true }
+# `open` hands this shell's variables to the app (Claude Code's, a proxy, keys): it would run with
+# them, give them to every tracker it starts and to the next version at each update. So it gets
+# what a login gives it, as when the tracker opens it (plainEnv in agent/cmd/devicetally/reopen.go).
+plain_open() {
+  local me="$(id -un)" # not $LOGNAME: zsh makes one up when the shell was given none
+  env -i HOME="$HOME" USER="$me" LOGNAME="$me" SHELL="${SHELL:-/bin/zsh}" \
+    TMPDIR="${TMPDIR:-$(getconf DARWIN_USER_TEMP_DIR)}" ${SSH_AUTH_SOCK:+SSH_AUTH_SOCK=$SSH_AUTH_SOCK} \
+    ${__CF_USER_TEXT_ENCODING:+__CF_USER_TEXT_ENCODING=$__CF_USER_TEXT_ENCODING} \
+    PATH=/usr/bin:/bin:/usr/sbin:/sbin /usr/bin/open "$@"
+}
 
 if [[ "${1:-}" == back ]]; then
   quit_running
-  open -a /Applications/DeviceTally.app
+  plain_open -a /Applications/DeviceTally.app
   print -P "%F{green}✓ Back on the installed DeviceTally%f"
   exit 0
 fi
@@ -64,6 +74,6 @@ CARGO_PROFILE_RELEASE_STRIP=false npx tauri build --bundles app \
   --config '{"bundle":{"createUpdaterArtifacts":false,"resources":["local-build.txt"]}}'
 
 quit_running
-open -n "$APP" --env DEVICETALLY_OPEN_WINDOW=1 # its window opens right away, so it's clear the build is up
+plain_open -n "$APP" --env DEVICETALLY_OPEN_WINDOW=1 # its window opens right away, so it's clear the build is up
 print -P "%F{green}✓ Opened your build:%f $stamp"
 print "  Back to the installed one: ./try back"

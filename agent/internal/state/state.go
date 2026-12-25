@@ -55,6 +55,8 @@ type State struct {
 	SessionAccount map[string]string `json:"session_account"`
 	LastSync       time.Time         `json:"last_sync"`
 	LastUpdateTry  time.Time         `json:"last_update_check"`
+	// How many looks in a row could not get the signed tracker of a new release (update.ErrLater).
+	UpdateLater int `json:"update_later,omitempty"`
 	// Other AI tools (see internal/tools).
 	ToolsSeen      []string        `json:"tools_seen,omitempty"`    // last list reported to the server
 	ToolsTracked   []string        `json:"tools_tracked,omitempty"` // found here and turned on

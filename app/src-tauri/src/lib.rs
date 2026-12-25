@@ -2273,36 +2273,41 @@ fn update_available(app: AppHandle) -> Option<String> {
     (!v.is_empty() && v != app.package_info().version.to_string()).then_some(v)
 }
 
-/// "Update automatically" on this computer.
+/// "Update automatically" as Settings shows it: whether updates install by themselves on this
+/// computer, and whether that is the admin's doing (the switch then has no say).
 #[tauri::command]
-fn get_auto_update(app: AppHandle) -> bool {
-    update::load(&app).auto
+async fn get_auto_update(app: AppHandle) -> (bool, bool) {
+    let (mode, _) = update::policy(&app).await; // as the updater reads it
+    (update::installs_itself(&mode, &update::load(&app)), mode == "auto")
 }
 
 #[tauri::command]
 fn set_auto_update(app: AppHandle, on: bool) {
     let mut m = update::load(&app);
-    m.auto = on;
+    (m.auto, m.ask) = (on, !on);
     update::save(&app, &m);
 }
 
-/// How this computer should update, as the admin set it: ("ask" | "auto", update-now time in ms).
-/// The device's own setting wins over the global one. Read with this computer's device key.
+/// How this computer should update, and who says so: ("ask" | "auto" as the admin set it, or "own"
+/// on a computer without a server; the admin's update-now time in ms). The device's own setting
+/// wins over the global one. Read with this computer's device key. See `update::installs_itself`.
 async fn update_policy_of(state: &AppState) -> Result<(String, i64), String> {
-    let Some((server, key)) = state.agent.lock().unwrap().clone() else { return Ok(("auto".into(), 0)) };
-    let v: Value = state.http.get(format!("{server}/api/v1/config")).bearer_auth(&key).send().await.map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
-    Ok(policy_of(&v))
+    let Some((server, key)) = state.agent.lock().unwrap().clone() else { return Ok(("own".into(), 0)) };
+    let res = state.http.get(format!("{server}/api/v1/config")).bearer_auth(&key).send().await.and_then(|r| r.error_for_status()).map_err(|e| e.to_string())?;
+    policy_of(&res.json().await.map_err(|e| e.to_string())?).ok_or_else(|| "not the server's settings".into())
 }
 
-fn policy_of(config: &Value) -> (String, i64) {
+/// None for an answer that isn't the server's settings (an error in JSON, another program's page):
+/// that is "the server can't be reached", not "the admin says automatic".
+fn policy_of(config: &Value) -> Option<(String, i64)> {
     let me = config["device_id"].as_str().unwrap_or_default();
-    let rows = config["settings"].as_array().cloned().unwrap_or_default();
+    let rows = config["settings"].as_array()?;
     let row = |scope: &str, id: &str| rows.iter().find(|r| r["scope"] == scope && r["scope_id"].as_str().unwrap_or_default() == id).map(|r| r["json"].clone());
     let (global, device) = (row("global", ""), row("device", me));
     let mode = [&device, &global].iter().find_map(|r| r.as_ref().and_then(|j| j["app_updates"].as_str().map(String::from))).unwrap_or_else(|| "auto".into());
     let now = device.as_ref().and_then(|j| j["update_now"].as_i64()).unwrap_or(0);
     // Automatic unless the admin chose "ask": joined computers keep themselves up to date.
-    (if mode == "ask" { mode } else { "auto".into() }, now)
+    Some((if mode == "ask" { mode } else { "auto".into() }, now))
 }
 
 /// The card's click and close.
@@ -3491,11 +3496,27 @@ fn tracker_version(bin: &std::path::Path) -> Option<Vec<u64>> {
     (v.len() == 3).then_some(v)
 }
 
+/// Whether a release's own tracker (version `new`) takes the place of the installed one (`old`;
+/// None = it doesn't say): when it is newer, and on a Mac also when it is the same version in other
+/// bytes (`same_file` is asked only then).
+fn tracker_goes_in(old: Option<&[u64]>, new: &[u64], same_file: impl FnOnce() -> bool) -> bool {
+    match old {
+        Some(o) if o > new => false,
+        Some(o) if o == new => cfg!(target_os = "macos") && !same_file(),
+        _ => true,
+    }
+}
+
 /// The hooks run the tracker installed in ~/.devicetally/bin, which only updated itself once a
 /// day: after an app update it could stay old for good (an old one records no agent status).
 /// At start, an installed tracker older than the one in the app is replaced by it. A local build
 /// (`./try`) always puts its own in, so what is tried is the working folder's tracker too (it
-/// carries the app's version, and stays until a newer release replaces it).
+/// carries the app's version, and stays until a release of that version or a newer one replaces it).
+///
+/// On a Mac the same version from elsewhere is replaced too: a tracker of 2.6 or before that updated
+/// itself took the release's unsigned build, which macOS treats as a new program (it asks again for
+/// the folders the projects are in). The app's copy is signed like the app, so the answer is kept
+/// from then on. (From 2.7 a tracker that updates itself takes this same signed copy.)
 fn update_tracker(local: bool) {
     let name = if cfg!(windows) { "devicetally.exe" } else { "devicetally" };
     let installed = agent_dir().join("bin").join(name);
@@ -3510,7 +3531,7 @@ fn update_tracker(local: bool) {
     }
     if !local {
         let (Some(new), old) = (tracker_version(&bundled), tracker_version(&installed)) else { return };
-        if old.is_some_and(|o| o >= new) {
+        if !tracker_goes_in(old.as_deref(), &new, || std::fs::read(&bundled).ok() == std::fs::read(&installed).ok()) {
             return;
         }
     }
@@ -4431,11 +4452,11 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
-        .invoke_handler(tauri::generate_handler![status, get_shell_hook, set_shell_hook, sign_in, sign_out, summary, add_this_device, connect_with_code, setup_local, api, save_export, create_admin, create_server, update_server, delete_server, bundled_server_version, disconnect_this_computer, servers, switch_server, get_menubar, set_menubar, set_dock, get_dock, set_menubar_live, menubar_preview, menubar_dark, local_build, system_stats, stats_history, current_panel, top_processes, net_details, reset_net_totals, net_processes, public_ip, open_tab, activity, agent_history, test_alert, open_notification_settings, card_action, show_notice, debug_note, card_update, get_auto_update, set_auto_update, update_available, get_modules, set_modules, get_alerts, set_alerts, get_channels, set_channels, test_channel, set_phone_approve, set_telegram_reply, tell_agent, telegram_chats, telegram_status, set_approve_here, get_notice_place, set_notice_place, get_notch_hover, set_notch_hover, glance_hide, approve::card_answer, set_limits_feed, limits_feed, plan_limits, recent_projects, agent_timeline, my_audit, request_action, agent_detail, agent_context, self_usage, tracking_status, away_recap, dismiss_recap, focus_agent, access::access_status, access::access_follow_spaces, access::access_open, permission_stats, permission_rule, quality_drift, preview_sound, list_sounds, storage_scan, storage_history, open_full_disk_access, reveal_path, trash_path, lock_status, lock_computer, unlock_computer, open_dashboard, open_settings, quit])
+        .invoke_handler(tauri::generate_handler![status, get_shell_hook, set_shell_hook, sign_in, sign_out, summary, add_this_device, connect_with_code, setup_local, api, save_export, create_admin, create_server, update_server, delete_server, bundled_server_version, disconnect_this_computer, servers, switch_server, get_menubar, set_menubar, set_dock, get_dock, set_menubar_live, menubar_preview, menubar_dark, local_build, system_stats, stats_history, current_panel, top_processes, net_details, reset_net_totals, net_processes, public_ip, open_tab, activity, agent_history, test_alert, open_notification_settings, card_action, show_notice, debug_note, card_update, get_auto_update, set_auto_update, update_available, update::restart_updated, get_modules, set_modules, get_alerts, set_alerts, get_channels, set_channels, test_channel, set_phone_approve, set_telegram_reply, tell_agent, telegram_chats, telegram_status, set_approve_here, get_notice_place, set_notice_place, get_notch_hover, set_notch_hover, glance_hide, approve::card_answer, set_limits_feed, limits_feed, plan_limits, recent_projects, agent_timeline, my_audit, request_action, agent_detail, agent_context, self_usage, tracking_status, away_recap, dismiss_recap, focus_agent, access::access_status, access::access_follow_spaces, access::access_open, permission_stats, permission_rule, quality_drift, preview_sound, list_sounds, storage_scan, storage_history, open_full_disk_access, reveal_path, trash_path, lock_status, lock_computer, unlock_computer, open_dashboard, open_settings, quit])
         .setup(|app| {
             let handle = app.handle().clone();
+            let first_start = !config_path(&handle).exists(); // before the line below writes it
             let cfg = load_config(&handle);
             // A menu-bar utility: no Dock icon or app switcher entry, unless asked for.
             #[cfg(target_os = "macos")]
@@ -4516,9 +4537,16 @@ pub fn run() {
             if let Some(mtm) = objc2_foundation::MainThreadMarker::new() {
                 notify::setup(mtm);
             }
-            // First run: no server yet, so open Settings to sign in.
+            // First run: no server yet, so open the window to set up or sign in. A computer set
+            // up as "Just this computer" never has one: there only the app's very first start
+            // opens the window (it came up at every login, and would after every update that
+            // installs itself).
             if cfg.server.is_empty() && read_agent().is_none() {
-                let _ = show_main_settings(&handle);
+                if !agent_dir().join("local").exists() {
+                    let _ = show_main_settings(&handle);
+                } else if first_start {
+                    let _ = show_main(&handle, "agents"); // set up from the terminal before the app came
+                }
             }
 
             // Support check: DEVICETALLY_NOTIFY_SELFTEST=1 sends one test notification at start.
@@ -4692,6 +4720,8 @@ pub fn run() {
                 for w in ["popover", "card"].iter().filter_map(|l| app.get_webview_window(l)) {
                     unfloat(&w);
                 }
+                #[cfg(target_os = "macos")]
+                update::on_exit();
             }
             // Clicking DeviceTally in the Dock (or opening it again from Finder) opens its window.
             #[cfg(target_os = "macos")]
@@ -4802,10 +4832,13 @@ mod tests {
             { "scope": "global", "scope_id": "", "json": { "app_updates": "auto" } },
             { "scope": "device", "scope_id": "d2", "json": { "app_updates": "ask", "update_now": 5 } },
         ] });
-        assert_eq!(super::policy_of(&cfg), ("auto".into(), 0), "global applies; another device's row doesn't");
+        assert_eq!(super::policy_of(&cfg), Some(("auto".into(), 0)), "global applies; another device's row doesn't");
         let cfg = serde_json::json!({ "device_id": "d2", "settings": cfg["settings"] });
-        assert_eq!(super::policy_of(&cfg), ("ask".into(), 5), "the device's own choice and update-now");
-        assert_eq!(super::policy_of(&serde_json::json!({})), ("auto".into(), 0), "default: automatic");
+        assert_eq!(super::policy_of(&cfg), Some(("ask".into(), 5)), "the device's own choice and update-now");
+        assert_eq!(super::policy_of(&serde_json::json!({ "device_id": "d2", "settings": [] })), Some(("auto".into(), 0)), "default: automatic");
+        // An answer without settings is not the admin's word: the last one known stays.
+        assert_eq!(super::policy_of(&serde_json::json!({ "error": "db_limit" })), None);
+        assert_eq!(super::policy_of(&serde_json::json!({})), None);
     }
 
     #[test]
@@ -4930,6 +4963,23 @@ mod jump_tests {
         for plain in ["com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.Warp-Stable", "com.anthropic.claudefordesktop"] {
             assert!(!super::opens_folder(plain), "{plain}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tracker_tests {
+    use super::tracker_goes_in;
+
+    #[test]
+    fn a_release_puts_its_own_tracker_in() {
+        let (same, other) = (|| true, || false);
+        // An older one is replaced, a newer one stays, one that doesn't say its version is replaced.
+        assert!(tracker_goes_in(Some(&[2, 6, 0]), &[2, 7, 0], same));
+        assert!(!tracker_goes_in(Some(&[2, 8, 0]), &[2, 7, 0], other));
+        assert!(tracker_goes_in(None, &[2, 7, 0], same));
+        // The same version: on a Mac the release's signed copy replaces another build of it, once.
+        assert!(!tracker_goes_in(Some(&[2, 7, 0]), &[2, 7, 0], same));
+        assert_eq!(tracker_goes_in(Some(&[2, 7, 0]), &[2, 7, 0], other), cfg!(target_os = "macos"));
     }
 }
 

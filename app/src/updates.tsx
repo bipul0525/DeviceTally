@@ -3,7 +3,6 @@ import { invoke } from '@tauri-apps/api/core'
 // platform, verifies its signature (key in tauri.conf.json) and restarts. No browser download, so
 // macOS never shows "damaged".
 import { getVersion } from '@tauri-apps/api/app'
-import { relaunch } from '@tauri-apps/plugin-process'
 import { check, type Update } from '@tauri-apps/plugin-updater'
 import { useEffect, useState } from 'preact/hooks'
 import { Card, Chip, StateMark } from './ui'
@@ -124,15 +123,18 @@ export function AppGroup() {
 }
 
 function AutoUpdateToggle() {
-  const [on, setOn] = useState(false)
+  // [on, admin]: whether updates install by themselves here, and whether the admin decided that.
+  // The switch shows once the server has said (or couldn't be reached); the row is there at once.
+  const [st, setSt] = useState<[boolean, boolean] | null>(null)
   useEffect(() => {
+    const read = () => invoke<[boolean, boolean]>('get_auto_update').then(setSt, () => {})
     // 1.11 moved the setting from this page's storage into the app: carried over once.
-    if (ls.get('dt-auto-update') === '1') { ls.del('dt-auto-update'); invoke('set_auto_update', { on: true }) }
-    invoke<boolean>('get_auto_update').then(setOn, () => {})
+    if (ls.get('dt-auto-update') === '1') { ls.del('dt-auto-update'); invoke('set_auto_update', { on: true }).then(read, read) } else read()
   }, [])
+  const [on, admin] = st ?? [false, false]
   return (
-    <div class="field"><label for="dt-auto" title="Installs new versions when DeviceTally isn't in use, then tells you. Off: it asks first.">Update automatically<span class="quiet">When DeviceTally isn't in use; off, it asks first</span></label>
-      <input id="dt-auto" type="checkbox" checked={on} onChange={(e) => { const v = e.currentTarget.checked; setOn(v); invoke('set_auto_update', { on: v }) }} /></div>
+    <div class="field"><label for="dt-auto" title={admin ? 'The admin keeps this computer up to date: new versions install when DeviceTally isn\'t in use. (Devices has "ask the user" for a computer that should be asked first.)' : 'Installs new versions when DeviceTally isn\'t in use, then tells you. Off: it asks first.'}>Update automatically<span class="quiet">{admin ? 'When DeviceTally isn\'t in use; set by the admin' : 'When DeviceTally isn\'t in use; off, it asks first'}</span></label>
+      {st && <input id="dt-auto" type="checkbox" checked={on} disabled={admin} onChange={(e) => { const v = e.currentTarget.checked; setSt([v, false]); invoke('set_auto_update', { on: v }) }} />}</div>
   )
 }
 
@@ -183,7 +185,7 @@ export async function runUpdate(u: Update, onStep: (s: UpdateStep) => void = () 
     log('Installed; restarting')
     onStep({ phase: 'restarting', got, total })
     ls.del('dt-update-available'); ls.del('dt-update-failed')
-    await relaunch()
+    await invoke('restart_updated', { version: u.version })
   } catch (x) {
     log(`FAILED: ${String(x)}`)
     ls.set('dt-update-failed', u.version)

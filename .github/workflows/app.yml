@@ -125,9 +125,11 @@ jobs:
       - run: node scripts/updater-json.mjs ${{ github.ref_name }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # With a certificate here, a Mac app that is not signed with it stops the release
-          # (the check in the build job comes after its upload, so it can only report).
-          MAC_SIGNED: ${{ secrets.MAC_CERT_P12 != '' }}
+          # A Mac app that is not signed with DeviceTally's certificate stops the release (the
+          # check in the build job comes after its upload, so it can only report). Always in this
+          # repository, so that a secret gone missing can't let an ad-hoc signed app out; in a
+          # fork only when it has a certificate of its own.
+          MAC_SIGNED: ${{ github.repository == 'bipul0525/devicetally' || secrets.MAC_CERT_P12 != '' }}
       # The list the installers check their download against, signed like the tracker's
       # checksums.txt. New in 2.4.1: a failure is shown and doesn't stop the release.
       - uses: sigstore/cosign-installer@v3

@@ -11,6 +11,7 @@ import (
 	"devicetally/agent/internal/health"
 	"devicetally/agent/internal/netx"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -59,7 +61,8 @@ Setting up
   devicetally enroll <server> <code>  Connect to your DeviceTally server (code from Devices -> Add device)
   devicetally sync                    Upload new usage now
   devicetally pause | resume          Stop / restart tracking on this computer
-  devicetally update [--rollback]     Install the latest release (checksum-verified), or undo the last update
+  devicetally update [--rollback]     Install the latest release (verified), or undo the last update
+                                      (--plain on a Mac: the build without DeviceTally's signature)
   devicetally uninstall               Remove the hooks and this computer's local data
   devicetally request pause|uninstall|disconnect [--minutes N] [--reason TEXT]
                                       Ask your admin, when your server requires approval
@@ -175,7 +178,7 @@ func main() {
 	case "uninstall":
 		err = uninstallCmd(os.Args[2:])
 	case "update":
-		err = updateCmd(len(os.Args) > 2 && os.Args[2] == "--rollback")
+		err = updateCmd(len(os.Args) > 2 && os.Args[2] == "--rollback", len(os.Args) > 2 && os.Args[2] == "--plain")
 	case "version":
 		fmt.Println(Version)
 	default:
@@ -289,10 +292,13 @@ func syncCmd() error {
 	defer lock.Unlock()
 	// A sync that hangs (one sat for minutes on a dead connection, holding the lock) gives up, so
 	// the next one can run.
-	time.AfterFunc(4*time.Minute, func() {
+	watchdog := time.AfterFunc(4*time.Minute, func() {
 		lock.Unlock()
 		os.Exit(1)
 	})
+	if st, err := state.Load(); err == nil {
+		reopenApp(st) // first: what follows can wait on the system
+	}
 	// Keep the hooks current (adds ones introduced by an update, e.g. Notification); no-op otherwise.
 	// Locked (hooks in Claude Code's system-wide settings): the user-level copies would run twice.
 	locked := hooks.ManagedHasOurs(hooks.ManagedPath())
@@ -356,7 +362,7 @@ func syncCmd() error {
 		noteHosts(st)
 		writeHealth(st, locked)
 		if err == nil {
-			reportHealth(c, st)
+			reportHealth(c, st, askedFor(cfg, st.DeviceID))
 			uploadAudit(c, st)
 		}
 		if err != nil {
@@ -369,6 +375,9 @@ func syncCmd() error {
 			return err
 		}
 		if !state.TakeDirty() {
+			// Four minutes of its own: the release's file can take two to arrive, and under load
+			// the background job needs another to check it (measured: a minute at load 200).
+			watchdog.Reset(4 * time.Minute)
 			autoUpdate(st)
 			return nil
 		}
@@ -398,7 +407,8 @@ func writeHealth(st *state.State, locked bool) {
 
 // reportHealth sends the tracker's side of the health report: hooks, removed transcripts, its
 // version, whether tracking is paused and whether the DeviceTally app is running. Best effort.
-func reportHealth(c *syncer.Client, st *state.State) {
+// asked: the version the admin's app asked this computer to update to ("" = none).
+func reportHealth(c *syncer.Client, st *state.State, asked string) {
 	var r map[string]any
 	b, _ := json.Marshal(health.Read(state.Dir()))
 	json.Unmarshal(b, &r)
@@ -409,6 +419,10 @@ func reportHealth(c *syncer.Client, st *state.State) {
 	r["agent"] = Version
 	r["paused"] = st.Paused
 	r["app_running"] = appRunning()
+	// A closed app: the version that is installed (the app's own report says the one that last
+	// ran), and whether this tracker opens it (reopen.go). Sent when empty too: the server keeps
+	// what it isn't told anew.
+	r["app_on_disk"], r["reopens"] = appState(asked)
 	// Someone pointed the server's name at nowhere in the hosts file (uploads route around it).
 	r["server_blocked"] = netx.Blocked(netx.HostOf(st.Server))
 	lines, changed := netx.HostsLines(netx.HostOf(st.Server))
@@ -480,6 +494,19 @@ func appRunning() bool {
 		out, _ := exec.Command("tasklist", "/FI", "IMAGENAME eq devicetally-app.exe", "/NH").Output()
 		return strings.Contains(strings.ToLower(string(out)), "devicetally-app")
 	}
+	if runtime.GOOS == "darwin" {
+		// -a: its own ancestors count (the app starts a sync itself after Lock and Unlock, and
+		// macOS's pgrep leaves them out otherwise). -U: this user's, since on a shared Mac somebody
+		// else's app says nothing about this one's. The system's pgrep, not one that is first on
+		// a terminal's PATH and reads these letters differently.
+		mine := []string{"-U", strconv.Itoa(os.Getuid()), "-x", "devicetally-app"}
+		err := exec.Command("/usr/bin/pgrep", append([]string{"-a"}, mine...)...).Run()
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() > 1 { // not "none found": a pgrep without -a
+			err = exec.Command("/usr/bin/pgrep", mine...).Run()
+		}
+		return err == nil
+	}
 	return exec.Command("pgrep", "-x", "devicetally-app").Run() == nil
 }
 
@@ -517,9 +544,34 @@ func installedPath() string {
 	return filepath.Join(state.Dir(), "bin", name)
 }
 
+// installedRuns reports whether this program is the installed tracker.
+func installedRuns() bool {
+	exe, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	a, errA := os.Stat(exe)
+	b, errB := os.Stat(installedPath())
+	return errA == nil && errB == nil && os.SameFile(a, b)
+}
+
+// How many looks in a row may fail to get the signed tracker of a new release (update.ErrLater)
+// before the plain build is taken.
+const laterTries = 7
+
 // autoUpdate checks for a newer release at most once a day, unless the device's settings turn it off.
+// Only the installed tracker does: another copy (the one a locked computer's hooks run, which keeps
+// the version it was locked with; a build that is being tried) would find the release newer than
+// itself every day and put a download over a tracker that is current.
+//
+// When the release's signed tracker cannot be had just now (update.ErrLater) the next look is in
+// an hour, when the server may have the file, then in 2, 4, 8, 16 and 24: a file that never comes
+// is not fetched all day on a slow line. After seven such looks, three days at the least, the
+// eighth takes the plain build when the signed one fails again, as before 2.7: no tracker may be
+// left behind for good. Looks are counted, not days: a Mac that slept through a weekend after one
+// broken download has tried once.
 func autoUpdate(st *state.State) {
-	if time.Since(st.LastUpdateTry) < 24*time.Hour {
+	if !installedRuns() || time.Since(st.LastUpdateTry) < 24*time.Hour {
 		return
 	}
 	st.LastUpdateTry = time.Now()
@@ -528,11 +580,51 @@ func autoUpdate(st *state.State) {
 	if err != nil || cfg.ReleaseRepo == "" || !filter.Resolve(cfg.Settings, "", st.DeviceID, "").AutoUpdate {
 		return
 	}
-	if rel, err := latestRelease(st, cfg); err == nil && update.Newer(rel.Version, Version) {
-		if update.Install(rel, installedPath()) == nil {
-			logAudit("tracker", "update", map[string]string{"from": Version, "to": rel.Version})
+	rel, err := latestRelease(st, cfg)
+	if err != nil {
+		return
+	}
+	later := max(st.UpdateLater, 0)
+	st.UpdateLater = 0 // a look that does not end in ErrLater ends the count
+	if update.Newer(rel.Version, Version) {
+		signed, err := update.Install(rel, installedPath())
+		if errors.Is(err, update.ErrLater) {
+			if later < laterTries {
+				st.LastUpdateTry = time.Now().Add(min(time.Hour<<later, 24*time.Hour) - 24*time.Hour)
+			} else {
+				rel.App = ""
+				signed, err = update.Install(rel, installedPath())
+			}
+			if err != nil {
+				st.UpdateLater = later + 1 // kept when the plain build failed too: the next look tries both again
+			}
+		}
+		if err == nil {
+			logAudit("tracker", "update", updated(rel.Version, signed))
 		}
 	}
+	if later != 0 || st.UpdateLater != 0 {
+		// Into what the file holds now, not this sync's copy from before the download: a pause may
+		// have been saved meanwhile, and after an uninstall or a new enrolment it is not this one's.
+		if now, err := state.Load(); err == nil && now.DeviceKey == st.DeviceKey {
+			now.UpdateLater, now.LastUpdateTry = st.UpdateLater, st.LastUpdateTry
+			now.Save()
+		}
+	}
+}
+
+// updated is an update's entry for the audit log. On a Mac it names the build that went in: the
+// plain one means that the release's signed tracker was not taken, and macOS will ask about the
+// project folders again. Other systems have the one build.
+func updated(to string, signed bool) map[string]string {
+	d := map[string]string{"from": Version, "to": to}
+	if runtime.GOOS == "darwin" {
+		d["build"] = "plain"
+		if signed {
+			d["build"] = "signed"
+		}
+	}
+	return d
 }
 
 // latestRelease prefers the server's cached copy and falls back to GitHub.
@@ -543,7 +635,7 @@ func latestRelease(st *state.State, cfg *syncer.Config) (*update.Release, error)
 	return update.Latest(cfg.ReleaseRepo)
 }
 
-func updateCmd(rollback bool) error {
+func updateCmd(rollback, plain bool) error {
 	if rollback {
 		if err := update.Rollback(installedPath()); err != nil {
 			return err
@@ -571,11 +663,18 @@ func updateCmd(rollback bool) error {
 		fmt.Println("Already up to date:", Version)
 		return nil
 	}
-	if err := update.Install(rel, installedPath()); err != nil {
+	if plain {
+		rel.App = "" // the way out when the signed tracker never comes; a count of failed looks ends at the next one
+	}
+	signed, err := update.Install(rel, installedPath())
+	if errors.Is(err, update.ErrLater) {
+		return fmt.Errorf("%w; run `devicetally update` again in a few minutes, or `devicetally update --plain` for the build without DeviceTally's signature (macOS then asks about your project folders again)", err)
+	}
+	if err != nil {
 		return err
 	}
-	logAudit("user", "update", map[string]string{"from": Version, "to": rel.Version})
-	fmt.Printf("Updated %s -> %s (checksum verified). Undo with `devicetally update --rollback`.\n", Version, rel.Version)
+	logAudit("user", "update", updated(rel.Version, signed))
+	fmt.Printf("Updated %s -> %s (verified). Undo with `devicetally update --rollback`.\n", Version, rel.Version)
 	return nil
 }
 
@@ -657,7 +756,7 @@ func enroll(args []string) error {
 		fmt.Print("\r\033[K")
 		return fmt.Errorf("connected, but the server didn't answer just now; usage will upload when it does (check with `devicetally status`)")
 	}
-	reportHealth(client(st), st)
+	reportHealth(client(st), st, "")
 	spawn.Detached("sync") // the history, then every 5 minutes (background job)
 	fmt.Print("\r\033[K✓ " + out.Name + " is connected. Monitoring is on.\n")
 	return nil

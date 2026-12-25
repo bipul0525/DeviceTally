@@ -3,7 +3,8 @@
 #
 #   scripts/mac-cert.sh import        puts DeviceTally's certificate where codesign finds it
 #   scripts/mac-cert.sh check <app>   says how an app is signed; fails if a certificate was
-#                                     imported and the app is not signed with it
+#                                     imported and the app, or the tracker inside it, is not
+#                                     signed with it
 #
 # The certificate is DeviceTally's own, made for free (not an Apple Developer ID: Gatekeeper's
 # first-open step stays, and the installers still take the download mark off). What it buys:
@@ -15,6 +16,12 @@
 # maintainer keeps a copy (~/.tauri/devicetally-codesign). Losing it means a new certificate, and
 # one more round of permission questions for everyone. Without the secrets (a fork, a pull
 # request) the app is ad-hoc signed, as before.
+#
+# The tracker knows the certificate too (SignedBy in agent/internal/update/update.go): on a Mac it
+# updates itself with the signed tracker from inside the release's app. A new certificate goes in
+# there as well. `check` says when the two differ, but it runs after the build has uploaded its
+# files: what keeps such a build from becoming the release is scripts/mac-signed.mjs, in the
+# release's last job.
 set -euo pipefail
 NAME="DeviceTally Self-Signed"
 
@@ -57,6 +64,15 @@ check)
   if [ -n "${APPLE_SIGNING_IDENTITY:-}" ] && [[ "$signed" != *"Authority=$NAME"* ]]; then
     echo "The certificate was imported, but this app is not signed with it."
     exit 1
+  fi
+  # The tracker inside is the one trackers on Macs take when they update themselves, and they
+  # accept it by this requirement (SignedBy in agent/internal/update). With another certificate
+  # they would be left with the plain download, and macOS would ask about folders again.
+  if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
+    req="$(sed -n 's/^const SignedBy = `\(.*\)`$/\1/p' "$(dirname "$0")/../agent/internal/update/update.go")"
+    [ -n "$req" ] || { echo "No SignedBy in agent/internal/update/update.go."; exit 1; }
+    codesign --verify --strict -R="$req" "$app/Contents/MacOS/devicetally" || { echo "The tracker in the app does not meet what trackers check: $req"; exit 1; }
+    echo "The tracker inside meets: $req"
   fi
   ;;
 *)

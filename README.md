@@ -228,7 +228,7 @@ Open DeviceTally (Settings, if you started with "Just this computer") and choose
 
 Running your own server without Cloudflare? See [Can I run the server without Cloudflare?](#faq) and the [self-hosting guide](docs/self-hosting.md). Managing other people's computers (allowed projects, the audit log, prompt collection, locking)? See the [admin guide](docs/admin.md).
 
-**Updates:** a new version shows a card with **Update now** / **Later**, or installs itself when DeviceTally isn't in use if **Update automatically** is on (Settings).
+**Updates:** a new version installs itself when DeviceTally isn't in use, then tells you. To be asked first (a card with **Update now** / **Later**): on a computer of your own without a server, turn **Update automatically** off in Settings; on a server the admin chooses "ask the user", for everyone or per computer, and each of those computers then has the switch.
 
 **One version on every computer:** the admin's app keeps the computers of its server level. One that reports an older version is asked to update at its next check-in (within 5 minutes when it is on, when it is next on otherwise), unless you set it to "ask the user". **Devices** opens on how many are on the newest version and, for each one that is not, why.
 
@@ -283,7 +283,7 @@ Read from each project's own pages in December 2026, not tested side by side; te
 
 - **App:** updates itself (**Settings → App → Check for updates**), verified with DeviceTally's signing key before installing.
 - **Server:** has its own version and changes rarely. When an app update needs a newer server, the app shows **Update server**.
-- **Tracker:** updates itself at most once a day, checksum-verified.
+- **Tracker:** updates itself at most once a day. On a Mac it takes the signed tracker from inside the release's app and accepts it only with DeviceTally's signature (so macOS keeps its folder permissions across versions); elsewhere, and for a release without one, the release's binary, checksum-verified. On a Mac joined to a server where DeviceTally opens at login, the tracker also opens the app again if an update closed it.
 
 ## FAQ
 
@@ -426,7 +426,8 @@ devicetally statusline on | off     plan limits from Claude Code's statusline (k
 devicetally status                  connection, last sync, hooks, other tools
 devicetally sync                    upload now
 devicetally pause | resume          stop / restart tracking on this computer
-devicetally update [--rollback]     install the latest tracker (checksum-verified), or undo it
+devicetally update [--rollback]     install the latest tracker (verified), or undo it
+                                    (--plain on a Mac: the build without DeviceTally's signature)
 devicetally uninstall               remove the hooks (restoring Claude's settings) and local data
 ```
 
@@ -443,6 +444,8 @@ cd app && npm ci && npm run app        # app (Tauri: Rust + Preact); tests: carg
 ```
 
 **Try the app locally before releasing (macOS):** `./try` builds what is in your working folder, quits the installed DeviceTally and opens your build with your own data. It says **Local build** with the commit and time in the sidebar, and it does not update itself. `./try back` returns to the installed app. For quick UI work with live reload, on any system: quit DeviceTally, then `cd app && npm run try` (changes in `app/src` show up as you save; Ctrl+C stops it).
+
+**Check that an update comes back (macOS):** `app/scripts/update-check.sh <DeviceTally.app>` starts a copy of an app the way a login does, in a home folder of its own, asks it to update to the newest release and says whether DeviceTally is running afterwards. Run it before a release that touches updating or the restart: an app opened by hand comes back from an update even when one opened at login does not (2.6 and older), so trying an update by hand proves nothing. The script's first lines say how to build your working folder for it.
 
 **Look at a screen while changing it:** `cd app && npm run build && node scripts/shots.mjs shots usage notice-ask-long` takes pictures of the built pages with sample data, in headless Chrome, without running the app (the names are in `app/scripts/shots.mjs`: every tab, every menu-bar panel and the notices; `H=700` takes only the top of a screen, and it prints what a page asked for that has no sample; `SERVE=1 node scripts/shots.mjs` only serves them for a real browser). The Usage picture in this README is made that way.
 

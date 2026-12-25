@@ -16,7 +16,11 @@ const forHow = (m: number | null) => (m ? ` for ${m >= 60 ? `${Math.round(m / 60
 const what = (e: Entry) => {
   const d = e.detail as Record<string, unknown> | null
   const changed = Array.isArray(d?.changed) ? ` · ${(d!.changed as string[]).join(', ')}` : ''
-  return `${e.action.replace(/_/g, ' ')}${changed}`
+  // A tracker's update: to which version and, on a Mac, whether the signed build went in (the
+  // plain one makes macOS ask about the project folders again; other systems name no build).
+  const update = e.action !== 'update' ? '' : d?.rollback === true ? ' · rolled back'
+    : typeof d?.to === 'string' ? ` to ${d.to}${typeof d.build === 'string' ? ` · ${d.build} build` : ''}` : ''
+  return `${e.action.replace(/_/g, ' ')}${changed}${update}`
 }
 
 /** Admin: pending requests to pause or remove tracking, with Approve / Deny. */
