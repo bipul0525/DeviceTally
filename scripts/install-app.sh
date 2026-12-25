@@ -47,7 +47,13 @@ case "$(uname -s)" in
     pkill -f "DeviceTally.app/Contents/MacOS" 2>/dev/null || true
     dest=/Applications; [ -w "$dest" ] || dest="$HOME/Applications"; mkdir -p "$dest"
     rm -rf "$dest/DeviceTally.app"; mv "$tmp/DeviceTally.app" "$dest/"
-    open "$dest/DeviceTally.app"
+    # `open` hands this shell's variables to the app (a coding agent's, a proxy, keys), which would
+    # run with them and give them to its trackers and to each next version until the next login.
+    # So it gets what a login gives it.
+    me=$(id -un)
+    env -i HOME="$HOME" USER="$me" LOGNAME="$me" SHELL="${SHELL:-/bin/zsh}" TMPDIR="${TMPDIR:-$(getconf DARWIN_USER_TEMP_DIR)}" \
+      ${SSH_AUTH_SOCK:+"SSH_AUTH_SOCK=$SSH_AUTH_SOCK"} ${__CF_USER_TEXT_ENCODING:+"__CF_USER_TEXT_ENCODING=$__CF_USER_TEXT_ENCODING"} \
+      PATH=/usr/bin:/bin:/usr/sbin:/sbin /usr/bin/open "$dest/DeviceTally.app"
     echo "✓ DeviceTally is installed in $dest and open." ;;
   Linux)
     case "$(uname -m)" in
