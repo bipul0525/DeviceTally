@@ -54,7 +54,7 @@ finish() {
   launchctl bootout gui/$UID/dev.devicetally.update-check 2>/dev/null || true
   kill $server 2>/dev/null || true
   for p in $(copies); do kill $p 2>/dev/null || true; done
-  print "If you quit your own DeviceTally for this, open it again."
+  print "If you quit your own DeviceTally for this, open it again (./try back does that)."
   return 0
 }
 trap finish EXIT

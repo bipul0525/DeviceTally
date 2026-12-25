@@ -11,6 +11,8 @@
 # "Local build" with its commit and time in the sidebar and in a panel's ⋯ menu.
 # It does not update itself. The tracker Claude Code's hooks run (~/.devicetally/bin) becomes
 # this build's too, and stays until a release of the same version or a newer one replaces it.
+# DeviceTally's own switches set in this shell (DEVICETALLY_TICK_MS, DEVICETALLY_HOME, the
+# self-tests) reach the build; nothing else from the shell does.
 # For quick UI work with live reload: cd app && npm run try.
 set -euo pipefail
 ROOT="${0:A:h}"
@@ -74,6 +76,10 @@ CARGO_PROFILE_RELEASE_STRIP=false npx tauri build --bundles app \
   --config '{"bundle":{"createUpdaterArtifacts":false,"resources":["local-build.txt"]}}'
 
 quit_running
-plain_open -n "$APP" --env DEVICETALLY_OPEN_WINDOW=1 # its window opens right away, so it's clear the build is up
+own=() # DeviceTally's own switches, as the header says
+for kv in ${(f)"$(env)"}; do
+  if [[ $kv == DEVICETALLY_* ]]; then own+=(--env $kv); fi
+done
+plain_open -n "$APP" --env DEVICETALLY_OPEN_WINDOW=1 $own # its window opens right away, so it's clear the build is up
 print -P "%F{green}✓ Opened your build:%f $stamp"
 print "  Back to the installed one: ./try back"

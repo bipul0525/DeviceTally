@@ -30,9 +30,9 @@ if (process.env.MAC_SIGNED === 'true') {
 // The tracker's own files come from the other workflow (release.yml, see .goreleaser.yaml), which
 // this one does not wait for. Trackers that update themselves and the /i/<code> installers ask for
 // them by name: a release without them is not published either (run this job again once they are
-// there).
+// there). An upload that broke off stays listed under its name, so only finished ones count.
 const tracker = ['checksums.txt', ...['darwin', 'linux', 'windows'].flatMap((os) => ['amd64', 'arm64'].map((cpu) => `devicetally_${os}_${cpu}${os === 'windows' ? '.exe' : ''}`))]
-const there = list().map((a) => a.name)
+const there = list().filter((a) => a.state === 'uploaded').map((a) => a.name)
 const gone = tracker.filter((f) => !there.includes(f))
 if (gone.length) throw new Error(`${tag}: the tracker's files are not on the release (${gone.join(', ')}): see the Release workflow, then run this job again`)
 // Names people can pick from without knowing CPU codenames. The Linux files and the Mac
