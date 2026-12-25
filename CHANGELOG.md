@@ -1,5 +1,9 @@
 # Changelog
 
+## Server 1.1.3
+
+- **A day with many agents no longer uses up the free database.** For every upload the server read a session on to its end to work out active time; with subagents, whose replies arrive late, that was thousands of rows each time, and on 25 Dec 2026 it used up Cloudflare's 5 million free reads in six hours (the server then answers `db_limit` until 00:00 UTC, and computers keep their data and send it later). It now reads only what is within five minutes of the new events: about 100 rows where it read 26,000. Update your server with `npm run update` in `worker/`.
+
 ## 2.7.1
 
 - **Syncing no longer stalls on a busy Mac.** The tracker's 5-minute background check-in ran in macOS's lowest priority class. With many agents at work it got no processor time at all, sat for minutes holding the sync lock, and the syncs that Claude Code starts found it taken: usage reached the server late and the computer could look offline. The check-in now runs at a low but ordinary priority (about a second to start at a load where it took over six minutes), and an existing install is switched over the next time Claude Code starts a sync (a computer whose hooks are locked: after its next lock or unlock).

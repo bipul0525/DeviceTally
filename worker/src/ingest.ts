@@ -194,27 +194,33 @@ export async function ingest(c: Context<Env>) {
   stmts.push(...rollup.statement(db))
   if (stmts.length) await db.batch(stmts)
 
-  // 7. Active time, incrementally: only gaps under ACTIVE_GAP_MS count, so new events can only change
-  // gaps from ACTIVE_GAP_MS before the earliest new event onwards. Sum that window's gaps with and
-  // without the new events and apply the difference. (Recomputing whole sessions read every reply of
-  // long sessions on each upload and used up D1's free daily reads.)
+  // 7. Active time, incrementally: only gaps under ACTIVE_GAP_MS count, so a new event can only change
+  // gaps within ACTIVE_GAP_MS of itself. Sum the gaps there with and without the new events and apply
+  // the difference. One window per run of new events, closed at both ends: reading on to the session's
+  // end cost thousands of rows for each late reply of a subagent and used up D1's free daily reads.
   const newEvents = [...changedTurns.filter((t) => !old.has(t.id)), ...newPrompts]
-  const touched = [...new Set(newEvents.map((e) => e.session_id))]
-  if (touched.length) {
-    const lo = new Map<string, number>()
-    for (const e of newEvents) lo.set(e.session_id, Math.min(lo.get(e.session_id) ?? Infinity, Number(e.ts) - ACTIVE_GAP_MS))
-    const windows = [...lo].map(([s, from]) => ({ s, lo: from }))
+  if (newEvents.length) {
+    const windows: { s: string; lo: number; hi: number }[] = []
+    const last = new Map<string, (typeof windows)[number]>()
+    for (const e of [...newEvents].sort((a, b) => Number(a.ts) - Number(b.ts))) {
+      const ts = Number(e.ts)
+      let w = last.get(e.session_id)
+      if (w && ts - ACTIVE_GAP_MS <= w.hi) w.hi = ts + ACTIVE_GAP_MS
+      else {
+        windows.push(w = { s: e.session_id, lo: ts - ACTIVE_GAP_MS, hi: ts + ACTIVE_GAP_MS })
+        last.set(e.session_id, w)
+      }
+    }
     const fresh = (await db.prepare(
-      `WITH w AS (SELECT j.value->>'s' s, j.value->>'lo' lo FROM json_each(?1) j),
-            nw AS (SELECT value id FROM json_each(?2)),
-            ev AS (SELECT t.session_id s, 't:' || t.id id, t.ts FROM turns t JOIN w ON t.session_id = w.s AND t.ts >= w.lo
-                   UNION ALL SELECT p.session_id, 'p:' || p.id, p.ts FROM prompts p JOIN w ON p.session_id = w.s AND p.ts >= w.lo),
-            g1 AS (SELECT s, ts - lag(ts) OVER (PARTITION BY s ORDER BY ts) gap FROM ev),
-            g0 AS (SELECT s, ts - lag(ts) OVER (PARTITION BY s ORDER BY ts) gap FROM ev WHERE id NOT IN (SELECT id FROM nw))
-       SELECT w.s id,
-              coalesce((SELECT sum(CASE WHEN gap < ?3 THEN gap END) FROM g1 WHERE g1.s = w.s), 0)
-            - coalesce((SELECT sum(CASE WHEN gap < ?3 THEN gap END) FROM g0 WHERE g0.s = w.s), 0) delta_ms
-       FROM w`,
+      `WITH w AS MATERIALIZED (SELECT j.key k, j.value->>'s' s, j.value->>'lo' lo, j.value->>'hi' hi FROM json_each(?1) j),
+            ev AS MATERIALIZED (
+              SELECT w.k, w.s, t.ts, 't:' || t.id IN (SELECT value FROM json_each(?2)) fresh
+              FROM w CROSS JOIN turns t ON t.session_id = w.s AND t.ts BETWEEN w.lo AND w.hi
+              UNION ALL SELECT w.k, w.s, p.ts, 'p:' || p.id IN (SELECT value FROM json_each(?2))
+              FROM w CROSS JOIN prompts p ON p.session_id = w.s AND p.ts BETWEEN w.lo AND w.hi),
+            g AS (SELECT s, 1 sign, ts - lag(ts) OVER (PARTITION BY k ORDER BY ts) gap FROM ev
+                  UNION ALL SELECT s, -1, ts - lag(ts) OVER (PARTITION BY k ORDER BY ts) FROM ev WHERE NOT fresh)
+       SELECT s id, coalesce(sum(CASE WHEN gap < ?3 THEN sign * gap END), 0) delta_ms FROM g GROUP BY s`,
     ).bind(JSON.stringify(windows), JSON.stringify([...changedTurns.filter((t) => !old.has(t.id)).map((t) => 't:' + t.id), ...newPrompts.map((p) => 'p:' + p.id)]), ACTIVE_GAP_MS).all<{ id: string; delta_ms: number }>()).results
       .map((r) => ({ id: r.id, active: Math.round(sessions.get(r.id)!.active_seconds + r.delta_ms / 1000) }))
     const active = new Rollup()

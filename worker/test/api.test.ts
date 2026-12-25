@@ -1,5 +1,6 @@
 import { SELF, env } from 'cloudflare:test'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import server from '../src/index'
 import { nightly } from '../src/nightly'
 import type { Batch, TurnIn } from '../src/ingest'
 
@@ -188,6 +189,57 @@ describe('ingest', () => {
     expect((await ingest(key, b)).accepted).toEqual({ sessions: 1, turns: 0, prompts: 0 })
     expect(await totals(a)).toEqual(before)
     expect(before).toMatchObject({ out_tok: 100, turns: 2, prompts: 1, sessions: 1 })
+  })
+
+  it('active time is the same in whatever order the events arrive', async () => {
+    const cookie = await owner()
+    const key = await device(cookie)
+    const a = await approvedAccount(cookie, key)
+    let seed = 7
+    const rnd = (k: number) => (seed = (seed * 1103515245 + 12345) % 2147483648) % k
+    // Two sessions; gaps from nothing to 10 minutes, some exactly at the 5-minute limit.
+    const events = ['so1', 'so2'].flatMap((s) => {
+      let ts = T0
+      return Array.from({ length: 60 }, (_, i) => ({ id: `${s}-${i}`, s, prompt: rnd(4) === 0, ts: (ts += rnd(6) === 0 ? 300_000 : rnd(600) * 1000) }))
+    })
+    const want = (s: string) => {
+      const t = events.filter((e) => e.s === s).map((e) => e.ts)
+      return t.reduce((sum, x, i) => sum + (i && x - t[i - 1] < 300_000 ? (x - t[i - 1]) / 1000 : 0), 0)
+    }
+    const left = [...events]
+    while (left.length) {
+      const part = Array.from({ length: Math.min(left.length, 1 + rnd(12)) }, () => left.splice(rnd(left.length), 1)[0])
+      await ingest(key, {
+        sessions: [session('so1', a), session('so2', a)],
+        prompts: part.filter((e) => e.prompt).map((e) => ({ id: e.id, session_id: e.s, account_uuid: a, ts: e.ts })),
+        turns: part.filter((e) => !e.prompt).map((e) => turn(e.id, e.s, a, 1, e.ts)),
+      })
+    }
+    for (const s of ['so1', 'so2']) expect(await env.DB.prepare('SELECT active_seconds FROM sessions WHERE id = ?').bind(s).first('active_seconds')).toBe(want(s))
+    expect((await totals(a))!.active_seconds).toBe(want('so1') + want('so2'))
+  })
+
+  it('a late reply in a long session reads only what is near it (D1 free daily reads)', async () => {
+    const cookie = await owner()
+    const key = await device(cookie)
+    const a = await approvedAccount(cookie, key)
+    for (let i = 0; i < 2000; i += 500) {
+      await ingest(key, { sessions: [session('long', a)], turns: Array.from({ length: 500 }, (_, k) => turn(`l${i + k}`, 'long', a, 1, T0 + (i + k) * 60_000)) })
+    }
+    let read = 0
+    const count = <T extends { meta: { rows_read: number } }>(r: T) => { read += r.meta.rows_read; return r }
+    const wrap = (st: D1PreparedStatement): D1PreparedStatement => new Proxy(st, {
+      get: (t, k) => k === 'bind' ? (...v: unknown[]) => wrap(t.bind(...v)) : k === 'all' ? async () => count(await t.all()) : typeof (t as any)[k] === 'function' ? (t as any)[k].bind(t) : (t as any)[k],
+    })
+    const DB = new Proxy(env.DB, { get: (t, k) => k === 'prepare' ? (q: string) => (/WITH w AS/.test(q) ? wrap(t.prepare(q)) : t.prepare(q)) : (t as any)[k].bind(t) })
+    const r = await server.fetch(new Request(BASE + '/api/v1/ingest', {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+      body: JSON.stringify({ sessions: [session('long', a)], turns: [turn('late', 'long', a, 1, T0 + 30_000)] }),
+    }), { ...env, DB } as any, { waitUntil() {}, passThroughOnException() {} } as any)
+    expect(r.status).toBe(200)
+    if (Number.isNaN(read)) return // the Node server's SQLite has no such count, and no daily limit
+    expect(read).toBeGreaterThan(0)
+    expect(read).toBeLessThan(300) // 26,000 when it read on to the session's end
   })
 
   it('computes active time across split batches, ignoring idle gaps', async () => {
