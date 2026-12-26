@@ -107,3 +107,11 @@ if (!calm) {
   const near = new IntersectionObserver(([e]) => { if (e.isIntersecting) { near.disconnect(); if (!desk.classList.contains('touched')) desk.classList.add('tour') } }, { threshold: innerWidth > 860 ? 0.6 : 0.35 })
   near.observe(desk)
 }
+// The panels' pictures, fetched as the section comes near, so a press shows its panel at once.
+const ready = []
+const early = new IntersectionObserver(([e]) => {
+  if (!e.isIntersecting) return
+  early.disconnect()
+  for (const src of [...$$('.panel img').map((i) => i.src), ...$$('.spans button').map((b) => b.dataset.src)]) ready.push(Object.assign(new Image(), { src }))
+}, { rootMargin: '600px' })
+early.observe(desk)
