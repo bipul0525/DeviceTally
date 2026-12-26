@@ -61,7 +61,7 @@ for (const list of $$('[role=tablist]')) {
   pick(tabs, tabs[0])
   tabs.forEach((t, i) => {
   t.addEventListener('click', () => pick(tabs, t))
-  t.addEventListener('keydown', (e) => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { const n = tabs[(i + d + tabs.length) % tabs.length]; pick(tabs, n); n.focus() } })
+  t.addEventListener('keydown', (e) => { const d = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 1, ArrowUp: -1 }[e.key]; if (d) { e.preventDefault(); const n = tabs[(i + d + tabs.length) % tabs.length]; pick(tabs, n); n.focus() } })
   })
 }
 const ua = navigator.userAgent, tabs = $$('.tabs [role=tab]')
@@ -86,3 +86,24 @@ $$('.play').forEach((b) => b.addEventListener('click', () => {
   }
   b.classList.remove('rung'); void b.offsetWidth; b.classList.add('rung')
 }))
+
+// The menu bar: the strip and the named buttons choose the same thing. Once, when it comes into
+// view, it goes through the panels by itself; a press or a key ends that.
+const desk = $('.desk'), picks = $$('.picks button'), strip = $$('.mbar button')
+const show = (i) => { pick(picks, picks[i]); mark() }
+const mark = () => strip.forEach((b) => b.classList.toggle('on', $('#' + b.dataset.for).getAttribute('aria-selected') === 'true'))
+const mine = () => { desk.classList.remove('tour'); desk.classList.add('touched') }
+strip.forEach((b, i) => b.addEventListener('click', () => { mine(); show(i) }))
+picks.forEach((b) => { b.addEventListener('click', () => { mine(); mark() }); b.addEventListener('keydown', () => { mine(); mark() }) })
+desk.addEventListener('pointerdown', mine)
+$$('.spans button').forEach((b) => b.addEventListener('click', () => { $('#p-tokens img').src = b.dataset.src }))
+if (!calm) {
+  picks.forEach((b, i) => $('i', b).addEventListener('animationend', () => {
+    if (!desk.classList.contains('tour')) return
+    const next = (i + 1) % picks.length
+    if (!next) desk.classList.remove('tour')
+    show(next)
+  }))
+  const near = new IntersectionObserver(([e]) => { if (e.isIntersecting) { near.disconnect(); if (!desk.classList.contains('touched')) desk.classList.add('tour') } }, { threshold: innerWidth > 860 ? 0.6 : 0.35 })
+  near.observe(desk)
+}

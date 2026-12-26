@@ -42,9 +42,11 @@ ITEMS=[
 ('battery','<b class="batt"></b>78%','Battery','How long you have left','Time left, battery health, charge cycles and how much power the Mac is drawing.',HEIGHTS['battery'],'Battery panel: 4 hours 25 minutes left, 91% health, 212 cycles'),
 ]
 def menubar():
-    tabs=''.join(f'<button type="button" role="tab" id="m-{k}" aria-label="{e(n)}" aria-selected="{"true" if i==0 else "false"}" aria-controls="p-{k}">{shown}</button>' for i,(k,shown,n,*_) in enumerate(ITEMS))
-    panels=''.join(f'<div class="pane" role="tabpanel" id="p-{k}" aria-labelledby="m-{k}"{"" if i==0 else " hidden"}><div><h3>{h}</h3><p>{w}</p></div><img src="/img/panel-{k}.webp" alt="{e(alt)}" width="760" height="{2*ht}" loading="lazy"></div>' for i,(k,_,n,h,w,ht,alt) in enumerate(ITEMS))
-    return f'<div class="desk"><div class="mbar"><span class="app" aria-hidden="true"><b>Finder</b><span>File</span><span>Edit</span><span>View</span></span><div role="tablist" aria-label="Menu-bar items">{tabs}</div></div>{panels}</div>'
+    strip=''.join(f'<button type="button" tabindex="-1" data-for="m-{k}"{" class=on" if i==0 else ""}>{shown}</button>' for i,(k,shown,*_) in enumerate(ITEMS))
+    tabs=''.join(f'<button type="button" role="tab" id="m-{k}" aria-selected="{"true" if i==0 else "false"}" aria-controls="p-{k}">{n}<i aria-hidden="true"></i></button>' for i,(k,_,n,*_x) in enumerate(ITEMS))
+    spans='<div class="spans" role="group" aria-label="Period">'+''.join(f'<button type="button" data-src="/img/panel-tokens{f}.webp" aria-label="{l}"></button>' for f,l in [('','Today'),('-7','7 days'),('-30','30 days')])+'</div>'
+    panes=''.join(f'<div class="pane" role="tabpanel" id="p-{k}" aria-labelledby="m-{k}"{"" if i==0 else " hidden"}><div class="say"><h3>{h}</h3><p>{w}</p></div><div class="panel"><img src="/img/panel-{k}.webp" alt="{e(alt)}" width="760" height="{2*ht}" loading="lazy">{spans if k=="tokens" else ""}</div></div>' for i,(k,_,n,h,w,ht,alt) in enumerate(ITEMS))
+    return f'<div class="desk"><div class="mbar" aria-hidden="true"><span class="try">Try it: press any item <b>→</b></span><div>{strip}</div></div><div class="picks" role="tablist" aria-label="Menu-bar items">{tabs}</div>{panes}</div>'
 page=f'''<!doctype html>
 <html lang="en">
 <head>
@@ -153,7 +155,7 @@ page=f'''<!doctype html>
 
 <section class="wrap" id="menubar">
   <div class="lead"><h2>The rest of your menu bar, too</h2>
-  <p>Agents, limits, tokens, CPU, temperature, memory, network, disk, battery and a clock. Show the ones you want, or fold them into one. Press an item to open its panel.</p></div>
+  <p>Agents, limits, tokens, CPU, temperature, memory, network, disk, battery and a clock. Show the ones you want, or fold them into one. Each opens its own panel.</p></div>
   {menubar()}
   <p class="small note">On a Mac you also set each item’s label, size, colour, font and order. On Windows the numbers show when you point at the tray icon, and on Linux beside it.</p>
 </section>

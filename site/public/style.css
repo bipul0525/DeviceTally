@@ -74,16 +74,22 @@ main > section:not(.story) { padding-block: clamp(72px, 10vw, 136px) }
 .play i { display: inline-flex; align-items: center; gap: 6px; color: #fff }
 .rung { animation: ring .5s } @keyframes ring { 20% { transform: rotate(-1.2deg) } 45% { transform: rotate(1deg) } 70% { transform: rotate(-.5deg) } }
 .route { margin-top: clamp(40px, 6vw, 72px) }
-.desk { background: var(--sky); border-radius: 22px; overflow: hidden; color: #fff }
-.mbar { display: flex; justify-content: space-between; align-items: center; gap: 16px; background: #eceef4; color: #15181f; padding: 4px 12px; font: 500 15px/1.3 system-ui, sans-serif }
-.app { display: flex; gap: 18px; padding-left: 8px } .mbar [role=tablist] { display: flex; min-width: 0; overflow-x: auto; scrollbar-width: none }
+.desk { background: var(--sky); border-radius: 22px; overflow: hidden; color: #fff; display: grid; grid-template: auto auto 1fr / minmax(0, 1fr) 380px; column-gap: clamp(32px, 6vw, 88px); min-height: 700px; padding: 0 28px 40px clamp(20px, 4vw, 48px) }
+.mbar { grid-column: 1 / -1; margin: 0 -28px 0 calc(-1 * clamp(20px, 4vw, 48px)); display: flex; justify-content: space-between; align-items: center; gap: 16px; background: #eceef4; color: #15181f; padding: 4px 12px; font: 500 15px/1.3 system-ui, sans-serif }
+.mbar > div { display: flex } .try { padding-left: clamp(8px, 3vw, 36px); font-weight: 600; color: #2f58a8 } .try b { display: inline-block; margin-left: 4px; animation: nudge 1.4s ease-in-out infinite } @keyframes nudge { 50% { transform: translateX(7px) } }
 .mbar button { flex: none; display: inline-flex; align-items: center; gap: 6px; font: inherit; font-variant-numeric: tabular-nums; color: inherit; background: none; border: 0; border-radius: 7px; padding: 8px 11px; min-height: 40px; cursor: pointer }
-.mbar button:hover { background: #dadfea } .mbar button[aria-selected=true] { background: #c9d2e6 } .mbar :focus-visible { outline-offset: -3px }
+.mbar button:hover { background: #dadfea } .mbar .on { background: #c3cfe8 }
+.picks { grid-area: 2 / 1; display: grid; gap: 8px; padding-top: 32px; align-content: start }
+.picks button { position: relative; overflow: hidden; display: flex; justify-content: space-between; align-items: center; min-height: 54px; padding: 12px 20px; border: 0; border-radius: 14px; background: #2f58a8; color: #fff; font: 700 1.2rem/1.2 Gabarito, system-ui, sans-serif; text-align: left; cursor: pointer; transition: background .2s }
+.picks button::after { content: '›'; font-size: 1.6rem; line-height: .8 } .picks button:hover { background: #274b91 } .picks [aria-selected=true], .picks [aria-selected=true]:hover { background: #fff; color: var(--deep) }
+.picks i { position: absolute; inset: auto 0 0; height: 4px; background: var(--amber); transform: scaleX(0); transform-origin: 0 } .tour [aria-selected=true] i { animation: fill 3.6s linear forwards } .tour:hover i { animation-play-state: paused } @keyframes fill { to { transform: none } }
 .bang { width: 19px; height: 19px; border-radius: 50%; background: #c08a1a; color: #fff; display: grid; place-items: center; font-size: 13px }
 .batt { width: 24px; height: 13px; border: 1.5px solid #15181f; border-radius: 4px; background: linear-gradient(90deg, #15181f 74%, transparent 74%) content-box; padding: 1.5px }
-.pane { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 40px; align-items: start; min-height: 660px; padding: 10px 28px 40px clamp(24px, 5vw, 64px) } .pane[hidden] { display: none }
-.pane > div { padding-top: clamp(0px, 8vw, 104px) } .nb1 { white-space: nowrap } .pane h3 { font: 700 clamp(1.7rem, 3vw, 2.5rem)/1.08 Gabarito, system-ui, sans-serif; margin: 0 0 .4em; text-wrap: balance } .pane p { font-size: 1.12rem; max-width: 26em; margin: 0 }
-.pane img { border-radius: 14px; box-shadow: 0 24px 44px -18px rgb(8 16 40 / .6) } .note { color: var(--soft); margin-top: 18px; max-width: 48em }
+.pane { display: contents } .pane[hidden] { display: none } .say { grid-area: 3 / 1; padding-top: 28px } .panel { grid-area: 2 / 2 / 4 / 3; position: relative; align-self: start; margin-top: 10px }
+.say h3 { font: 700 clamp(1.5rem, 2.4vw, 2rem)/1.1 Gabarito, system-ui, sans-serif; margin: 0 0 .4em; text-wrap: balance } .say p { font-size: 1.12rem; max-width: 28em; margin: 0 } .nb1 { white-space: nowrap }
+.panel img { width: 100%; border-radius: 14px; box-shadow: 0 24px 44px -18px rgb(8 16 40 / .6) } .tour .panel, .touched .panel { animation: drop .3s cubic-bezier(.2,.7,.2,1) } @keyframes drop { from { opacity: 0; transform: translateY(-10px) } }
+.spans { position: absolute; left: 59.5%; width: 34%; top: 10.8%; height: 5.6%; display: grid; grid-template-columns: 52fr 35fr 43fr } .spans button { border: 0; background: none; border-radius: 7px; cursor: pointer; padding: 0 } .spans button:hover { background: rgb(62 108 192 / .14) }
+.note { color: var(--soft); margin-top: 18px; max-width: 48em }
 .more { border-top: 1px solid var(--line) }
 .more dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 clamp(32px, 6vw, 96px); margin: 36px 0 0 }
 .more dl div { padding: 22px 0; border-top: 1px solid var(--line) } dt { font-size: 1.4rem; font-weight: 700; line-height: 1.2 } dd { margin: 6px 0 0; color: var(--soft) }
@@ -132,8 +138,9 @@ footer .wrap { position: relative; pointer-events: none } footer .wrap :is(a, p)
   .bar nav a:not(.pill, .gh) { display: none }
   .how { grid-template-columns: minmax(0, 1fr) } .how li { padding-left: 52px } .files .btn { flex: 1 1 100%; text-align: center }
   .split, .rev { grid-template-columns: minmax(0, 1fr) }
-  .app { display: none } .mbar { padding: 4px 6px } .mbar button { padding: 8px 9px; font-size: 14px }
-  .pane { grid-template-columns: minmax(0, 1fr); gap: 24px; padding: 28px 20px 32px; min-height: 0 } .pane > div { padding-top: 0 } .pane img { justify-self: center; width: min(100%, 380px) }
+  .desk { grid-template: none / minmax(0, 1fr); padding: 0 18px 30px; min-height: 0 } .mbar { margin: 0 -18px; padding: 4px; justify-content: center } .try { display: none } .mbar button { padding: 8px 6px; font-size: 13px; gap: 4px }
+  .picks { grid-area: auto; display: flex; flex-wrap: wrap; padding-top: 20px } .picks button { flex: 1 1 auto; justify-content: center; min-height: 46px; padding: 10px 16px; font-size: 1.05rem } .picks button::after { display: none }
+  .say { grid-area: auto; padding-top: 22px } .panel { grid-area: auto; margin-top: 22px; justify-self: center; width: min(100%, 380px) }
   .more dl { grid-template-columns: minmax(0, 1fr) }
   .live .step { width: 100%; justify-content: end; padding: 76px 24px 28px }
   .live .step h1 { font-size: clamp(2.3rem, 10.5vw, 3.2rem) }
@@ -150,3 +157,4 @@ footer .wrap { position: relative; pointer-events: none } footer .wrap :is(a, p)
   .story:not(.live) .stage picture::after { content: ''; position: absolute; inset: 0; background: linear-gradient(0deg, rgb(47 88 168) 20%, rgb(47 88 168 / .75) 46%, rgb(47 88 168 / 0) 62%) }
 }
 @media (min-width: 861px) { .story:not(.live) .stage picture::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, rgb(47 88 168 / .96) 20%, rgb(47 88 168 / 0) 52%) } }
+@media (max-width: 380px) { .mbar [data-for=m-cpu] { display: none } }
