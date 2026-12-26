@@ -19,6 +19,7 @@ code { font: .88em/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace 
 .wrap { width: min(1180px, 100% - 48px); margin-inline: auto }
 .bar { position: fixed; inset: 0 0 auto; z-index: 10; display: flex; align-items: center; justify-content: space-between; padding: 12px clamp(16px, 3vw, 40px); color: #fff; transition: background .3s, color .3s }
 .bar.solid { background: rgb(246 247 251 / .94); color: var(--ink); box-shadow: 0 1px 0 var(--line) }
+.bar.dark { background: rgb(15 26 56 / .94) }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.25rem; text-decoration: none }
 .bar nav { display: flex; align-items: center; gap: clamp(14px, 2.2vw, 30px); font-size: .98rem }
 .bar nav a { text-decoration: none; padding: 8px 0 } .bar nav a:hover { text-decoration: underline }
@@ -96,8 +97,10 @@ summary { cursor: pointer; font-size: 1.28rem; font-weight: 600; line-height: 1.
 summary::after { content: '+'; position: absolute; right: 6px; top: 14px; font-size: 1.7rem; font-weight: 400 } [open] > summary::after { content: '–' }
 details p { color: var(--soft); max-width: 66ch; padding-bottom: 8px }
 footer { position: relative; overflow: hidden; background: #0f1a38; color: #d5def2 }
-.asleep { position: absolute; inset: 0 0 auto; width: 100%; height: clamp(560px, 50vw, 820px); object-fit: cover; object-position: 70% 50%; -webkit-mask: linear-gradient(#000 62%, transparent); mask: linear-gradient(#000 62%, transparent) }
-footer .wrap { position: relative }
+.night-scene { position: absolute; inset: 0 0 auto; height: clamp(560px, 50vw, 820px); -webkit-mask: linear-gradient(#000 66%, transparent); mask: linear-gradient(#000 66%, transparent) }
+.night-scene canvas, .asleep { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 70% 50% }
+.night-scene canvas { opacity: 0; transition: opacity .7s } .night-scene canvas.ready { opacity: 1 }
+footer .wrap { position: relative; pointer-events: none } footer .wrap :is(a, p) { pointer-events: auto }
 .bye { min-height: clamp(500px, 44vw, 720px); display: flex; flex-direction: column; justify-content: center; align-items: start; color: #fff } .bye h2 { max-width: 11em }
 .bye .ghost { background: rgb(255 255 255 / .16) } .bye .ghost:hover { background: rgb(255 255 255 / .28) }
 .ends { display: grid; grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr)); gap: 40px; padding-block: 44px 36px; border-top: 1px solid rgb(213 222 242 / .2) }
@@ -108,7 +111,7 @@ footer .wrap { position: relative }
 .lost { min-height: 100svh; display: grid; place-content: center; justify-items: center; text-align: center; background: var(--sky); color: #fff; padding: 24px }
 
 @media (max-width: 860px) {
-  .asleep { height: 560px; object-position: 50% 50% } .bye { min-height: 620px; justify-content: end; padding-bottom: 44px }
+  .night-scene { height: 560px } .asleep { object-position: 50% 50% } .bye { min-height: 620px; justify-content: end; padding-bottom: 44px }
   .ends { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px 24px } .made { grid-column: 1 / -1 }
   body { font-size: 17px }
   .bar nav a:not(.pill, .gh) { display: none }

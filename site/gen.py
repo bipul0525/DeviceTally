@@ -178,7 +178,7 @@ page=f'''<!doctype html>
 </section>
 </main>
 <footer>
-  <picture><source media="(max-width: 860px)" srcset="/img/night-tall.webp"><img class="asleep" src="/img/night.webp" alt="The flock asleep on the hill under the stars" width="2000" height="1000" loading="lazy"></picture>
+  <div class="night-scene"><picture><source media="(max-width: 860px)" srcset="/img/night-tall.webp"><img class="asleep" src="/img/night.webp" alt="The flock asleep on the hill under the stars" width="2000" height="1000" loading="lazy"></picture></div>
   <div class="wrap">
     <div class="bye"><h2>Get some sleep. You’ll know when it’s really done.</h2><div class="acts"><a class="btn" href="#install">Install DeviceTally</a><a class="btn ghost icon" href="{GH}">{ICON} GitHub</a></div></div>
     <div class="ends">

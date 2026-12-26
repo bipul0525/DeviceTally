@@ -2,8 +2,8 @@
 // The page works without this file; it is loaded after the text (see main.js).
 import {
   BufferAttribute, CanvasTexture, Color, CylinderGeometry, DirectionalLight, DoubleSide, Fog, Group,
-  HemisphereLight, IcosahedronGeometry, InstancedMesh, LatheGeometry, Matrix4, Mesh, MeshStandardMaterial, PCFShadowMap, PerspectiveCamera,
-  PlaneGeometry, Points, RingGeometry, PointsMaterial, BufferGeometry, Quaternion, Scene, SphereGeometry, SRGBColorSpace, Vector2, Vector3, WebGLRenderer,
+  HemisphereLight, IcosahedronGeometry, InstancedMesh, LatheGeometry, Line, LineBasicMaterial, Matrix4, Mesh, MeshStandardMaterial, PCFShadowMap, PerspectiveCamera,
+  PlaneGeometry, Points, RingGeometry, PointsMaterial, BufferGeometry, Quaternion, Scene, SphereGeometry, Sprite, SpriteMaterial, SRGBColorSpace, Vector2, Vector3, WebGLRenderer,
 } from 'three'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
@@ -209,7 +209,7 @@ export async function start(canvas, { still = false } = {}) {
     add(tag, tagG, face, 0, -0.24, 0)
     root.position.set(o.x, hill(o.x, o.z) - 0.02, o.z); root.rotation.y = o.turn; root.scale.setScalar(o.size ?? 1)
     scene.add(root)
-    flock.push({ ...o, root, body, head, legs, eyes, tag, phase: rnd() * 9, blink: rnd() * 4, look: 0 })
+    flock.push({ ...o, root, body, head, legs, eyes, tag, phase: rnd() * 9, blink: rnd() * 4, awake: 0 })
   }
   sheep({ name: 'web-app', line: 'Tests stale', color: AMBER, x: 0.2, z: 1.0, turn: 0.28, does: 'look' })
   sheep({ name: 'api', line: 'Tests passed', color: GREEN, x: 3.3, z: 0.6, turn: 0.1, does: 'look' })
@@ -229,12 +229,50 @@ export async function start(canvas, { still = false } = {}) {
   const pathMat = new MeshStandardMaterial({ roughness: 1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
   const worn = new Mesh(path, pathMat); worn.receiveShadow = true; scene.add(worn)
 
-  // Stars, for the last scene
-  const sp = new Float32Array(500 * 3)
-  for (let i = 0; i < 500; i++) { const a = rnd() * 2.6 + 0.25, e = 0.1 + rnd() * 0.9; sp.set([-Math.cos(a) * Math.cos(e) * 80, Math.sin(e) * 80, -Math.sin(a) * Math.cos(e) * 80], i * 3) }
-  const starG = new BufferGeometry(); starG.setAttribute('position', new BufferAttribute(sp, 3))
-  const stars = new Points(starG, new PointsMaterial({ color: '#dfe8ff', size: small ? 1.8 : 2.4, sizeAttenuation: false, transparent: true, opacity: 0, fog: false, depthWrite: false }))
-  scene.add(stars)
+  // The night: stars that twinkle in three groups, one that falls, fireflies, and the letter z.
+  const dots = (n, place, color, size) => {
+    const a = new Float32Array(n * 3); for (let i = 0; i < n; i++) a.set(place(i), i * 3)
+    const g = new BufferGeometry(); g.setAttribute('position', new BufferAttribute(a, 3))
+    const d = new Points(g, new PointsMaterial({ color, size, sizeAttenuation: false, transparent: true, opacity: 0, fog: false, depthWrite: false }))
+    d.frustumCulled = false; scene.add(d); return d
+  }
+  const inSky = () => { const a = rnd() * 2.6 + 0.25, e = 0.1 + rnd() * 0.9; return [-Math.cos(a) * Math.cos(e) * 80, Math.sin(e) * 80, -Math.sin(a) * Math.cos(e) * 80] }
+  const px = small ? 1.6 : 1.75
+  const stars = [1, 1.3, 1.8].map((k, n) => dots([240, 170, 90][n], inSky, '#dfe8ff', k * px))
+  const flies = Array.from({ length: small ? 12 : 22 }, () => ({ x: -3 + rnd() * 13, y: 0.3 + rnd() * 1.5, z: 4 - rnd() * 9, p: rnd() * 9, s: 0.25 + rnd() * 0.35 }))
+  const glow = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), k = g.createRadialGradient(32, 32, 0, 32, 32, 32)
+    k.addColorStop(0, '#fff3c4'); k.addColorStop(0.18, '#ffcf66'); k.addColorStop(0.4, 'rgba(255,190,70,.22)'); k.addColorStop(1, 'rgba(255,190,70,0)')
+    g.fillStyle = k; g.fillRect(0, 0, 64, 64); return new CanvasTexture(c)
+  })()
+  for (const f of flies) { f.dot = new Sprite(new SpriteMaterial({ map: glow, transparent: true, opacity: 0, depthWrite: false, fog: false })); f.dot.scale.setScalar(0.2); scene.add(f.dot) }
+  const zed = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.textAlign = 'center'; g.font = '800 120px Gabarito, system-ui, sans-serif'; g.fillText('z', 64, 96); return new CanvasTexture(c) })()
+  for (const s of flock.filter((x) => x.does !== 'graze')) {
+    s.zeds = [0, 1, 2].map(() => { const k = new Sprite(new SpriteMaterial({ map: zed, color: '#c9d8ff', transparent: true, opacity: 0, depthWrite: false, fog: false })); scene.add(k); return k })
+  }
+  const fallG = new BufferGeometry(); fallG.setAttribute('position', new BufferAttribute(new Float32Array(6), 3)); fallG.setAttribute('color', new BufferAttribute(new Float32Array([1, 1, 1, 0.06, 0.1, 0.23]), 3))
+  const falling = new Line(fallG, new LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0, fog: false, depthWrite: false })); falling.frustumCulled = false; scene.add(falling)
+  function nightLife(t, night) {
+    stars.forEach((d, n) => { d.material.opacity = night * (0.62 + 0.38 * Math.sin(t * (0.9 + n * 0.55) + n * 2.1)) })
+    for (const f of flies) {
+      f.dot.position.set(f.x + Math.sin(t * f.s + f.p) * 1.1, 0, f.z + Math.cos(t * f.s * 0.8 + f.p) * 0.8)
+      f.dot.position.y = hill(f.dot.position.x, f.dot.position.z) + f.y + Math.sin(t * f.s * 1.7 + f.p) * 0.25
+      f.dot.material.opacity = night * Math.pow(Math.max(0, Math.sin(t * 0.9 + f.p * 3)), 2)
+    }
+    for (const s of flock) s.zeds?.forEach((k, n) => {
+      const u = (t * 0.2 + s.phase + n / 3) % 1
+      s.head.getWorldPosition(k.position)
+      k.position.x += 0.34 + u * 0.45 + Math.sin(u * 7 + n) * 0.07; k.position.y += 0.5 + u * 1.15; k.position.z += 0.3
+      k.scale.setScalar(0.13 + u * 0.24); k.material.rotation = Math.sin(u * 5 + s.phase) * 0.25
+      k.material.opacity = smooth((night - 0.7) / 0.3) * Math.sin(Math.PI * u) * (1 - s.awake) * 0.95
+    })
+    const every = 5.5, u = (t % every) / 1.1, turn = Math.floor(t / every), side = ((turn * 0.618) % 1) * 26
+    falling.material.opacity = u < 1 ? night * Math.sin(Math.PI * u) : 0
+    if (u < 1) {
+      const x = 4 + side - u * 13, y = 25 - ((turn * 0.37) % 1) * 6 - u * 5.5
+      fallG.attributes.position.array.set([x, y, -48, x + 3.6, y + 1.5, -48]); fallG.attributes.position.needsUpdate = true
+    }
+  }
 
   // Where the camera is in each scene: [from, at, how much further on a phone, how far left there].
   const V = (x, y, z) => new Vector3(x, y, z)
@@ -259,8 +297,10 @@ export async function start(canvas, { still = false } = {}) {
     camera.updateProjectionMatrix()
   }
 
-  const pointer = { x: 0, y: 0 }
-  addEventListener('pointermove', (e) => { pointer.x = (e.clientX / innerWidth) * 2 - 1; pointer.y = (e.clientY / innerHeight) * 2 - 1 }, { passive: true })
+  const pointer = { x: 0, y: 0, px: -999, py: -999 }
+  const point = (e) => { pointer.px = e.clientX; pointer.py = e.clientY; pointer.x = (e.clientX / innerWidth) * 2 - 1; pointer.y = (e.clientY / innerHeight) * 2 - 1 }
+  addEventListener('pointermove', point, { passive: true }); addEventListener('pointerdown', point, { passive: true })
+  const spot = new Vector3()
   const from = new Vector3(), at = new Vector3()
   let shown = null, want = 0, last = 0
 
@@ -281,10 +321,17 @@ export async function start(canvas, { still = false } = {}) {
     groundMat.color.lerpColors(DAY.ground, NIGHT.ground, night); grassMat.color.copy(groundMat.color).multiplyScalar(1.25); pathMat.color.copy(groundMat.color).multiplyScalar(0.62)
     sun.intensity = mix(DAY.sun, NIGHT.sun, night); hemi.intensity = mix(DAY.hemi, NIGHT.hemi, night)
     sun.color.set('#fff3dc').lerp(tint.set('#a9c2ff'), night)
-    stars.material.opacity = night
+    const box = night > 0.5 ? canvas.getBoundingClientRect() : null
     wind.value = t
 
     for (const s of flock) {
+      // Asleep, one wakes when the pointer comes near.
+      let near = 0
+      if (box) {
+        s.head.getWorldPosition(spot).project(camera)
+        near = Math.hypot((spot.x + 1) / 2 * W + box.left - pointer.px, (1 - spot.y) / 2 * H + box.top - pointer.py) < Math.max(60, W * 0.075) ? 1 : 0
+      }
+      s.awake += (near - s.awake) * (1 - Math.exp(-dt * (near ? 7 : 1.3)))
       const b = Math.sin(t * 1.7 + s.phase)
       let y = 1.02 + b * 0.008, nod = 0, turn = 0, step = 0
       if (s.does === 'circle') {
@@ -301,14 +348,18 @@ export async function start(canvas, { still = false } = {}) {
         turn = clamp(pointer.x * 0.35 - s.turn * 0.55, -0.6, 0.6); nod = 0.02 + pointer.y * 0.12 + b * 0.015
       }
       // At night they lie down.
-      s.body.position.y = mix(y, 0.6, night); nod = mix(nod, 0.32, night); turn *= 1 - night
+      s.body.position.y = mix(y, 0.6, night); nod = mix(nod, mix(0.36 + Math.sin(t * 1.25 + s.phase) * 0.05, -0.12, s.awake), night)
+      turn = mix(turn, clamp(pointer.x * 0.5 - s.turn * 0.5, -0.6, 0.6) * s.awake, night)
+      const air = night * (1 - s.awake * 0.5) * Math.sin(t * 1.25 + s.phase) // a sleeper's slow breath
+      s.body.scale.set(1 + air * 0.012, 1 + air * 0.03, 1 + air * 0.008)
       s.head.rotation.x += (nod - s.head.rotation.x) * 0.08; s.head.rotation.y += (turn - s.head.rotation.y) * 0.08
       if (s.does === 'graze') s.head.position.y = 0.26 - s.head.rotation.x * 0.32
       s.legs.forEach((l, n) => { l.rotation.x = Math.sin(t * 5 + (n === 0 || n === 3 ? 0 : Math.PI)) * step + night * (n < 2 ? -1.35 : 1.35); l.position.y = mix(0.62, 0.3, night) })
       s.tag.rotation.z = Math.sin(t * 1.9 + s.phase) * 0.06; s.tag.rotation.x = -s.head.rotation.x
-      const shut = night > 0.75 ? 0.12 : (t + s.blink) % 4.3 < 0.13 ? 0.1 : 1
+      const shut = night > 0.75 && s.awake < 0.35 ? 0.12 : (t + s.blink) % 4.3 < 0.13 ? 0.1 : 1
       for (const e of s.eyes) { e.scale.y += (shut - e.scale.y) * 0.5; e.userData.look.position.set(clamp(pointer.x * 0.02, -0.012, 0.012), -pointer.y * 0.012, 0) }
     }
+    nightLife(t, night)
     renderer.render(scene, camera)
   }
 
@@ -316,6 +367,7 @@ export async function start(canvas, { still = false } = {}) {
   const loop = (now) => { draw(now); raf = on ? requestAnimationFrame(loop) : 0 }
   return {
     to(x) { want = clamp(x, 0, views.length - 1); if (still) draw(4000) },
+    cut() { shown = null },
     run(yes) { on = yes && !still; if (on && !raf) raf = requestAnimationFrame(loop) },
     draw,
   }

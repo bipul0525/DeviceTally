@@ -1,19 +1,20 @@
 // Everything here is an extra: the words, the picture and the commands are in the page.
 const $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => [...el.querySelectorAll(s)]
 
-const bar = $('.bar'), story = $('.story'), canvas = $('.story canvas'), steps = $$('.step')
+const bar = $('.bar'), story = $('.story'), canvas = $('.story canvas'), stage = $('.stage'), foot = $('footer'), night = $('.night-scene'), steps = $$('.step')
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
 const live = !calm && !!document.createElement('canvas').getContext('webgl2')
 let flock
 
 function onScroll() {
   const r = story.getBoundingClientRect()
-  bar.classList.toggle('solid', r.bottom < 70)
+  const dark = foot.getBoundingClientRect().top < 40
+  bar.classList.toggle('dark', dark); bar.classList.toggle('solid', r.bottom < 70 && !dark)
   if (!live) return
   const x = Math.min(1, Math.max(0, -r.top / (r.height - innerHeight))) * (steps.length - 1)
   const now = Math.round(x)
   steps.forEach((s, i) => s.classList.toggle('on', i === now))
-  steps[0].closest('.stage').classList.toggle('night', now === steps.length - 1)
+  stage.classList.toggle('night', now === steps.length - 1)
   flock?.to(x)
 }
 if (live) story.classList.add('live')
@@ -26,9 +27,19 @@ if (live) {
     try {
       flock = await (await import('./scene.js')).start(canvas)
       onScroll(); flock.draw(performance.now()); canvas.classList.add('ready')
-      let seen = false
-      const go = () => flock.run(seen && !document.hidden)
-      new IntersectionObserver(([e]) => { seen = e.isIntersecting; go() }).observe(story)
+      // One scene for the whole page: it moves down to the footer when that comes into view.
+      const seen = new Map()
+      const go = () => flock.run([...seen.values()].some(Boolean) && !document.hidden)
+      const io = new IntersectionObserver((list) => {
+        for (const e of list) seen.set(e.target, e.isIntersecting)
+        const home = seen.get(night) && !seen.get(story) ? night : stage
+        if (canvas.parentElement !== home) {
+          home === night ? night.append(canvas) : stage.insertBefore(canvas, $('.steps'))
+          flock.cut(); flock.draw(performance.now())
+        }
+        go()
+      })
+      io.observe(story); io.observe(night)
       document.addEventListener('visibilitychange', go)
     } catch (e) { console.warn('The 3D scene did not start; the picture stays.', e) }
   }
