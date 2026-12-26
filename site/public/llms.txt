@@ -40,9 +40,9 @@ It counts cost per model the same way as ccusage. It adds what a usage report ca
 
 No. Its hooks write a line to a local file, about 1 ms each. On one computer there is no account, no server and no telemetry. If you turn on phone alerts, those messages go through the service you choose, with secrets taken out first.
 
-## Why does macOS say it can’t verify DeviceTally?
+## Why does macOS say DeviceTally is damaged or can’t be verified?
 
-It is not notarized by Apple, because that needs a paid developer account. The install command avoids the message and checks the download against the release’s checksums. Every build also has a public record you can verify with gh attestation verify.
+It isn’t damaged. DeviceTally is not notarized by Apple, because that needs a paid developer account, and macOS refuses such apps when a browser downloaded them. One line in Terminal removes that mark: xattr -dr com.apple.quarantine /Applications/DeviceTally.app. The one-line install avoids the message altogether. Every build also has a public record you can verify with gh attestation verify.
 
 ## Is it free?
 

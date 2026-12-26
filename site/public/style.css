@@ -79,7 +79,14 @@ main > section:not(.story) { padding-block: clamp(72px, 10vw, 136px) }
 .row { display: flex; gap: 12px; align-items: center; background: var(--deep); border-radius: 18px; padding: 12px 12px 12px 24px }
 .row code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; font-size: 1rem; padding: 10px 0 }
 .copy { flex: none; font: 700 1.05rem Gabarito, system-ui, sans-serif; background: var(--amber); color: var(--deep); border: 0; border-radius: 12px; padding: 13px 24px; cursor: pointer; min-width: 96px } .copy:hover { background: #f5b94e }
-.install .hint { font-size: 1rem; margin-top: 12px }
+.gh { display: inline-flex; align-items: center } .icon { display: inline-flex; align-items: center; gap: 10px }
+.install h3 { font: 700 1.3rem/1.2 Gabarito, system-ui, sans-serif; margin: 0 0 .35em }
+.how { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 4fr); gap: 36px clamp(32px, 5vw, 72px); margin-top: 28px } .how[hidden] { display: none }
+.files, .alt { grid-column: 1 / -1 } .files { display: flex; flex-wrap: wrap; gap: 12px; align-items: center } .files .small { margin: 0 6px }
+.how p { font-size: 1.05rem; margin: .5em 0 0 } .how ol { list-style: none; counter-reset: n; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; align-content: start }
+.how li { counter-increment: n; position: relative; padding-left: 58px } .how li::before { content: counter(n); position: absolute; left: 0; top: -5px; width: 38px; height: 38px; border-radius: 50%; background: #fff; color: var(--deep); display: grid; place-items: center; font: 700 1.15rem Gabarito, system-ui, sans-serif }
+.how aside { align-self: start; background: var(--deep); border-radius: 22px; padding: 26px 28px } .how aside p { color: #dbe4f7 }
+.alt { border-top: 1px solid rgb(255 255 255 / .3); padding-top: 32px } .how .row { margin-top: 10px } .how li .row { padding-left: 18px } .how li code { font-size: .92rem } .alt details, .alt details:last-child { border: 0 } .alt summary { font-size: 1.05rem; padding: 18px 30px 10px 0; display: inline-block } .alt summary::after { right: 4px; top: 11px; font-size: 1.4rem } .install details p { color: #fff }
 .scroll { overflow-x: auto } table { width: 100%; min-width: 640px; border-collapse: collapse; margin-top: 12px }
 th, td { text-align: left; padding: 15px 14px 15px 0; border-bottom: 1px solid var(--line); font-weight: 400 } thead th { font-weight: 700 } .y { font-weight: 700; color: #1c7a58 } .n { color: #65708a }
 #compare .small { margin-top: 16px }
@@ -88,12 +95,13 @@ details { border-top: 1px solid var(--line) } details:last-child { border-bottom
 summary { cursor: pointer; font-size: 1.28rem; font-weight: 600; line-height: 1.3; padding: 20px 40px 20px 0; list-style: none; position: relative } summary::-webkit-details-marker { display: none }
 summary::after { content: '+'; position: absolute; right: 6px; top: 14px; font-size: 1.7rem; font-weight: 400 } [open] > summary::after { content: '–' }
 details p { color: var(--soft); max-width: 66ch; padding-bottom: 8px }
-footer { background: var(--night); color: #d5def2; padding: 48px 0; font-size: 1rem } footer .wrap { display: flex; flex-wrap: wrap; gap: 20px 60px; justify-content: space-between } footer p { max-width: 54ch; margin: 0 } footer nav { display: flex; flex-wrap: wrap; gap: 8px 24px }
+footer { background: var(--night); color: #d5def2; padding: 48px 0; font-size: 1rem } footer .wrap { display: flex; flex-wrap: wrap; gap: 20px 60px; justify-content: space-between } footer p { max-width: 54ch; margin: 0 } footer nav { align-items: center; align-self: start; display: flex; flex-wrap: wrap; gap: 8px 24px }
 .lost { min-height: 100svh; display: grid; place-content: center; justify-items: center; text-align: center; background: var(--sky); color: #fff; padding: 24px }
 
 @media (max-width: 860px) {
   body { font-size: 17px }
-  .bar nav a:not(.pill) { display: none }
+  .bar nav a:not(.pill, .gh) { display: none }
+  .how { grid-template-columns: minmax(0, 1fr) } .how li { padding-left: 52px } .files .btn { flex: 1 1 100%; text-align: center }
   .split, .rev { grid-template-columns: minmax(0, 1fr) }
   .more dl { grid-template-columns: minmax(0, 1fr) }
   .live .step { width: 100%; justify-content: end; padding: 76px 24px 28px }

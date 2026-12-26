@@ -1,11 +1,11 @@
 // The flock: one sheep per agent, its ear tag says what backs its "done".
 // The page works without this file; it is loaded after the text (see main.js).
 import {
-  BufferAttribute, CanvasTexture, CapsuleGeometry, Color, CylinderGeometry, DirectionalLight, DoubleSide, Fog, Group,
-  HemisphereLight, IcosahedronGeometry, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, MeshBasicMaterial, PCFShadowMap, PerspectiveCamera,
-  PlaneGeometry, Points, RingGeometry, PointsMaterial, BufferGeometry, Quaternion, Scene, SphereGeometry, SRGBColorSpace, Vector3, WebGLRenderer,
+  BufferAttribute, CanvasTexture, Color, CylinderGeometry, DirectionalLight, DoubleSide, Fog, Group,
+  HemisphereLight, IcosahedronGeometry, InstancedMesh, LatheGeometry, Matrix4, Mesh, MeshStandardMaterial, PCFShadowMap, PerspectiveCamera,
+  PlaneGeometry, Points, RingGeometry, PointsMaterial, BufferGeometry, Quaternion, Scene, SphereGeometry, SRGBColorSpace, Vector2, Vector3, WebGLRenderer,
 } from 'three'
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 
 const DAY = { sky: new Color('#3e6cc0'), ground: new Color('#2a55a6'), sun: 3.1, hemi: 1.7 }
@@ -20,32 +20,58 @@ const mix = (a, b, t) => a + (b - a) * t
 const TRACK = { x: 6.6, z: -0.6, r: 1.25 }
 const hill = (x, z) => 0.55 * Math.sin(x * 0.21 + 0.6) * Math.cos(z * 0.17) + 0.22 * Math.sin(x * 0.5 + z * 0.33) - Math.max(0, -z - 9) * 0.05 + Math.exp(-((x + 9) ** 2 + (z + 20) ** 2) / 90) * 3
 
-// Wool: overlapping balls around an egg, as in the logo.
-function woolGeometry(fine) {
-  const parts = []
-  const n = 66
-  for (let i = 0; i < n; i++) {
-    const y = 1 - (2 * (i + 0.5)) / n, a = i * 2.39996, r = Math.sqrt(1 - y * y)
-    const s = 0.22 + rnd() * 0.13
-    const g = new IcosahedronGeometry(s, fine)
-    g.translate(r * Math.cos(a) * 0.58, y * 0.5, r * Math.sin(a) * 0.84)
-    parts.push(g)
+// One skin over many balls: every vertex is pushed out from the middle to where the balls, melted
+// into each other, end. `blend` is how soft the folds between them are; the folds are darker.
+function melt(balls, detail, blend, [cx, cy, cz] = [0, 0, 0]) {
+  let g = new IcosahedronGeometry(1, detail)
+  g.deleteAttribute('normal'); g.deleteAttribute('uv'); g = mergeVertices(g, 1e-4)
+  const near = (x, y, z) => { // distance to the melted surface
+    let sum = 0, min = 9
+    for (const [a, b, c, r, sy = 1] of balls) {
+      const d = Math.hypot(x - a, (y - b) / sy, z - c) - r
+      if (d < min) min = d
+      sum += Math.exp(-d / blend)
+    }
+    return [-Math.log(sum) * blend, min]
   }
-  const core = new IcosahedronGeometry(0.72, 3); core.scale(0.9, 0.8, 1.15); parts.push(core)
-  const g = mergeGeometries(parts)
-  // A little curl in the surface, so it isn't plastic.
-  const p = g.attributes.position, nn = g.attributes.normal
+  const p = g.attributes.position, shade = new Float32Array(p.count * 3)
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i)
-    const d = 0.012 * Math.sin(x * 31 + y * 17) * Math.sin(y * 29 + z * 23) * Math.sin(z * 27 + x * 11)
-    p.setXYZ(i, x + nn.getX(i) * d, y + nn.getY(i) * d, z + nn.getZ(i) * d)
+    let t = 2.2, d = [0, 0]
+    for (let k = 0; k < 16; k++) { d = near(cx + x * t, cy + y * t, cz + z * t); t -= d[0] * 0.85; if (Math.abs(d[0]) < 0.002) break }
+    p.setXYZ(i, cx + x * t, cy + y * t, cz + z * t)
+    const fold = clamp((d[1] - d[0]) / (blend * 1.5)) // how much more than one ball there is
+    shade.set([1 - fold * 0.3, 1 - fold * 0.25, 1 - fold * 0.13], i * 3)
   }
+  g.setAttribute('color', new BufferAttribute(shade, 3))
+  g.computeVertexNormals()
   return g
 }
-function fringeGeometry() {
-  const at = [[-0.2, 0.2, 0.12, 0.17], [0, 0.26, 0.14, 0.2], [0.2, 0.2, 0.12, 0.17], [-0.1, 0.33, 0.02, 0.19], [0.12, 0.33, 0.02, 0.19]]
-  return mergeGeometries(at.map(([x, y, z, s]) => new IcosahedronGeometry(s, 3).translate(x, y, z)))
+function woolGeometry(detail) {
+  const balls = [[0, 0, 0, 0.56], [0, 0, 0.36, 0.52], [0, 0.02, -0.36, 0.54]]
+  const n = 58
+  for (let i = 0; i < n; i++) {
+    const y = 1 - (2 * (i + 0.5)) / n, a = i * 2.39996 + rnd() * 0.35, r = Math.sqrt(1 - y * y)
+    balls.push([r * Math.cos(a) * 0.55, y * 0.47 + 0.02, r * Math.sin(a) * 0.82, 0.17 + rnd() * 0.09])
+  }
+  balls.push([0, 0.2, 0.86, 0.25], [-0.15, 0.08, 0.84, 0.21], [0.15, 0.08, 0.84, 0.21], [0, 0.12, -1.0, 0.13]) // neck, tail
+  return melt(balls, detail, 0.036)
 }
+const fringeGeometry = (detail) => melt([
+  [0, 0.27, 0.02, 0.17], [-0.15, 0.25, 0.04, 0.14], [0.15, 0.25, 0.04, 0.14], [0, 0.25, 0.17, 0.12], [-0.1, 0.35, 0, 0.13], [0.11, 0.35, -0.02, 0.13],
+  [-0.21, 0.14, -0.1, 0.15], [0.21, 0.14, -0.1, 0.15], [0, 0.16, -0.16, 0.22],
+], detail, 0.03, [0, 0.25, 0])
+// Forehead, cheeks and a muzzle that narrows.
+const headGeometry = () => melt([[0, 0.05, 0.01, 0.2], [0, -0.1, 0.06, 0.172], [0, -0.24, 0.15, 0.15], [0, -0.3, 0.19, 0.12]], 22, 0.075, [0, -0.08, 0.06])
+function earGeometry() { // a leaf: thin, wide in the middle, a soft point, the end hanging
+  const g = new SphereGeometry(1, 28, 18), p = g.attributes.position
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), u = (x + 1) / 2, w = 0.35 + 0.65 * Math.sin(Math.PI * Math.pow(u, 0.75))
+    p.setXYZ(i, u * 0.43 - 0.02, p.getY(i) * 0.105 * w - u * u * 0.1, p.getZ(i) * 0.05 * w - (1 - p.getY(i) ** 2) * 0.012 + u * 0.03)
+  }
+  g.computeVertexNormals(); return g
+}
+const legGeometry = () => new LatheGeometry([[0, -0.6], [0.088, -0.6], [0.09, -0.55], [0.07, -0.51], [0.056, -0.45], [0.05, -0.32], [0.062, -0.25], [0.06, -0.18], [0.085, 0], [0.1, 0.12], [0, 0.14]].map(([x, y]) => new Vector2(x, y)), 18)
 
 function tagTexture(name, line, color) {
   const c = document.createElement('canvas'); c.width = 512; c.height = 400
@@ -77,7 +103,7 @@ export async function start(canvas, { still = false } = {}) {
   sun.castShadow = true
   sun.shadow.mapSize.set(small ? 1024 : 2048, small ? 1024 : 2048)
   Object.assign(sun.shadow.camera, { left: -11, right: 11, top: 11, bottom: -11, near: 1, far: 40 })
-  sun.shadow.radius = 5; sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.03
+  sun.shadow.radius = 5; sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.13
   scene.add(hemi, sun)
 
   // Ground
@@ -117,15 +143,36 @@ export async function start(canvas, { still = false } = {}) {
   grass.receiveShadow = true; grass.frustumCulled = false; scene.add(grass)
 
   // Sheep
-  const woolG = woolGeometry(small ? 2 : 3), fringeG = fringeGeometry()
-  const wool = new MeshStandardMaterial({ color: '#fbfaf6', roughness: 0.95 })
-  const black = new MeshStandardMaterial({ color: '#1c1d22', roughness: 0.62 })
-  const white = new MeshBasicMaterial({ color: '#ffffff' })
+  const woolG = woolGeometry(small ? 30 : 46), fringeG = fringeGeometry(small ? 14 : 22)
+  const wool = new MeshStandardMaterial({ color: '#fffdf8', roughness: 1, vertexColors: true })
+  // The curl of the fleece is only in how it takes the light, and its edge glows a little.
+  wool.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 at;').replace('#include <begin_vertex>', '#include <begin_vertex>\nat = position;')
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+      varying vec3 at;
+      float curl(vec3 p) {
+        p += 0.35 * sin(p.yzx * 1.7);
+        return sin(p.x) * sin(p.y) * sin(p.z) + 0.5 * sin(p.x * 2.1 + 1.3) * sin(p.y * 2.3) * sin(p.z * 1.9 + 0.7);
+      }`).replace('#include <normal_fragment_maps>', `
+        vec3 c = at * 26.0; float e = 0.12, c0 = curl(c);
+        vec3 bump = vec3(curl(c + vec3(e, 0., 0.)) - c0, curl(c + vec3(0., e, 0.)) - c0, curl(c + vec3(0., 0., e)) - c0) / e;
+        float close = smoothstep(16.0, 4.0, length(vViewPosition));
+        normal = normalize(normal - 0.17 * close * (viewMatrix * vec4(bump, 0.)).xyz);`)
+      .replace('#include <opaque_fragment>', `
+        outgoingLight += diffuseColor.rgb * vec3(0.72, 0.84, 1.0) * 0.16 * pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 2.0);
+        #include <opaque_fragment>`)
+  }
+  const black = new MeshStandardMaterial({ color: '#1d1e24', roughness: 0.72 })
+  const white = new MeshStandardMaterial({ color: '#ffffff', roughness: 0.25, emissive: '#ffffff', emissiveIntensity: 0.35 })
+  const pupil = new MeshStandardMaterial({ color: '#0d0e12', roughness: 0.15 })
   const cord = new MeshStandardMaterial({ color: '#d8deea', roughness: 0.6 })
-  const headG = new SphereGeometry(0.3, 32, 24); headG.scale(0.86, 1.2, 0.86)
-  const earG = new SphereGeometry(0.17, 20, 14); earG.scale(1.55, 0.62, 0.42); earG.translate(0.2, 0, 0)
-  const eyeG = new SphereGeometry(0.05, 16, 12); eyeG.scale(0.82, 1.08, 0.5)
-  const legG = new CapsuleGeometry(0.075, 0.42, 4, 10)
+  const headG = headGeometry(), earG = earGeometry(), legG = legGeometry()
+  const eyeG = new SphereGeometry(0.052, 20, 16); eyeG.scale(0.86, 1.08, 0.55)
+  const pupilG = new SphereGeometry(0.026, 16, 12); pupilG.scale(1, 1.25, 0.5)
+  // Eyes sit on the skin, wherever that is.
+  const hp = headG.attributes.position; let skin = 0
+  for (let i = 0; i < hp.count; i++) if (Math.hypot(hp.getX(i) - 0.105, hp.getY(i) - 0.03) < 0.03) skin = Math.max(skin, hp.getZ(i))
+  const glintG = new SphereGeometry(0.008, 8, 6)
   const tagG = new RoundedBoxGeometry(0.46, 0.36, 0.035, 3, 0.05)
   { // the box's faces all show the whole picture: keep it on the front and back only
     const uv = tagG.attributes.uv, p = tagG.attributes.position, n = tagG.attributes.normal
@@ -140,16 +187,22 @@ export async function start(canvas, { still = false } = {}) {
     const add = (parent, geo, mat, x = 0, y = 0, z = 0) => { const k = new Mesh(geo, mat); k.position.set(x, y, z); k.castShadow = true; k.receiveShadow = true; parent.add(k); return k }
     add(body, woolG, wool)
     body.position.y = 1.02; root.add(body)
-    const legs = [[-0.3, 0.45], [0.3, 0.45], [-0.3, -0.45], [0.3, -0.45]].map(([x, z]) => { const l = new Group(); l.position.set(x, 0.62, z); add(l, legG, black, 0, -0.3, 0); root.add(l); return l })
+    const legs = [[-0.3, 0.45], [0.3, 0.45], [-0.3, -0.45], [0.3, -0.45]].map(([x, z]) => { const l = new Group(); l.position.set(x, 0.62, z); add(l, legG, black); root.add(l); return l })
     head.position.set(0, 0.26, 1.02); body.add(head)
-    add(head, headG, black, 0, -0.06, 0.06); add(head, fringeG, wool, 0, 0, -0.04)
+    add(head, headG, black); add(head, fringeG, wool, 0, -0.02, 0)
     const earL = new Group(), earR = new Group()
-    earR.position.set(0.2, 0.06, 0.02); earL.position.set(-0.2, 0.06, 0.02); earL.scale.x = -1
-    earR.rotation.z = -0.3; earL.rotation.z = 0.3
+    earR.position.set(0.18, 0.08, 0); earL.position.set(-0.18, 0.08, 0); earL.scale.x = -1
+    earR.rotation.z = -0.12; earL.rotation.z = 0.12
     add(earR, earG, black); add(earL, earG, black); head.add(earR, earL)
-    const eyes = [-0.115, 0.115].map((x) => { const e = add(head, eyeG, white, x, 0.02, 0.3); e.castShadow = false; return e })
+    const eyes = [-1, 1].map((side) => {
+      const e = new Group(); e.position.set(side * 0.105, 0.03, skin - 0.006); e.rotation.y = side * 0.38; head.add(e)
+      add(e, eyeG, white); const look = new Group(); e.add(look)
+      add(look, pupilG, pupil, -side * 0.008, 0, 0.024); add(look, glintG, white, 0.008 - side * 0.008, 0.013, 0.037)
+      e.traverse((k) => { k.castShadow = false }); e.userData.look = look
+      return e
+    })
     // The tag hangs from the ear by a short loop.
-    tag.position.set(0.5, -0.05, 0.22); head.add(tag)
+    tag.position.set(0.5, -0.03, 0.2); head.add(tag)
     add(tag, new CylinderGeometry(0.009, 0.009, 0.12, 6), cord, 0, -0.02, 0)
     const face = new MeshStandardMaterial({ map: tagTexture(o.name, o.line, o.color), roughness: 0.55, emissive: '#ffffff', emissiveIntensity: 0.12 })
     face.emissiveMap = face.map
@@ -254,7 +307,7 @@ export async function start(canvas, { still = false } = {}) {
       s.legs.forEach((l, n) => { l.rotation.x = Math.sin(t * 5 + (n === 0 || n === 3 ? 0 : Math.PI)) * step + night * (n < 2 ? -1.35 : 1.35); l.position.y = mix(0.62, 0.3, night) })
       s.tag.rotation.z = Math.sin(t * 1.9 + s.phase) * 0.06; s.tag.rotation.x = -s.head.rotation.x
       const shut = night > 0.75 ? 0.12 : (t + s.blink) % 4.3 < 0.13 ? 0.1 : 1
-      for (const e of s.eyes) e.scale.y += (shut - e.scale.y) * 0.5
+      for (const e of s.eyes) { e.scale.y += (shut - e.scale.y) * 0.5; e.userData.look.position.set(clamp(pointer.x * 0.02, -0.012, 0.012), -pointer.y * 0.012, 0) }
     }
     renderer.render(scene, camera)
   }

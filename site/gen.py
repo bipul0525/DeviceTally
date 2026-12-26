@@ -2,6 +2,7 @@ import json,html
 SITE='https://devicetally.bipul.site/'; GH='https://github.com/bipul0525/DeviceTally'; RAW='https://raw.githubusercontent.com/bipul0525/devicetally/main/scripts/'
 MAC=f'curl -fsSL {RAW}install-app.sh | sh'; WIN=f'irm {RAW}install-app.ps1 | iex'
 BREW='brew tap bipul0525/devicetally https://github.com/bipul0525/devicetally && brew install --cask bipul0525/devicetally/devicetally'
+XATTR='xattr -dr com.apple.quarantine /Applications/DeviceTally.app'
 faq=[
 ('How do I know Claude Code really ran the tests before saying done?','DeviceTally reads the session’s transcript on your computer when a task ends. The notice says tests passed (a test command ran after the last edit and passed), tests failed, or tests ran before more edits, and how many files are not committed. It reports what happened. It does not judge whether the code is right.'),
 ('How do I get a notification when Claude Code is done or needs me?','The menu-bar or tray icon turns while Claude Code works, shows ! when it needs you and a check when it is done. A notice names the prompt, how long it took and whether the tests passed. The same alerts can go to Telegram, ntfy, Slack, Discord or any webhook.'),
@@ -10,17 +11,17 @@ faq=[
 ('How do I check my Claude Code 5-hour and weekly limits?','DeviceTally shows both, with when each resets and when you will run out at your current pace. It works with Claude Pro and Max plans.'),
 ('Is DeviceTally a ccusage alternative?','It counts cost per model the same way as ccusage. It adds what a usage report can’t: whether a finished task’s tests really ran, quality signals over time, and alerts when an agent is stuck or needs you.'),
 ('Does it slow Claude Code down or send my code anywhere?','No. Its hooks write a line to a local file, about 1 ms each. On one computer there is no account, no server and no telemetry. If you turn on phone alerts, those messages go through the service you choose, with secrets taken out first.'),
-('Why does macOS say it can’t verify DeviceTally?','It is not notarized by Apple, because that needs a paid developer account. The install command avoids the message and checks the download against the release’s checksums. Every build also has a public record you can verify with gh attestation verify.'),
+('Why does macOS say DeviceTally is damaged or can’t be verified?','It isn’t damaged. DeviceTally is not notarized by Apple, because that needs a paid developer account, and macOS refuses such apps when a browser downloaded them. One line in Terminal removes that mark: '+XATTR+'. The one-line install avoids the message altogether. Every build also has a public record you can verify with gh attestation verify.'),
 ('Is it free?','Yes. It is MIT-licensed, with no paid tier. Sharing one view between several computers runs on Cloudflare’s free plan or your own server.'),
 ]
-app={'@type':'SoftwareApplication','@id':SITE+'#app','name':'DeviceTally','description':'Free, open-source menu-bar app that shows what your coding agents actually did: whether tests ran after the last edit and passed, uncommitted files, stuck agents, and daily quality signals for Claude Code.','applicationCategory':'DeveloperApplication','operatingSystem':'macOS, Windows, Linux','license':'https://opensource.org/licenses/MIT','isAccessibleForFree':True,'offers':{'@type':'Offer','price':'0','priceCurrency':'USD'},'url':SITE,'downloadUrl':GH+'/releases/latest','sameAs':[GH],'image':SITE+'og.jpg','screenshot':SITE+'img/agents.webp','author':{'@type':'Person','name':'Bipul Nath','url':'https://github.com/bipul0525'},
+app={'@type':'SoftwareApplication','@id':SITE+'#app','name':'DeviceTally','description':'Free, open-source menu-bar app that shows what your coding agents actually did: whether tests ran after the last edit and passed, uncommitted files, stuck agents, and daily quality signals for Claude Code.','applicationCategory':'DeveloperApplication','operatingSystem':'macOS, Windows, Linux','license':'https://opensource.org/licenses/MIT','isAccessibleForFree':True,'offers':{'@type':'Offer','price':'0','priceCurrency':'USD'},'url':SITE,'downloadUrl':SITE+'#install','sameAs':[GH],'image':SITE+'og.jpg','screenshot':SITE+'img/agents.webp','author':{'@type':'Person','name':'Bipul Nath','url':'https://bipul.site/','sameAs':['https://github.com/bipul0525']},
 'featureList':['Shows whether tests ran after the last edit and passed','Alerts for stuck agents and two agents editing the same file','Daily quality signals with Claude Code version changes marked','Allow or deny permission prompts from a card or a phone','Tell an agent what to do next from Telegram','5-hour and weekly plan limits with a forecast','Token usage and cost by project, model and computer']}
 ld={'@context':'https://schema.org','@graph':[{'@type':'WebSite','@id':SITE+'#site','url':SITE,'name':'DeviceTally','inLanguage':'en'},app,{'@type':'FAQPage','@id':SITE+'#faq','mainEntity':[{'@type':'Question','name':q,'acceptedAnswer':{'@type':'Answer','text':a}} for q,a in faq]}]}
 T='DeviceTally: see if Claude Code really ran the tests'
 D='Free menu-bar app for Claude Code. When an agent says done, see whether the tests ran after the last edit, what isn’t committed and which agent is stuck.'
 e=html.escape
-def cmd(id,c,hint,hidden=False):
-    return f'<div class="cmd" role="tabpanel" id="{id}" {"hidden" if hidden else ""}><div class="row"><code tabindex="0">{e(c)}</code><button type="button" class="copy" data-copy="{e(c)}">Copy</button></div><p class="hint">{hint}</p></div>'
+def row(c): return f'<div class="row"><code tabindex="0">{e(c)}</code><button type="button" class="copy" data-copy="{e(c)}">Copy</button></div>'
+ICON='<svg viewBox="0 0 16 16" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8"/></svg>'
 def notice(kind,title,time,l1,l2):
     return f'<div class="notice {kind}" role="img" aria-label="Sample notice: {e(l1)}. {e(l2)}"><span class="nt"><img src="/favicon.png" alt="" width="22" height="22">{title}<i>{time}</i></span><span class="nb"><b class="dot"></b><span><strong>{l1}</strong>{l2}</span></span></div>'
 def table():
@@ -57,7 +58,7 @@ page=f'''<!doctype html>
 <a class="skip" href="#install">Skip to install</a>
 <header class="bar">
   <a class="brand" href="/"><img src="/favicon.png" alt="" width="34" height="34">DeviceTally</a>
-  <nav aria-label="Main"><a href="#answer">From your phone</a><a href="#quality">Quality</a><a href="#faq">Questions</a><a href="{GH}">GitHub</a><a class="pill" href="#install">Install</a></nav>
+  <nav aria-label="Main"><a href="#answer">From your phone</a><a href="#quality">Quality</a><a href="#faq">Questions</a><a class="gh" href="{GH}" aria-label="DeviceTally on GitHub" title="GitHub">{ICON}</a><a class="pill" href="#install">Install</a></nav>
 </header>
 <main>
 <section class="story" aria-label="What DeviceTally tells you">
@@ -68,7 +69,7 @@ page=f'''<!doctype html>
       <div class="step on">
         <h1>Your agent says done. See&nbsp;the&nbsp;proof.</h1>
         <p>DeviceTally is a free menu-bar app that checks what Claude Code actually did: whether the tests ran after the last edit, what isn’t committed, and which agent is stuck.</p>
-        <div class="acts"><a class="btn" href="#install">Install DeviceTally</a><a class="btn ghost" href="{GH}">View the source</a></div>
+        <div class="acts"><a class="btn" href="#install">Install DeviceTally</a><a class="btn ghost icon" href="{GH}">{ICON} GitHub</a></div>
         <p class="small">macOS, Windows and Linux. No account.</p>
       </div>
       <div class="step">
@@ -134,13 +135,37 @@ page=f'''<!doctype html>
 </section>
 
 <section class="install" id="install"><div class="wrap">
-  <h2>Install it in one line</h2>
-  <p>Then open DeviceTally and choose <b>Just this computer</b>.</p>
-  <div class="tabs" role="tablist" aria-label="Your system"><button type="button" role="tab" aria-selected="true" aria-controls="c-mac">macOS and Linux</button><button type="button" role="tab" aria-selected="false" aria-controls="c-win">Windows</button><button type="button" role="tab" aria-selected="false" aria-controls="c-brew">Homebrew</button></div>
-  {cmd('c-mac',MAC,'Paste it into Terminal. It checks the download, installs the app and opens it.')}
-  {cmd('c-win',WIN,'Paste it into PowerShell.',True)}
-  {cmd('c-brew',BREW,'macOS only. If Homebrew asks you to trust the tap, run <code>brew trust bipul0525/devicetally</code> and try again.',True)}
-  <p class="small">Prefer a file? <a href="{GH}/releases/latest">Installers for every system</a>. Curious what the script does? <a href="{GH}/blob/main/scripts/install-app.sh">Read it first</a>.</p>
+  <h2>Install DeviceTally</h2>
+  <p>Free, and always the newest version.</p>
+  <div class="tabs" role="tablist" aria-label="Your system"><button type="button" role="tab" aria-selected="true" aria-controls="c-mac">Mac</button><button type="button" role="tab" aria-selected="false" aria-controls="c-win">Windows</button><button type="button" role="tab" aria-selected="false" aria-controls="c-linux">Linux</button></div>
+  <div class="how" role="tabpanel" id="c-mac">
+    <div class="files"><a class="btn" href="/get/mac-apple-silicon" download>Download for Apple silicon</a><a class="btn ghost" href="/get/mac-intel" download>Download for Intel</a><span class="small">M1 or newer is Apple silicon. Not sure? Apple menu, About This Mac.</span></div>
+    <ol>
+      <li><h3>Drag it into Applications</h3><p>Open the downloaded .dmg and drag DeviceTally into the Applications folder. Don’t open it yet.</p></li>
+      <li><h3>Paste this line into Terminal</h3>{row(XATTR)}<p>Press <b>Command</b> and <b>Space</b>, type Terminal, press Return, then paste the line and press Return again. It prints nothing when it works.</p></li>
+      <li><h3>Open DeviceTally</h3><p>Choose <b>Just this computer</b>, and you’re set.</p></li>
+    </ol>
+    <aside><h3>Why does macOS say it’s damaged?</h3><p>It isn’t. macOS marks everything you download, and refuses marked apps that Apple hasn’t checked. That check needs a paid Apple developer account, which this free project doesn’t have.</p><p>The line removes that mark from DeviceTally only. If you already saw the message, click <b>Done</b> or <b>Cancel</b>, not <b>Move to Bin</b>, then paste the line.</p></aside>
+    <div class="alt"><h3>Or let Terminal do all of it</h3><p>This downloads, checks, installs and opens it. You won’t see the message.</p>{row(MAC)}<details><summary>I use Homebrew</summary>{row(BREW)}<p>If Homebrew asks you to trust the tap, run <code>brew trust bipul0525/devicetally</code> and try again.</p></details></div>
+  </div>
+  <div class="how" role="tabpanel" id="c-win" hidden>
+    <div class="files"><a class="btn" href="/get/windows" download>Download for Windows</a><a class="btn ghost" href="/get/windows-arm" download>Windows on ARM</a></div>
+    <ol>
+      <li><h3>Run the installer</h3><p>Open the downloaded .exe file.</p></li>
+      <li><h3>If a blue window warns you</h3><p>Click <b>More info</b>, then <b>Run anyway</b>.</p></li>
+      <li><h3>Open DeviceTally</h3><p>Choose <b>Just this computer</b>, and you’re set.</p></li>
+    </ol>
+    <aside><h3>Why does Windows warn me?</h3><p>SmartScreen warns about apps without a paid publisher certificate. This free project doesn’t have one.</p></aside>
+    <div class="alt"><h3>Or use PowerShell</h3>{row(WIN)}</div>
+  </div>
+  <div class="how" role="tabpanel" id="c-linux" hidden>
+    <div class="files"><a class="btn" href="/get/appimage" download>Download AppImage</a><a class="btn ghost" href="/get/deb" download>.deb</a><a class="btn ghost" href="/get/rpm" download>.rpm</a><a class="btn ghost" href="/get/appimage-arm" download>AppImage for ARM</a></div>
+    <ol>
+      <li><h3>Make the AppImage runnable</h3>{row('chmod +x ~/Downloads/DeviceTally_*.AppImage')}<p>With the .deb or .rpm, install it with your package manager instead.</p></li>
+      <li><h3>Open DeviceTally</h3><p>Choose <b>Just this computer</b>, and you’re set.</p></li>
+    </ol>
+    <div class="alt"><h3>Or let the terminal do all of it</h3>{row(MAC)}</div>
+  </div>
 </div></section>
 
 <section class="wrap" id="compare"><h2>How it compares</h2>
@@ -152,13 +177,13 @@ page=f'''<!doctype html>
   {''.join(f'<details><summary>{e(q)}</summary><p>{e(a)}</p></details>' for q,a in faq)}
 </section>
 </main>
-<footer><div class="wrap"><p><b>DeviceTally</b> is open source under the MIT license, made by <a href="https://github.com/bipul0525">Bipul Nath</a>. It is independent, and not affiliated with Anthropic, OpenAI or Cloudflare.</p>
-<nav aria-label="Footer"><a href="{GH}">GitHub</a><a href="{GH}/blob/main/CHANGELOG.md">Changelog</a><a href="{GH}/blob/main/docs/privacy.md">Privacy</a><a href="{GH}/issues">Report a problem</a></nav></div></footer>
+<footer><div class="wrap"><p><b>DeviceTally</b> is open source under the MIT license, made by <a href="https://bipul.site/">Bipul Nath</a>. It is independent, and not affiliated with Anthropic, OpenAI or Cloudflare.</p>
+<nav aria-label="Footer"><a href="https://bipul.site/">bipul.site</a><a class="gh" href="{GH}" aria-label="DeviceTally on GitHub" title="GitHub">{ICON}</a><a href="{GH}/blob/main/CHANGELOG.md">Changelog</a><a href="{GH}/blob/main/docs/privacy.md">Privacy</a><a href="{GH}/issues">Report a problem</a></nav></div></footer>
 </body></html>
 '''
 open('public/index.html','w').write(page)
 open('public/404.html','w').write(f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Page not found | DeviceTally</title><meta name="robots" content="noindex"><link rel="icon" href="/favicon.png"><link rel="stylesheet" href="/style.css"></head><body><main class="lost"><img src="/img/icon.png" alt="" width="120" height="120"><h1>This one wandered off.</h1><p>There is no page at this address.</p><a class="btn" href="/">Go to the start page</a></main></body></html>')
-open('public/robots.txt','w').write(f'User-agent: *\nAllow: /\n\nSitemap: {SITE}sitemap.xml\n')
+open('public/robots.txt','w').write(f'User-agent: *\nAllow: /\nDisallow: /get/\n\nSitemap: {SITE}sitemap.xml\n')
 import datetime
 open('public/sitemap.xml','w').write(f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>{SITE}</loc><lastmod>{datetime.date.today()}</lastmod></url></urlset>\n')
 open('public/llms.txt','w').write(f'# DeviceTally\n\n> {D}\n\nInstall (macOS, Linux): {MAC}\nInstall (Windows, PowerShell): {WIN}\nSource (MIT): {GH}\n\n'+'## Links\n\n- [Source and README]('+GH+'): install, settings, self-hosting\n- [Changelog]('+GH+'/blob/main/CHANGELOG.md): what each version changed\n- [Privacy]('+GH+'/blob/main/docs/privacy.md): what is read, and what leaves the computer\n\n'+'\n\n'.join(f'## {q}\n\n{a}' for q,a in faq)+'\n')

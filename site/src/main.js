@@ -50,7 +50,8 @@ tabs.forEach((t, i) => {
   t.addEventListener('click', () => pick(t))
   t.addEventListener('keydown', (e) => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { const n = tabs[(i + d + tabs.length) % tabs.length]; pick(n); n.focus() } })
 })
-pick(/Windows/.test(navigator.userAgent) ? tabs[1] : tabs[0])
+const ua = navigator.userAgent
+pick(/Windows/.test(ua) ? tabs[1] : /Linux|X11/.test(ua) && !/Android/.test(ua) ? tabs[2] : tabs[0])
 
 $$('.copy').forEach((b) => b.addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = 'Copied' }

@@ -1,9 +1,10 @@
 {
   // The landing page. Separate from ../worker, which is each person's own server.
   "name": "devicetally-site",
+  "main": "src/get.js",
   "compatibility_date": "2026-12-01",
   "workers_dev": false,
   "preview_urls": false,
-  "assets": { "directory": "./public", "not_found_handling": "404-page" },
+  "assets": { "directory": "./public", "binding": "ASSETS", "not_found_handling": "404-page", "run_worker_first": ["/get/*"] },
   "routes": [{ "pattern": "devicetally.bipul.site", "custom_domain": true }]
 }
