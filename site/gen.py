@@ -177,8 +177,19 @@ page=f'''<!doctype html>
   {''.join(f'<details><summary>{e(q)}</summary><p>{e(a)}</p></details>' for q,a in faq)}
 </section>
 </main>
-<footer><div class="wrap"><p><b>DeviceTally</b> is open source under the MIT license, made by <a href="https://bipul.site/">Bipul Nath</a>. It is independent, and not affiliated with Anthropic, OpenAI or Cloudflare.</p>
-<nav aria-label="Footer"><a href="https://bipul.site/">bipul.site</a><a class="gh" href="{GH}" aria-label="DeviceTally on GitHub" title="GitHub">{ICON}</a><a href="{GH}/blob/main/CHANGELOG.md">Changelog</a><a href="{GH}/blob/main/docs/privacy.md">Privacy</a><a href="{GH}/issues">Report a problem</a></nav></div></footer>
+<footer>
+  <picture><source media="(max-width: 860px)" srcset="/img/night-tall.webp"><img class="asleep" src="/img/night.webp" alt="The flock asleep on the hill under the stars" width="2000" height="1000" loading="lazy"></picture>
+  <div class="wrap">
+    <div class="bye"><h2>Get some sleep. You’ll know when it’s really done.</h2><div class="acts"><a class="btn" href="#install">Install DeviceTally</a><a class="btn ghost icon" href="{GH}">{ICON} GitHub</a></div></div>
+    <div class="ends">
+      <div class="made"><a class="brand" href="/"><img src="/favicon.png" alt="" width="34" height="34">DeviceTally</a><p>Free and open source, made by <a href="https://bipul.site/">Bipul Nath</a>.</p></div>
+      <nav aria-label="On this page"><h3>On this page</h3><a href="#answer">From your phone</a><a href="#quality">Quality</a><a href="#compare">How it compares</a><a href="#faq">Questions</a></nav>
+      <nav aria-label="Project"><h3>Project</h3><a href="{GH}/blob/main/CHANGELOG.md">Changelog</a><a href="{GH}/blob/main/docs/privacy.md">Privacy</a><a href="{GH}/issues">Report a problem</a><a href="{GH}/blob/main/LICENSE">MIT license</a></nav>
+      <nav aria-label="Maker"><h3>Maker</h3><a href="https://bipul.site/">bipul.site</a><a href="https://github.com/bipul0525">More on GitHub</a></nav>
+    </div>
+    <p class="fine">Independent project, not affiliated with Anthropic, OpenAI or Cloudflare.</p>
+  </div>
+</footer>
 </body></html>
 '''
 open('public/index.html','w').write(page)

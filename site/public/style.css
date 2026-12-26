@@ -95,10 +95,21 @@ details { border-top: 1px solid var(--line) } details:last-child { border-bottom
 summary { cursor: pointer; font-size: 1.28rem; font-weight: 600; line-height: 1.3; padding: 20px 40px 20px 0; list-style: none; position: relative } summary::-webkit-details-marker { display: none }
 summary::after { content: '+'; position: absolute; right: 6px; top: 14px; font-size: 1.7rem; font-weight: 400 } [open] > summary::after { content: '–' }
 details p { color: var(--soft); max-width: 66ch; padding-bottom: 8px }
-footer { background: var(--night); color: #d5def2; padding: 48px 0; font-size: 1rem } footer .wrap { display: flex; flex-wrap: wrap; gap: 20px 60px; justify-content: space-between } footer p { max-width: 54ch; margin: 0 } footer nav { align-items: center; align-self: start; display: flex; flex-wrap: wrap; gap: 8px 24px }
+footer { position: relative; overflow: hidden; background: #0f1a38; color: #d5def2 }
+.asleep { position: absolute; inset: 0 0 auto; width: 100%; height: clamp(560px, 50vw, 820px); object-fit: cover; object-position: 70% 50%; -webkit-mask: linear-gradient(#000 62%, transparent); mask: linear-gradient(#000 62%, transparent) }
+footer .wrap { position: relative }
+.bye { min-height: clamp(500px, 44vw, 720px); display: flex; flex-direction: column; justify-content: center; align-items: start; color: #fff } .bye h2 { max-width: 11em }
+.bye .ghost { background: rgb(255 255 255 / .16) } .bye .ghost:hover { background: rgb(255 255 255 / .28) }
+.ends { display: grid; grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr)); gap: 40px; padding-block: 44px 36px; border-top: 1px solid rgb(213 222 242 / .2) }
+.made p { margin: 14px 0 0; max-width: 24em } .made .brand { color: #fff }
+.ends nav { display: grid; gap: 10px; align-content: start } .ends nav a { text-decoration: none; justify-self: start } .ends nav a:hover { text-decoration: underline }
+.ends h3 { font: 700 1.1rem/1.2 Gabarito, system-ui, sans-serif; color: #fff; margin: 0 0 4px }
+.fine { font-size: .9rem; color: #a9b6d3; margin: 0; padding-bottom: 36px }
 .lost { min-height: 100svh; display: grid; place-content: center; justify-items: center; text-align: center; background: var(--sky); color: #fff; padding: 24px }
 
 @media (max-width: 860px) {
+  .asleep { height: 560px; object-position: 50% 50% } .bye { min-height: 620px; justify-content: end; padding-bottom: 44px }
+  .ends { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px 24px } .made { grid-column: 1 / -1 }
   body { font-size: 17px }
   .bar nav a:not(.pill, .gh) { display: none }
   .how { grid-template-columns: minmax(0, 1fr) } .how li { padding-left: 52px } .files .btn { flex: 1 1 100%; text-align: center }
