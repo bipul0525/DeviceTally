@@ -55,17 +55,34 @@ if (live) {
   if (document.readyState === 'complete') soon(); else addEventListener('load', soon)
 }
 
-const tabs = $$('[role=tab]')
-const pick = (t) => tabs.forEach((x) => { const on = x === t; x.setAttribute('aria-selected', on); x.tabIndex = on ? 0 : -1; $('#' + x.getAttribute('aria-controls')).hidden = !on })
-tabs.forEach((t, i) => {
-  t.addEventListener('click', () => pick(t))
-  t.addEventListener('keydown', (e) => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { const n = tabs[(i + d + tabs.length) % tabs.length]; pick(n); n.focus() } })
-})
-const ua = navigator.userAgent
-pick(/Windows/.test(ua) ? tabs[1] : /Linux|X11/.test(ua) && !/Android/.test(ua) ? tabs[2] : tabs[0])
+const pick = (tabs, t) => tabs.forEach((x) => { const on = x === t; x.setAttribute('aria-selected', on); x.tabIndex = on ? 0 : -1; $('#' + x.getAttribute('aria-controls')).hidden = !on })
+for (const list of $$('[role=tablist]')) {
+  const tabs = $$('[role=tab]', list)
+  pick(tabs, tabs[0])
+  tabs.forEach((t, i) => {
+  t.addEventListener('click', () => pick(tabs, t))
+  t.addEventListener('keydown', (e) => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { const n = tabs[(i + d + tabs.length) % tabs.length]; pick(tabs, n); n.focus() } })
+  })
+}
+const ua = navigator.userAgent, tabs = $$('.tabs [role=tab]')
+pick(tabs, /Windows/.test(ua) ? tabs[1] : /Linux|X11/.test(ua) && !/Android/.test(ua) ? tabs[2] : tabs[0])
 
 $$('.copy').forEach((b) => b.addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = 'Copied' }
   catch { getSelection().selectAllChildren(b.previousElementSibling); b.textContent = 'Press copy' }
   setTimeout(() => { b.textContent = 'Copy' }, 1800)
+}))
+
+// Two small sounds, made here: the app plays the system's own, which are not ours to hand out.
+let audio
+const NOTES = { done: [[1319, 0, 1.1], [1976, 0.02, 0.7], [2637, 0.03, 0.4]], wait: [[880, 0, 0.35], [1175, 0.16, 0.7]] }
+$$('.play').forEach((b) => b.addEventListener('click', () => {
+  audio ??= new AudioContext(); audio.resume()
+  for (const [hz, at, long] of NOTES[b.dataset.sound]) {
+    const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + 0.02 + at
+    o.frequency.value = hz
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.13, t + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, t + long)
+    o.connect(g).connect(audio.destination); o.start(t); o.stop(t + long)
+  }
+  b.classList.remove('rung'); void b.offsetWidth; b.classList.add('rung')
 }))

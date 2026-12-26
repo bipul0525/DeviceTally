@@ -1,11 +1,13 @@
 import json,html
+HEIGHTS={'agent':546,'tokens':604,'cpu':462,'net':384,'battery':278}
 SITE='https://devicetally.bipul.site/'; GH='https://github.com/bipul0525/DeviceTally'; RAW='https://raw.githubusercontent.com/bipul0525/devicetally/main/scripts/'
 MAC=f'curl -fsSL {RAW}install-app.sh | sh'; WIN=f'irm {RAW}install-app.ps1 | iex'
 BREW='brew tap bipul0525/devicetally https://github.com/bipul0525/devicetally && brew install --cask bipul0525/devicetally/devicetally'
 XATTR='xattr -dr com.apple.quarantine /Applications/DeviceTally.app'
 faq=[
 ('How do I know Claude Code really ran the tests before saying done?','DeviceTally reads the session’s transcript on your computer when a task ends. The notice says tests passed (a test command ran after the last edit and passed), tests failed, or tests ran before more edits, and how many files are not committed. It reports what happened. It does not judge whether the code is right.'),
-('How do I get a notification when Claude Code is done or needs me?','The menu-bar or tray icon turns while Claude Code works, shows ! when it needs you and a check when it is done. A notice names the prompt, how long it took and whether the tests passed. The same alerts can go to Telegram, ntfy, Slack, Discord or any webhook.'),
+('How do I get a notification when Claude Code is done or needs me?','The menu-bar or tray icon turns while Claude Code works, shows ! when it needs you and a check when it is done. A notice names the prompt, how long it took and whether the tests passed, with one sound for done and another for needs you. The same alerts can go to Telegram, ntfy, Slack, Discord or any webhook.'),
+('Can I change the sound, or turn it off for one project?','Yes. Pick a sound for done and another for everything else, from the sounds on your computer. Each project can have its own mix of banner, sound and phone, or none, and quiet hours silence them all.'),
 ('Can I answer Claude Code from my phone?','Yes, once you turn it on. Permission prompts go to Telegram or ntfy with Allow and Deny. In Telegram you can also reply to an agent’s message, and it carries on with your reply as its next instruction. Only the chat you set up is listened to, and anyone in that chat can answer, so keep it private.'),
 ('Is Claude Code getting worse, or is it me?','The Quality screen counts six signals a day from your own sessions: tool errors, reads per edit, interrupts, tool calls per prompt, output per reply and compactions. Days when Claude Code changed version are marked. They are signals, not proof, and they stay on your computer.'),
 ('How do I check my Claude Code 5-hour and weekly limits?','DeviceTally shows both, with when each resets and when you will run out at your current pace. It works with Claude Pro and Max plans.'),
@@ -15,7 +17,7 @@ faq=[
 ('Is it free?','Yes. It is MIT-licensed, with no paid tier. Sharing one view between several computers runs on Cloudflare’s free plan or your own server.'),
 ]
 app={'@type':'SoftwareApplication','@id':SITE+'#app','name':'DeviceTally','description':'Free, open-source menu-bar app that shows what your coding agents actually did: whether tests ran after the last edit and passed, uncommitted files, stuck agents, and daily quality signals for Claude Code.','applicationCategory':'DeveloperApplication','operatingSystem':'macOS, Windows, Linux','license':'https://opensource.org/licenses/MIT','isAccessibleForFree':True,'offers':{'@type':'Offer','price':'0','priceCurrency':'USD'},'url':SITE,'downloadUrl':SITE+'#install','sameAs':[GH],'image':SITE+'og.jpg','screenshot':SITE+'img/agents.webp','author':{'@type':'Person','name':'Bipul Nath','url':'https://bipul.site/','sameAs':['https://github.com/bipul0525']},
-'featureList':['Shows whether tests ran after the last edit and passed','Alerts for stuck agents and two agents editing the same file','Daily quality signals with Claude Code version changes marked','Allow or deny permission prompts from a card or a phone','Tell an agent what to do next from Telegram','5-hour and weekly plan limits with a forecast','Token usage and cost by project, model and computer']}
+'featureList':['Shows whether tests ran after the last edit and passed','Alerts for stuck agents and two agents editing the same file','A sound for done and another for needs you, set per project, with quiet hours','Menu-bar items for agents, plan limits, CPU, memory, network, disk and battery','Daily quality signals with Claude Code version changes marked','Allow or deny permission prompts from a card or a phone','Tell an agent what to do next from Telegram','5-hour and weekly plan limits with a forecast','Token usage and cost by project, model and computer']}
 ld={'@context':'https://schema.org','@graph':[{'@type':'WebSite','@id':SITE+'#site','url':SITE,'name':'DeviceTally','inLanguage':'en'},app,{'@type':'FAQPage','@id':SITE+'#faq','mainEntity':[{'@type':'Question','name':q,'acceptedAnswer':{'@type':'Answer','text':a}} for q,a in faq]}]}
 T='DeviceTally: see if Claude Code really ran the tests'
 D='Free menu-bar app for Claude Code. When an agent says done, see whether the tests ran after the last edit, what isn’t committed and which agent is stuck.'
@@ -28,6 +30,21 @@ def table():
     rows=[('Were the tests run after the last edit?',1,0,0),('Quality signals over time',1,0,0),('Alerts for stuck agents',1,0,0),('History across several computers',1,0,0),('Which agent is working, waiting or done',1,0,1),('Plan limits with a forecast',1,1,'Limits only'),('Tokens and cost',1,1,1)]
     c=lambda x: '<td class="y">Yes</td>' if x==1 else '<td class="n">No</td>' if x==0 else f'<td>{x}</td>'
     return ''.join(f'<tr><th scope="row">{a}</th>{c(b)}{c(d)}{c(f)}</tr>' for a,b,d,f in rows)
+def play(kind,sound,title,l1,l2):
+    return f'<button type="button" class="notice {kind} play" data-sound="{sound}"><span class="nt"><img src="/favicon.png" alt="" width="22" height="22">{title}<i>{SPEAKER} Play</i></span><span class="nb"><b class="dot"></b><span><strong>{l1}</strong>{l2}</span></span></button>'
+SPEAKER='<svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6.2h2.5L9 3.5v9L5.5 9.8H3z"/><path d="M11.2 6a3 3 0 0 1 0 4M13 4.2a5.6 5.6 0 0 1 0 7.6"/></svg>'
+# The menu bar on the page: key, what the item shows, its name, heading, words, picture height at 380 wide, picture text.
+ITEMS=[
+('agent','<b class="bang">!</b>','Agents','Who is working, who is waiting','The icon turns while agents work. As soon as one needs you, it shows this ! instead. Its panel lists each one with its context, and what finished today.',HEIGHTS['agent'],'Agents panel: one working, one needs you, five done today, with a list of finished tasks'),
+('tokens','5H 62%','Plan limit','Will the limit last?','Your 5-hour and weekly Claude limits against an even pace, with today’s tokens and what they would cost at API prices.',HEIGHTS['tokens'],'Usage panel: 81 million tokens today, 5-hour limit at 62%, weekly limit at 71%'),
+('cpu','CPU 32%','CPU','What is making the fan spin','Load, temperature and the processes behind them. Memory has a panel like it.',HEIGHTS['cpu'],'CPU panel: 32% load, 58 degrees, and the top processes'),
+('net','↑ 71K ↓ 520K','Network','Is it the <span class="nb1">Wi-Fi</span> or the agent?','Upload and download as they happen, and a connection check with its delay and every failed try.',HEIGHTS['net'],'Network panel: download and upload speed, and connection checks'),
+('battery','<b class="batt"></b>78%','Battery','How long you have left','Time left, battery health, charge cycles and how much power the Mac is drawing.',HEIGHTS['battery'],'Battery panel: 4 hours 25 minutes left, 91% health, 212 cycles'),
+]
+def menubar():
+    tabs=''.join(f'<button type="button" role="tab" id="m-{k}" aria-label="{e(n)}" aria-selected="{"true" if i==0 else "false"}" aria-controls="p-{k}">{shown}</button>' for i,(k,shown,n,*_) in enumerate(ITEMS))
+    panels=''.join(f'<div class="pane" role="tabpanel" id="p-{k}" aria-labelledby="m-{k}"{"" if i==0 else " hidden"}><div><h3>{h}</h3><p>{w}</p></div><img src="/img/panel-{k}.webp" alt="{e(alt)}" width="760" height="{2*ht}" loading="lazy"></div>' for i,(k,_,n,h,w,ht,alt) in enumerate(ITEMS))
+    return f'<div class="desk"><div class="mbar"><span class="app" aria-hidden="true"><b>Finder</b><span>File</span><span>Edit</span><span>View</span></span><div role="tablist" aria-label="Menu-bar items">{tabs}</div></div>{panels}</div>'
 page=f'''<!doctype html>
 <html lang="en">
 <head>
@@ -58,7 +75,7 @@ page=f'''<!doctype html>
 <a class="skip" href="#install">Skip to install</a>
 <header class="bar">
   <a class="brand" href="/"><img src="/favicon.png" alt="" width="34" height="34">DeviceTally</a>
-  <nav aria-label="Main"><a href="#answer">From your phone</a><a href="#quality">Quality</a><a href="#faq">Questions</a><a class="gh" href="{GH}" aria-label="DeviceTally on GitHub" title="GitHub">{ICON}</a><a class="pill" href="#install">Install</a></nav>
+  <nav aria-label="Main"><a href="#alerts">Alerts</a><a href="#answer">From your phone</a><a href="#quality">Quality</a><a href="#menubar">Menu bar</a><a href="#faq">Questions</a><a class="gh" href="{GH}" aria-label="DeviceTally on GitHub" title="GitHub">{ICON}</a><a class="pill" href="#install">Install</a></nav>
 </header>
 <main>
 <section class="story" aria-label="What DeviceTally tells you">
@@ -103,6 +120,17 @@ page=f'''<!doctype html>
   <img class="shot" src="/img/agents.webp" alt="DeviceTally’s Agents screen: mobile needs you, api is running npm test, and two agents have stopped and are ready for a next step" width="1600" height="1025" loading="lazy">
 </section>
 
+<section class="wrap" id="alerts">
+  <div class="split rev">
+    <div class="txt"><h2>Done, or needs you? You’ll hear which.</h2>
+    <p>One sound means an agent is done. Another means it needs you. Pick both from the sounds on your computer.</p>
+    <p>Each project gets its own mix of banner, sound and phone. Quiet hours silence them all.</p></div>
+    <div class="plays">{play('ok','done','Done','Claude Code finished · api','Fix the flaky login test · tests passed')}{play('warn','wait','Needs you','Claude Code needs you · mobile','A question about the camera permission')}
+    <p class="small">Press one to hear it. These two sounds were made for this page; the app plays your system’s own, Glass and Ping on a Mac.</p></div>
+  </div>
+  <picture><source media="(max-width: 860px)" srcset="/img/alerts-tall.webp" width="780" height="548"><img class="shot route" src="/img/alerts.webp" alt="The Alerts screen: for each project, a banner, a sound and a phone alert can be switched on or off for done, needs you, long task and plan limit" width="1466" height="548" loading="lazy"></picture>
+</section>
+
 <section class="phone" id="answer"><div class="wrap split rev">
   <div class="txt"><h2>Answer from the sofa</h2>
   <p>Connect a Telegram chat and each agent reports there. Reply to its message and it carries on with what you wrote.</p>
@@ -123,6 +151,13 @@ page=f'''<!doctype html>
   <img class="shot" src="/img/quality.webp" alt="The Quality screen: tool errors went from 3.1% to 6.5% after Claude Code changed version, while reads per edit stayed level" width="1600" height="1025" loading="lazy">
 </section>
 
+<section class="wrap" id="menubar">
+  <div class="lead"><h2>The rest of your menu bar, too</h2>
+  <p>Agents, limits, tokens, CPU, temperature, memory, network, disk, battery and a clock. Show the ones you want, or fold them into one. Press an item to open its panel.</p></div>
+  {menubar()}
+  <p class="small note">On a Mac you also set each item’s label, size, colour, font and order. On Windows the numbers show when you point at the tray icon, and on Linux beside it.</p>
+</section>
+
 <section class="wrap more"><h2>Also in the box</h2>
   <dl>
     <div><dt>Plan limits, with a forecast</dt><dd>Your 5-hour and weekly Claude limits, and when you’ll run out at this pace.</dd></div>
@@ -130,6 +165,8 @@ page=f'''<!doctype html>
     <div><dt>Fewer permission prompts</dt><dd>See which safe prompts keep interrupting you and always allow them in one click. Risky commands are never offered.</dd></div>
     <div><dt>All your computers</dt><dd>One view across machines, on your own free Cloudflare account or any Docker host.</dd></div>
     <div><dt>Notices from the notch</dt><dd>On a Mac with a notch, they grow out of it, over full-screen apps too. Elsewhere they show at the top of the screen.</dd></div>
+    <div><dt>Free up disk space</dt><dd>See what Xcode, npm, Cargo, Ollama models and other caches use, and what is safe to remove. You see the list before anything moves to the Bin.</dd></div>
+    <div><dt>Long commands, too</dt><dd>A notice when a build or test run of 30 seconds or more ends, and whether it failed. Off until you turn it on, for zsh.</dd></div>
     <div><dt>Works in a terminal</dt><dd><code>devicetally agents</code>, <code>drift</code> and <code>usage</code>, with <code>--json</code> for scripts.</dd></div>
   </dl>
 </section>
@@ -183,7 +220,7 @@ page=f'''<!doctype html>
     <div class="bye"><h2>Get some sleep. You’ll know when it’s really done.</h2><div class="acts"><a class="btn" href="#install">Install DeviceTally</a><a class="btn ghost icon" href="{GH}">{ICON} GitHub</a></div></div>
     <div class="ends">
       <div class="made"><a class="brand" href="/"><img src="/favicon.png" alt="" width="34" height="34">DeviceTally</a><p>Free and open source, made by <a href="https://bipul.site/">Bipul Nath</a>.</p></div>
-      <nav aria-label="On this page"><h3>On this page</h3><a href="#answer">From your phone</a><a href="#quality">Quality</a><a href="#compare">How it compares</a><a href="#faq">Questions</a></nav>
+      <nav aria-label="On this page"><h3>On this page</h3><a href="#alerts">Alerts</a><a href="#answer">From your phone</a><a href="#quality">Quality</a><a href="#menubar">Menu bar</a><a href="#compare">How it compares</a><a href="#faq">Questions</a></nav>
       <nav aria-label="Project"><h3>Project</h3><a href="{GH}/blob/main/CHANGELOG.md">Changelog</a><a href="{GH}/blob/main/docs/privacy.md">Privacy</a><a href="{GH}/issues">Report a problem</a><a href="{GH}/blob/main/LICENSE">MIT license</a></nav>
       <nav aria-label="Maker"><h3>Maker</h3><a href="https://bipul.site/">bipul.site</a><a href="https://github.com/bipul0525">More on GitHub</a></nav>
     </div>

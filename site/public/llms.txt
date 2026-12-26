@@ -18,7 +18,11 @@ DeviceTally reads the session’s transcript on your computer when a task ends. 
 
 ## How do I get a notification when Claude Code is done or needs me?
 
-The menu-bar or tray icon turns while Claude Code works, shows ! when it needs you and a check when it is done. A notice names the prompt, how long it took and whether the tests passed. The same alerts can go to Telegram, ntfy, Slack, Discord or any webhook.
+The menu-bar or tray icon turns while Claude Code works, shows ! when it needs you and a check when it is done. A notice names the prompt, how long it took and whether the tests passed, with one sound for done and another for needs you. The same alerts can go to Telegram, ntfy, Slack, Discord or any webhook.
+
+## Can I change the sound, or turn it off for one project?
+
+Yes. Pick a sound for done and another for everything else, from the sounds on your computer. Each project can have its own mix of banner, sound and phone, or none, and quiet hours silence them all.
 
 ## Can I answer Claude Code from my phone?
 
