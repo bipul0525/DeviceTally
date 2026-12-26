@@ -11,6 +11,8 @@
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-lightgrey"></a>
 </p>
 
+<p align="center"><a href="https://devicetally.bipul.site/"><b>devicetally.bipul.site</b></a></p>
+
 <p align="center"><b>A free, open-source menu-bar app that shows what your coding agent actually did:</b> whether the tests ran after the last edit and passed, what is still uncommitted, which agent is stuck, and daily signals of whether the model is getting worse.<br>
 One command, no account, nothing leaves your computer. Claude Code first; it also counts usage for Codex, OpenCode and Kimi.</p>
 

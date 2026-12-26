@@ -6,6 +6,7 @@ Self-hosted, multi-device usage tracker for Claude Code and other AI coding tool
 - `agent/`: Go agent (single binary). Tests: `cd agent && go test ./...`
 - `worker/`: Cloudflare Worker (Hono, TypeScript) + D1 `migrations/`. Tests: `cd worker && npm test`
 - `app/`: Tauri menu-bar / tray app with the main window (Preact + TS, Rust). Tests: `cd app/src-tauri && cargo test`. Build: `cd app && npm run app`. The web dashboard was removed (2026-10-03); the Worker is API-only.
+- `site/`: the landing page, devicetally.bipul.site (`gen.py` holds the words, `src/` the 3D flock). Build and deploy from a copy outside ~/Desktop: `npm run deploy`. `docs/index.html` only redirects there.
 - `scripts/`: install.sh / install.ps1 (served by the Worker)
 - `fixtures/`: scrubbed sample transcripts; `fixtures/project-key.json` is shared by Go and TS tests
 

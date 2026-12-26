@@ -1,0 +1,165 @@
+import json,html
+SITE='https://devicetally.bipul.site/'; GH='https://github.com/bipul0525/DeviceTally'; RAW='https://raw.githubusercontent.com/bipul0525/devicetally/main/scripts/'
+MAC=f'curl -fsSL {RAW}install-app.sh | sh'; WIN=f'irm {RAW}install-app.ps1 | iex'
+BREW='brew tap bipul0525/devicetally https://github.com/bipul0525/devicetally && brew install --cask bipul0525/devicetally/devicetally'
+faq=[
+('How do I know Claude Code really ran the tests before saying done?','DeviceTally reads the session’s transcript on your computer when a task ends. The notice says tests passed (a test command ran after the last edit and passed), tests failed, or tests ran before more edits, and how many files are not committed. It reports what happened. It does not judge whether the code is right.'),
+('How do I get a notification when Claude Code is done or needs me?','The menu-bar or tray icon turns while Claude Code works, shows ! when it needs you and a check when it is done. A notice names the prompt, how long it took and whether the tests passed. The same alerts can go to Telegram, ntfy, Slack, Discord or any webhook.'),
+('Can I answer Claude Code from my phone?','Yes, once you turn it on. Permission prompts go to Telegram or ntfy with Allow and Deny. In Telegram you can also reply to an agent’s message, and it carries on with your reply as its next instruction. Only the chat you set up is listened to, and anyone in that chat can answer, so keep it private.'),
+('Is Claude Code getting worse, or is it me?','The Quality screen counts six signals a day from your own sessions: tool errors, reads per edit, interrupts, tool calls per prompt, output per reply and compactions. Days when Claude Code changed version are marked. They are signals, not proof, and they stay on your computer.'),
+('How do I check my Claude Code 5-hour and weekly limits?','DeviceTally shows both, with when each resets and when you will run out at your current pace. It works with Claude Pro and Max plans.'),
+('Is DeviceTally a ccusage alternative?','It counts cost per model the same way as ccusage. It adds what a usage report can’t: whether a finished task’s tests really ran, quality signals over time, and alerts when an agent is stuck or needs you.'),
+('Does it slow Claude Code down or send my code anywhere?','No. Its hooks write a line to a local file, about 1 ms each. On one computer there is no account, no server and no telemetry. If you turn on phone alerts, those messages go through the service you choose, with secrets taken out first.'),
+('Why does macOS say it can’t verify DeviceTally?','It is not notarized by Apple, because that needs a paid developer account. The install command avoids the message and checks the download against the release’s checksums. Every build also has a public record you can verify with gh attestation verify.'),
+('Is it free?','Yes. It is MIT-licensed, with no paid tier. Sharing one view between several computers runs on Cloudflare’s free plan or your own server.'),
+]
+app={'@type':'SoftwareApplication','@id':SITE+'#app','name':'DeviceTally','description':'Free, open-source menu-bar app that shows what your coding agents actually did: whether tests ran after the last edit and passed, uncommitted files, stuck agents, and daily quality signals for Claude Code.','applicationCategory':'DeveloperApplication','operatingSystem':'macOS, Windows, Linux','license':'https://opensource.org/licenses/MIT','isAccessibleForFree':True,'offers':{'@type':'Offer','price':'0','priceCurrency':'USD'},'url':SITE,'downloadUrl':GH+'/releases/latest','sameAs':[GH],'image':SITE+'og.jpg','screenshot':SITE+'img/agents.webp','author':{'@type':'Person','name':'Bipul Nath','url':'https://github.com/bipul0525'},
+'featureList':['Shows whether tests ran after the last edit and passed','Alerts for stuck agents and two agents editing the same file','Daily quality signals with Claude Code version changes marked','Allow or deny permission prompts from a card or a phone','Tell an agent what to do next from Telegram','5-hour and weekly plan limits with a forecast','Token usage and cost by project, model and computer']}
+ld={'@context':'https://schema.org','@graph':[{'@type':'WebSite','@id':SITE+'#site','url':SITE,'name':'DeviceTally','inLanguage':'en'},app,{'@type':'FAQPage','@id':SITE+'#faq','mainEntity':[{'@type':'Question','name':q,'acceptedAnswer':{'@type':'Answer','text':a}} for q,a in faq]}]}
+T='DeviceTally: see if Claude Code really ran the tests'
+D='Free menu-bar app for Claude Code. When an agent says done, see whether the tests ran after the last edit, what isn’t committed and which agent is stuck.'
+e=html.escape
+def cmd(id,c,hint,hidden=False):
+    return f'<div class="cmd" role="tabpanel" id="{id}" {"hidden" if hidden else ""}><div class="row"><code tabindex="0">{e(c)}</code><button type="button" class="copy" data-copy="{e(c)}">Copy</button></div><p class="hint">{hint}</p></div>'
+def notice(kind,title,time,l1,l2):
+    return f'<div class="notice {kind}" role="img" aria-label="Sample notice: {e(l1)}. {e(l2)}"><span class="nt"><img src="/favicon.png" alt="" width="22" height="22">{title}<i>{time}</i></span><span class="nb"><b class="dot"></b><span><strong>{l1}</strong>{l2}</span></span></div>'
+def table():
+    rows=[('Were the tests run after the last edit?',1,0,0),('Quality signals over time',1,0,0),('Alerts for stuck agents',1,0,0),('History across several computers',1,0,0),('Which agent is working, waiting or done',1,0,1),('Plan limits with a forecast',1,1,'Limits only'),('Tokens and cost',1,1,1)]
+    c=lambda x: '<td class="y">Yes</td>' if x==1 else '<td class="n">No</td>' if x==0 else f'<td>{x}</td>'
+    return ''.join(f'<tr><th scope="row">{a}</th>{c(b)}{c(d)}{c(f)}</tr>' for a,b,d,f in rows)
+page=f'''<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{T}</title>
+<meta name="description" content="{D}">
+<link rel="canonical" href="{SITE}">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<meta name="theme-color" content="#3e6cc0">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="DeviceTally">
+<meta property="og:title" content="Your agent says done. See the proof.">
+<meta property="og:description" content="{D}">
+<meta property="og:url" content="{SITE}">
+<meta property="og:image" content="{SITE}og.jpg">
+<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A flock of 3D sheep, one per coding agent, with ear tags reading tests stale and tests passed">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preload" href="/fonts/gabarito.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/main.js"></script>
+<script type="application/ld+json">{json.dumps(ld,ensure_ascii=False)}</script>
+</head>
+<body>
+<a class="skip" href="#install">Skip to install</a>
+<header class="bar">
+  <a class="brand" href="/"><img src="/favicon.png" alt="" width="34" height="34">DeviceTally</a>
+  <nav aria-label="Main"><a href="#answer">From your phone</a><a href="#quality">Quality</a><a href="#faq">Questions</a><a href="{GH}">GitHub</a><a class="pill" href="#install">Install</a></nav>
+</header>
+<main>
+<section class="story" aria-label="What DeviceTally tells you">
+  <div class="stage">
+    <picture><source media="(max-width: 860px)" srcset="/img/flock-tall.webp"><img class="poster" src="/img/flock.webp" alt="A flock of sheep on a blue hill, one for each coding agent. One ear tag reads: web-app, tests stale. Another reads: api, tests passed." width="1600" height="1000" fetchpriority="high"></picture>
+    <canvas aria-hidden="true"></canvas>
+    <div class="steps">
+      <div class="step on">
+        <h1>Your agent says done. See&nbsp;the&nbsp;proof.</h1>
+        <p>DeviceTally is a free menu-bar app that checks what Claude Code actually did: whether the tests ran after the last edit, what isn’t committed, and which agent is stuck.</p>
+        <div class="acts"><a class="btn" href="#install">Install DeviceTally</a><a class="btn ghost" href="{GH}">View the source</a></div>
+        <p class="small">macOS, Windows and Linux. No account.</p>
+      </div>
+      <div class="step">
+        <h2>web-app says it’s done.</h2>
+        <p>It ran the tests, then made three more edits. Nothing has checked those edits, and its last message didn’t mention it.</p>
+        {notice('warn','Tests stale','12 min','Claude Code finished · web-app','“Add rate limits” · tests ran before 3 more edits')}
+      </div>
+      <div class="step">
+        <h2>api says it’s done too.</h2>
+        <p>This one holds up. The tests ran after the last edit and passed, so you can go straight to reading the change.</p>
+        {notice('ok','Done','7 min','Claude Code finished · api','“Fix the flaky login test” · tests passed')}
+      </div>
+      <div class="step">
+        <h2>mobile is going in circles.</h2>
+        <p>The same command has failed four times in a row. You hear about it now, not when you come back an hour later.</p>
+        {notice('warn','Looks stuck','18 min','Claude Code · mobile','npm run lint failed 4 times in a row')}
+      </div>
+      <div class="step">
+        <h2>You can stop counting them.</h2>
+        <p>One small mark in your menu bar shows whether your agents are working, waiting for you, or done.</p>
+        <ul class="states"><li><b class="s1"></b>Working</li><li><b class="s2">!</b>Needs you</li><li><b class="s3">✓</b>Done</li></ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="wrap split" id="agents">
+  <div class="txt"><h2>Every agent, in one window</h2>
+  <p>See what each one is running, which files it changed, and how full its context is. When one stops, type the next step right there.</p>
+  <p>If two agents start editing the same file, you get an alert. On a Mac, Go brings that agent’s own window to the front.</p></div>
+  <img class="shot" src="/img/agents.webp" alt="DeviceTally’s Agents screen: mobile needs you, api is running npm test, and two agents have stopped and are ready for a next step" width="1600" height="1025" loading="lazy">
+</section>
+
+<section class="phone" id="answer"><div class="wrap split rev">
+  <div class="txt"><h2>Answer from the sofa</h2>
+  <p>Connect a Telegram chat and each agent reports there. Reply to its message and it carries on with what you wrote.</p>
+  <p>Permission prompts arrive with Allow and Deny. Your computer keeps asking too, and the first answer counts.</p>
+  <p class="small">You turn this on yourself, for one chat. Anyone in that chat can answer, so keep it private.</p></div>
+  <div class="chat" role="img" aria-label="Sample Telegram chat: api reports that it is done and tests passed. The reply says: now add a test for expired tokens. The agent has received it.">
+    <div class="msg"><b>api is done</b><span>“Fix the flaky login test”</span><span>Tests passed. 2 files changed.</span><em>The login test waited on a real clock. It uses a fake one now.</em></div>
+    <div class="keys"><span>Carry on</span><span>Run the tests</span><span>Commit this</span></div>
+    <div class="msg me">Now add a test for expired tokens <i>👍</i></div>
+    <div class="msg"><b>mobile asks to run</b><code>npm install expo-camera</code></div>
+    <div class="keys"><span>Allow</span><span>Deny</span></div>
+  </div>
+</div></section>
+
+<section class="wrap" id="quality">
+  <div class="lead"><h2>Did Claude get worse, or is it just today?</h2>
+  <p>DeviceTally keeps your own record: six signals a day from your own sessions, with a line on the day Claude Code changed version. They are signals, not proof, and they never leave your computer.</p></div>
+  <img class="shot" src="/img/quality.webp" alt="The Quality screen: tool errors went from 3.1% to 6.5% after Claude Code changed version, while reads per edit stayed level" width="1600" height="1025" loading="lazy">
+</section>
+
+<section class="wrap more"><h2>Also in the box</h2>
+  <dl>
+    <div><dt>Plan limits, with a forecast</dt><dd>Your 5-hour and weekly Claude limits, and when you’ll run out at this pace.</dd></div>
+    <div><dt>Where the tokens went</dt><dd>By project, model and tool, from the history you already have. Codex, OpenCode and Kimi are counted too.</dd></div>
+    <div><dt>Fewer permission prompts</dt><dd>See which safe prompts keep interrupting you and always allow them in one click. Risky commands are never offered.</dd></div>
+    <div><dt>All your computers</dt><dd>One view across machines, on your own free Cloudflare account or any Docker host.</dd></div>
+    <div><dt>Notices from the notch</dt><dd>On a Mac with a notch, they grow out of it, over full-screen apps too. Elsewhere they show at the top of the screen.</dd></div>
+    <div><dt>Works in a terminal</dt><dd><code>devicetally agents</code>, <code>drift</code> and <code>usage</code>, with <code>--json</code> for scripts.</dd></div>
+  </dl>
+</section>
+
+<section class="install" id="install"><div class="wrap">
+  <h2>Install it in one line</h2>
+  <p>Then open DeviceTally and choose <b>Just this computer</b>.</p>
+  <div class="tabs" role="tablist" aria-label="Your system"><button type="button" role="tab" aria-selected="true" aria-controls="c-mac">macOS and Linux</button><button type="button" role="tab" aria-selected="false" aria-controls="c-win">Windows</button><button type="button" role="tab" aria-selected="false" aria-controls="c-brew">Homebrew</button></div>
+  {cmd('c-mac',MAC,'Paste it into Terminal. It checks the download, installs the app and opens it.')}
+  {cmd('c-win',WIN,'Paste it into PowerShell.',True)}
+  {cmd('c-brew',BREW,'macOS only. If Homebrew asks you to trust the tap, run <code>brew trust bipul0525/devicetally</code> and try again.',True)}
+  <p class="small">Prefer a file? <a href="{GH}/releases/latest">Installers for every system</a>. Curious what the script does? <a href="{GH}/blob/main/scripts/install-app.sh">Read it first</a>.</p>
+</div></section>
+
+<section class="wrap" id="compare"><h2>How it compares</h2>
+  <div class="scroll" tabindex="0" role="region" aria-label="Comparison table"><table><thead><tr><td></td><th scope="col">DeviceTally</th><th scope="col">ccusage</th><th scope="col">Claude Code’s agent view</th></tr></thead><tbody>{table()}</tbody></table></div>
+  <p class="small">From each project’s own pages, December 2026. Not tested side by side.</p>
+</section>
+
+<section class="wrap" id="faq"><h2>Questions</h2>
+  {''.join(f'<details><summary>{e(q)}</summary><p>{e(a)}</p></details>' for q,a in faq)}
+</section>
+</main>
+<footer><div class="wrap"><p><b>DeviceTally</b> is open source under the MIT license, made by <a href="https://github.com/bipul0525">Bipul Nath</a>. It is independent, and not affiliated with Anthropic, OpenAI or Cloudflare.</p>
+<nav aria-label="Footer"><a href="{GH}">GitHub</a><a href="{GH}/blob/main/CHANGELOG.md">Changelog</a><a href="{GH}/blob/main/docs/privacy.md">Privacy</a><a href="{GH}/issues">Report a problem</a></nav></div></footer>
+</body></html>
+'''
+open('public/index.html','w').write(page)
+open('public/404.html','w').write(f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Page not found | DeviceTally</title><meta name="robots" content="noindex"><link rel="icon" href="/favicon.png"><link rel="stylesheet" href="/style.css"></head><body><main class="lost"><img src="/img/icon.png" alt="" width="120" height="120"><h1>This one wandered off.</h1><p>There is no page at this address.</p><a class="btn" href="/">Go to the start page</a></main></body></html>')
+open('public/robots.txt','w').write(f'User-agent: *\nAllow: /\n\nSitemap: {SITE}sitemap.xml\n')
+import datetime
+open('public/sitemap.xml','w').write(f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>{SITE}</loc><lastmod>{datetime.date.today()}</lastmod></url></urlset>\n')
+open('public/llms.txt','w').write(f'# DeviceTally\n\n> {D}\n\nInstall (macOS, Linux): {MAC}\nInstall (Windows, PowerShell): {WIN}\nSource (MIT): {GH}\n\n'+'## Links\n\n- [Source and README]('+GH+'): install, settings, self-hosting\n- [Changelog]('+GH+'/blob/main/CHANGELOG.md): what each version changed\n- [Privacy]('+GH+'/blob/main/docs/privacy.md): what is read, and what leaves the computer\n\n'+'\n\n'.join(f'## {q}\n\n{a}' for q,a in faq)+'\n')
+open('public/_headers','w').write('/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  X-Frame-Options: DENY\n  Content-Security-Policy: default-src \'self\'; img-src \'self\' data: blob:; style-src \'self\' \'unsafe-inline\'; script-src \'self\' https://static.cloudflareinsights.com; connect-src \'self\' https://cloudflareinsights.com; object-src \'none\'; base-uri \'self\'; frame-ancestors \'none\'\n/fonts/*\n  Cache-Control: public, max-age=31536000, immutable\n/img/*\n  Cache-Control: public, max-age=86400\n')

@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeviceTally: see if Claude Code really ran the tests</title>
+<meta name="description" content="Free menu-bar app for Claude Code. When an agent says done, see whether the tests ran after the last edit, what isn’t committed and which agent is stuck.">
+<link rel="canonical" href="https://devicetally.bipul.site/">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<meta name="theme-color" content="#3e6cc0">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="DeviceTally">
+<meta property="og:title" content="Your agent says done. See the proof.">
+<meta property="og:description" content="Free menu-bar app for Claude Code. When an agent says done, see whether the tests ran after the last edit, what isn’t committed and which agent is stuck.">
+<meta property="og:url" content="https://devicetally.bipul.site/">
+<meta property="og:image" content="https://devicetally.bipul.site/og.jpg">
+<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A flock of 3D sheep, one per coding agent, with ear tags reading tests stale and tests passed">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preload" href="/fonts/gabarito.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/main.js"></script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "WebSite", "@id": "https://devicetally.bipul.site/#site", "url": "https://devicetally.bipul.site/", "name": "DeviceTally", "inLanguage": "en"}, {"@type": "SoftwareApplication", "@id": "https://devicetally.bipul.site/#app", "name": "DeviceTally", "description": "Free, open-source menu-bar app that shows what your coding agents actually did: whether tests ran after the last edit and passed, uncommitted files, stuck agents, and daily quality signals for Claude Code.", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "license": "https://opensource.org/licenses/MIT", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "url": "https://devicetally.bipul.site/", "downloadUrl": "https://github.com/bipul0525/DeviceTally/releases/latest", "sameAs": ["https://github.com/bipul0525/DeviceTally"], "image": "https://devicetally.bipul.site/og.jpg", "screenshot": "https://devicetally.bipul.site/img/agents.webp", "author": {"@type": "Person", "name": "Bipul Nath", "url": "https://github.com/bipul0525"}, "featureList": ["Shows whether tests ran after the last edit and passed", "Alerts for stuck agents and two agents editing the same file", "Daily quality signals with Claude Code version changes marked", "Allow or deny permission prompts from a card or a phone", "Tell an agent what to do next from Telegram", "5-hour and weekly plan limits with a forecast", "Token usage and cost by project, model and computer"]}, {"@type": "FAQPage", "@id": "https://devicetally.bipul.site/#faq", "mainEntity": [{"@type": "Question", "name": "How do I know Claude Code really ran the tests before saying done?", "acceptedAnswer": {"@type": "Answer", "text": "DeviceTally reads the session’s transcript on your computer when a task ends. The notice says tests passed (a test command ran after the last edit and passed), tests failed, or tests ran before more edits, and how many files are not committed. It reports what happened. It does not judge whether the code is right."}}, {"@type": "Question", "name": "How do I get a notification when Claude Code is done or needs me?", "acceptedAnswer": {"@type": "Answer", "text": "The menu-bar or tray icon turns while Claude Code works, shows ! when it needs you and a check when it is done. A notice names the prompt, how long it took and whether the tests passed. The same alerts can go to Telegram, ntfy, Slack, Discord or any webhook."}}, {"@type": "Question", "name": "Can I answer Claude Code from my phone?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, once you turn it on. Permission prompts go to Telegram or ntfy with Allow and Deny. In Telegram you can also reply to an agent’s message, and it carries on with your reply as its next instruction. Only the chat you set up is listened to, and anyone in that chat can answer, so keep it private."}}, {"@type": "Question", "name": "Is Claude Code getting worse, or is it me?", "acceptedAnswer": {"@type": "Answer", "text": "The Quality screen counts six signals a day from your own sessions: tool errors, reads per edit, interrupts, tool calls per prompt, output per reply and compactions. Days when Claude Code changed version are marked. They are signals, not proof, and they stay on your computer."}}, {"@type": "Question", "name": "How do I check my Claude Code 5-hour and weekly limits?", "acceptedAnswer": {"@type": "Answer", "text": "DeviceTally shows both, with when each resets and when you will run out at your current pace. It works with Claude Pro and Max plans."}}, {"@type": "Question", "name": "Is DeviceTally a ccusage alternative?", "acceptedAnswer": {"@type": "Answer", "text": "It counts cost per model the same way as ccusage. It adds what a usage report can’t: whether a finished task’s tests really ran, quality signals over time, and alerts when an agent is stuck or needs you."}}, {"@type": "Question", "name": "Does it slow Claude Code down or send my code anywhere?", "acceptedAnswer": {"@type": "Answer", "text": "No. Its hooks write a line to a local file, about 1 ms each. On one computer there is no account, no server and no telemetry. If you turn on phone alerts, those messages go through the service you choose, with secrets taken out first."}}, {"@type": "Question", "name": "Why does macOS say it can’t verify DeviceTally?", "acceptedAnswer": {"@type": "Answer", "text": "It is not notarized by Apple, because that needs a paid developer account. The install command avoids the message and checks the download against the release’s checksums. Every build also has a public record you can verify with gh attestation verify."}}, {"@type": "Question", "name": "Is it free?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. It is MIT-licensed, with no paid tier. Sharing one view between several computers runs on Cloudflare’s free plan or your own server."}}]}]}</script>
+</head>
+<body>
+<a class="skip" href="#install">Skip to install</a>
+<header class="bar">
+  <a class="brand" href="/"><img src="/favicon.png" alt="" width="34" height="34">DeviceTally</a>
+  <nav aria-label="Main"><a href="#answer">From your phone</a><a href="#quality">Quality</a><a href="#faq">Questions</a><a href="https://github.com/bipul0525/DeviceTally">GitHub</a><a class="pill" href="#install">Install</a></nav>
+</header>
+<main>
+<section class="story" aria-label="What DeviceTally tells you">
+  <div class="stage">
+    <picture><source media="(max-width: 860px)" srcset="/img/flock-tall.webp"><img class="poster" src="/img/flock.webp" alt="A flock of sheep on a blue hill, one for each coding agent. One ear tag reads: web-app, tests stale. Another reads: api, tests passed." width="1600" height="1000" fetchpriority="high"></picture>
+    <canvas aria-hidden="true"></canvas>
+    <div class="steps">
+      <div class="step on">
+        <h1>Your agent says done. See&nbsp;the&nbsp;proof.</h1>
+        <p>DeviceTally is a free menu-bar app that checks what Claude Code actually did: whether the tests ran after the last edit, what isn’t committed, and which agent is stuck.</p>
+        <div class="acts"><a class="btn" href="#install">Install DeviceTally</a><a class="btn ghost" href="https://github.com/bipul0525/DeviceTally">View the source</a></div>
+        <p class="small">macOS, Windows and Linux. No account.</p>
+      </div>
+      <div class="step">
+        <h2>web-app says it’s done.</h2>
+        <p>It ran the tests, then made three more edits. Nothing has checked those edits, and its last message didn’t mention it.</p>
+        <div class="notice warn" role="img" aria-label="Sample notice: Claude Code finished · web-app. “Add rate limits” · tests ran before 3 more edits"><span class="nt"><img src="/favicon.png" alt="" width="22" height="22">Tests stale<i>12 min</i></span><span class="nb"><b class="dot"></b><span><strong>Claude Code finished · web-app</strong>“Add rate limits” · tests ran before 3 more edits</span></span></div>
+      </div>
+      <div class="step">
+        <h2>api says it’s done too.</h2>
+        <p>This one holds up. The tests ran after the last edit and passed, so you can go straight to reading the change.</p>
+        <div class="notice ok" role="img" aria-label="Sample notice: Claude Code finished · api. “Fix the flaky login test” · tests passed"><span class="nt"><img src="/favicon.png" alt="" width="22" height="22">Done<i>7 min</i></span><span class="nb"><b class="dot"></b><span><strong>Claude Code finished · api</strong>“Fix the flaky login test” · tests passed</span></span></div>
+      </div>
+      <div class="step">
+        <h2>mobile is going in circles.</h2>
+        <p>The same command has failed four times in a row. You hear about it now, not when you come back an hour later.</p>
+        <div class="notice warn" role="img" aria-label="Sample notice: Claude Code · mobile. npm run lint failed 4 times in a row"><span class="nt"><img src="/favicon.png" alt="" width="22" height="22">Looks stuck<i>18 min</i></span><span class="nb"><b class="dot"></b><span><strong>Claude Code · mobile</strong>npm run lint failed 4 times in a row</span></span></div>
+      </div>
+      <div class="step">
+        <h2>You can stop counting them.</h2>
+        <p>One small mark in your menu bar shows whether your agents are working, waiting for you, or done.</p>
+        <ul class="states"><li><b class="s1"></b>Working</li><li><b class="s2">!</b>Needs you</li><li><b class="s3">✓</b>Done</li></ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="wrap split" id="agents">
+  <div class="txt"><h2>Every agent, in one window</h2>
+  <p>See what each one is running, which files it changed, and how full its context is. When one stops, type the next step right there.</p>
+  <p>If two agents start editing the same file, you get an alert. On a Mac, Go brings that agent’s own window to the front.</p></div>
+  <img class="shot" src="/img/agents.webp" alt="DeviceTally’s Agents screen: mobile needs you, api is running npm test, and two agents have stopped and are ready for a next step" width="1600" height="1025" loading="lazy">
+</section>
+
+<section class="phone" id="answer"><div class="wrap split rev">
+  <div class="txt"><h2>Answer from the sofa</h2>
+  <p>Connect a Telegram chat and each agent reports there. Reply to its message and it carries on with what you wrote.</p>
+  <p>Permission prompts arrive with Allow and Deny. Your computer keeps asking too, and the first answer counts.</p>
+  <p class="small">You turn this on yourself, for one chat. Anyone in that chat can answer, so keep it private.</p></div>
+  <div class="chat" role="img" aria-label="Sample Telegram chat: api reports that it is done and tests passed. The reply says: now add a test for expired tokens. The agent has received it.">
+    <div class="msg"><b>api is done</b><span>“Fix the flaky login test”</span><span>Tests passed. 2 files changed.</span><em>The login test waited on a real clock. It uses a fake one now.</em></div>
+    <div class="keys"><span>Carry on</span><span>Run the tests</span><span>Commit this</span></div>
+    <div class="msg me">Now add a test for expired tokens <i>👍</i></div>
+    <div class="msg"><b>mobile asks to run</b><code>npm install expo-camera</code></div>
+    <div class="keys"><span>Allow</span><span>Deny</span></div>
+  </div>
+</div></section>
+
+<section class="wrap" id="quality">
+  <div class="lead"><h2>Did Claude get worse, or is it just today?</h2>
+  <p>DeviceTally keeps your own record: six signals a day from your own sessions, with a line on the day Claude Code changed version. They are signals, not proof, and they never leave your computer.</p></div>
+  <img class="shot" src="/img/quality.webp" alt="The Quality screen: tool errors went from 3.1% to 6.5% after Claude Code changed version, while reads per edit stayed level" width="1600" height="1025" loading="lazy">
+</section>
+
+<section class="wrap more"><h2>Also in the box</h2>
+  <dl>
+    <div><dt>Plan limits, with a forecast</dt><dd>Your 5-hour and weekly Claude limits, and when you’ll run out at this pace.</dd></div>
+    <div><dt>Where the tokens went</dt><dd>By project, model and tool, from the history you already have. Codex, OpenCode and Kimi are counted too.</dd></div>
+    <div><dt>Fewer permission prompts</dt><dd>See which safe prompts keep interrupting you and always allow them in one click. Risky commands are never offered.</dd></div>
+    <div><dt>All your computers</dt><dd>One view across machines, on your own free Cloudflare account or any Docker host.</dd></div>
+    <div><dt>Notices from the notch</dt><dd>On a Mac with a notch, they grow out of it, over full-screen apps too. Elsewhere they show at the top of the screen.</dd></div>
+    <div><dt>Works in a terminal</dt><dd><code>devicetally agents</code>, <code>drift</code> and <code>usage</code>, with <code>--json</code> for scripts.</dd></div>
+  </dl>
+</section>
+
+<section class="install" id="install"><div class="wrap">
+  <h2>Install it in one line</h2>
+  <p>Then open DeviceTally and choose <b>Just this computer</b>.</p>
+  <div class="tabs" role="tablist" aria-label="Your system"><button type="button" role="tab" aria-selected="true" aria-controls="c-mac">macOS and Linux</button><button type="button" role="tab" aria-selected="false" aria-controls="c-win">Windows</button><button type="button" role="tab" aria-selected="false" aria-controls="c-brew">Homebrew</button></div>
+  <div class="cmd" role="tabpanel" id="c-mac" ><div class="row"><code tabindex="0">curl -fsSL https://raw.githubusercontent.com/bipul0525/devicetally/main/scripts/install-app.sh | sh</code><button type="button" class="copy" data-copy="curl -fsSL https://raw.githubusercontent.com/bipul0525/devicetally/main/scripts/install-app.sh | sh">Copy</button></div><p class="hint">Paste it into Terminal. It checks the download, installs the app and opens it.</p></div>
+  <div class="cmd" role="tabpanel" id="c-win" hidden><div class="row"><code tabindex="0">irm https://raw.githubusercontent.com/bipul0525/devicetally/main/scripts/install-app.ps1 | iex</code><button type="button" class="copy" data-copy="irm https://raw.githubusercontent.com/bipul0525/devicetally/main/scripts/install-app.ps1 | iex">Copy</button></div><p class="hint">Paste it into PowerShell.</p></div>
+  <div class="cmd" role="tabpanel" id="c-brew" hidden><div class="row"><code tabindex="0">brew tap bipul0525/devicetally https://github.com/bipul0525/devicetally &amp;&amp; brew install --cask bipul0525/devicetally/devicetally</code><button type="button" class="copy" data-copy="brew tap bipul0525/devicetally https://github.com/bipul0525/devicetally &amp;&amp; brew install --cask bipul0525/devicetally/devicetally">Copy</button></div><p class="hint">macOS only. If Homebrew asks you to trust the tap, run <code>brew trust bipul0525/devicetally</code> and try again.</p></div>
+  <p class="small">Prefer a file? <a href="https://github.com/bipul0525/DeviceTally/releases/latest">Installers for every system</a>. Curious what the script does? <a href="https://github.com/bipul0525/DeviceTally/blob/main/scripts/install-app.sh">Read it first</a>.</p>
+</div></section>
+
+<section class="wrap" id="compare"><h2>How it compares</h2>
+  <div class="scroll" tabindex="0" role="region" aria-label="Comparison table"><table><thead><tr><td></td><th scope="col">DeviceTally</th><th scope="col">ccusage</th><th scope="col">Claude Code’s agent view</th></tr></thead><tbody><tr><th scope="row">Were the tests run after the last edit?</th><td class="y">Yes</td><td class="n">No</td><td class="n">No</td></tr><tr><th scope="row">Quality signals over time</th><td class="y">Yes</td><td class="n">No</td><td class="n">No</td></tr><tr><th scope="row">Alerts for stuck agents</th><td class="y">Yes</td><td class="n">No</td><td class="n">No</td></tr><tr><th scope="row">History across several computers</th><td class="y">Yes</td><td class="n">No</td><td class="n">No</td></tr><tr><th scope="row">Which agent is working, waiting or done</th><td class="y">Yes</td><td class="n">No</td><td class="y">Yes</td></tr><tr><th scope="row">Plan limits with a forecast</th><td class="y">Yes</td><td class="y">Yes</td><td>Limits only</td></tr><tr><th scope="row">Tokens and cost</th><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes</td></tr></tbody></table></div>
+  <p class="small">From each project’s own pages, December 2026. Not tested side by side.</p>
+</section>
+
+<section class="wrap" id="faq"><h2>Questions</h2>
+  <details><summary>How do I know Claude Code really ran the tests before saying done?</summary><p>DeviceTally reads the session’s transcript on your computer when a task ends. The notice says tests passed (a test command ran after the last edit and passed), tests failed, or tests ran before more edits, and how many files are not committed. It reports what happened. It does not judge whether the code is right.</p></details><details><summary>How do I get a notification when Claude Code is done or needs me?</summary><p>The menu-bar or tray icon turns while Claude Code works, shows ! when it needs you and a check when it is done. A notice names the prompt, how long it took and whether the tests passed. The same alerts can go to Telegram, ntfy, Slack, Discord or any webhook.</p></details><details><summary>Can I answer Claude Code from my phone?</summary><p>Yes, once you turn it on. Permission prompts go to Telegram or ntfy with Allow and Deny. In Telegram you can also reply to an agent’s message, and it carries on with your reply as its next instruction. Only the chat you set up is listened to, and anyone in that chat can answer, so keep it private.</p></details><details><summary>Is Claude Code getting worse, or is it me?</summary><p>The Quality screen counts six signals a day from your own sessions: tool errors, reads per edit, interrupts, tool calls per prompt, output per reply and compactions. Days when Claude Code changed version are marked. They are signals, not proof, and they stay on your computer.</p></details><details><summary>How do I check my Claude Code 5-hour and weekly limits?</summary><p>DeviceTally shows both, with when each resets and when you will run out at your current pace. It works with Claude Pro and Max plans.</p></details><details><summary>Is DeviceTally a ccusage alternative?</summary><p>It counts cost per model the same way as ccusage. It adds what a usage report can’t: whether a finished task’s tests really ran, quality signals over time, and alerts when an agent is stuck or needs you.</p></details><details><summary>Does it slow Claude Code down or send my code anywhere?</summary><p>No. Its hooks write a line to a local file, about 1 ms each. On one computer there is no account, no server and no telemetry. If you turn on phone alerts, those messages go through the service you choose, with secrets taken out first.</p></details><details><summary>Why does macOS say it can’t verify DeviceTally?</summary><p>It is not notarized by Apple, because that needs a paid developer account. The install command avoids the message and checks the download against the release’s checksums. Every build also has a public record you can verify with gh attestation verify.</p></details><details><summary>Is it free?</summary><p>Yes. It is MIT-licensed, with no paid tier. Sharing one view between several computers runs on Cloudflare’s free plan or your own server.</p></details>
+</section>
+</main>
+<footer><div class="wrap"><p><b>DeviceTally</b> is open source under the MIT license, made by <a href="https://github.com/bipul0525">Bipul Nath</a>. It is independent, and not affiliated with Anthropic, OpenAI or Cloudflare.</p>
+<nav aria-label="Footer"><a href="https://github.com/bipul0525/DeviceTally">GitHub</a><a href="https://github.com/bipul0525/DeviceTally/blob/main/CHANGELOG.md">Changelog</a><a href="https://github.com/bipul0525/DeviceTally/blob/main/docs/privacy.md">Privacy</a><a href="https://github.com/bipul0525/DeviceTally/issues">Report a problem</a></nav></div></footer>
+</body></html>

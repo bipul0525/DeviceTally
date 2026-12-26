@@ -1,0 +1,10 @@
+{
+  "name": "devicetally-site",
+  "private": true,
+  "description": "devicetally.bipul.site. gen.py holds the words and writes public/*.html; src/ is the 3D flock.",
+  "scripts": {
+    "build": "python3 gen.py && esbuild src/scene.js --bundle --minify --format=esm --legal-comments=none --outfile=public/scene.js && esbuild src/main.js --minify --format=esm --outfile=public/main.js",
+    "deploy": "npm run build && npx wrangler deploy"
+  },
+  "devDependencies": { "esbuild": "0.28.2", "three": "0.188.0" }
+}

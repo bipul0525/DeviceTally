@@ -1,0 +1,49 @@
+# DeviceTally
+
+> Free menu-bar app for Claude Code. When an agent says done, see whether the tests ran after the last edit, what isn’t committed and which agent is stuck.
+
+Install (macOS, Linux): curl -fsSL https://raw.githubusercontent.com/bipul0525/devicetally/main/scripts/install-app.sh | sh
+Install (Windows, PowerShell): irm https://raw.githubusercontent.com/bipul0525/devicetally/main/scripts/install-app.ps1 | iex
+Source (MIT): https://github.com/bipul0525/DeviceTally
+
+## Links
+
+- [Source and README](https://github.com/bipul0525/DeviceTally): install, settings, self-hosting
+- [Changelog](https://github.com/bipul0525/DeviceTally/blob/main/CHANGELOG.md): what each version changed
+- [Privacy](https://github.com/bipul0525/DeviceTally/blob/main/docs/privacy.md): what is read, and what leaves the computer
+
+## How do I know Claude Code really ran the tests before saying done?
+
+DeviceTally reads the session’s transcript on your computer when a task ends. The notice says tests passed (a test command ran after the last edit and passed), tests failed, or tests ran before more edits, and how many files are not committed. It reports what happened. It does not judge whether the code is right.
+
+## How do I get a notification when Claude Code is done or needs me?
+
+The menu-bar or tray icon turns while Claude Code works, shows ! when it needs you and a check when it is done. A notice names the prompt, how long it took and whether the tests passed. The same alerts can go to Telegram, ntfy, Slack, Discord or any webhook.
+
+## Can I answer Claude Code from my phone?
+
+Yes, once you turn it on. Permission prompts go to Telegram or ntfy with Allow and Deny. In Telegram you can also reply to an agent’s message, and it carries on with your reply as its next instruction. Only the chat you set up is listened to, and anyone in that chat can answer, so keep it private.
+
+## Is Claude Code getting worse, or is it me?
+
+The Quality screen counts six signals a day from your own sessions: tool errors, reads per edit, interrupts, tool calls per prompt, output per reply and compactions. Days when Claude Code changed version are marked. They are signals, not proof, and they stay on your computer.
+
+## How do I check my Claude Code 5-hour and weekly limits?
+
+DeviceTally shows both, with when each resets and when you will run out at your current pace. It works with Claude Pro and Max plans.
+
+## Is DeviceTally a ccusage alternative?
+
+It counts cost per model the same way as ccusage. It adds what a usage report can’t: whether a finished task’s tests really ran, quality signals over time, and alerts when an agent is stuck or needs you.
+
+## Does it slow Claude Code down or send my code anywhere?
+
+No. Its hooks write a line to a local file, about 1 ms each. On one computer there is no account, no server and no telemetry. If you turn on phone alerts, those messages go through the service you choose, with secrets taken out first.
+
+## Why does macOS say it can’t verify DeviceTally?
+
+It is not notarized by Apple, because that needs a paid developer account. The install command avoids the message and checks the download against the release’s checksums. Every build also has a public record you can verify with gh attestation verify.
+
+## Is it free?
+
+Yes. It is MIT-licensed, with no paid tier. Sharing one view between several computers runs on Cloudflare’s free plan or your own server.

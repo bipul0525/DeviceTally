@@ -16,7 +16,7 @@ cask "devicetally" do
   url "https://github.com/bipul0525/devicetally/releases/download/v#{version}/DeviceTally_#{arch}.app.tar.gz"
   name "DeviceTally"
   desc "Shows what coding agents did: tests after the last edit, stuck agents, usage"
-  homepage "https://bipul0525.github.io/DeviceTally/"
+  homepage "https://devicetally.bipul.site/"
 
   livecheck do
     url :url
